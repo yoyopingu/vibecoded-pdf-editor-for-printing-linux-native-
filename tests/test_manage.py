@@ -408,6 +408,53 @@ def test_narrow_page_manager_still_virtualizes():
         _app.processEvents()
 
 
+def test_manager_switch_keeps_tabs_attached_and_shows_cached_page_during_render():
+    """A busy renderer must not stand between the operator and the grid."""
+    from unittest.mock import patch
+    from PyQt6.QtGui import QImage
+    from tools.render.caches import _FullPageCache, _ThumbnailCache
+    from tools.render.queue import _render_queue
+    from tools.viewer.panel import PageViewerPanel
+
+    viewer = PageViewerPanel()
+    viewer.resize(1200, 700)
+    viewer.show()
+    try:
+        with patch.object(_render_queue, 'submit') as submit:
+            viewer.open_file(FX['normal'])
+            tab = viewer.tabs.currentWidget()
+            _FullPageCache.evict_tab(tab.pdf_path)
+            tab.single._render()
+            single_task = tab.single._render_task
+            assert single_task is not None
+            _ThumbnailCache.evict_tab(tab.pdf_path)
+            image = QImage(450, 640, QImage.Format.Format_RGB32)
+            image.fill(0xffffffff)
+            _FullPageCache.put(tab.pdf_path, 0, 0, 450, 640,
+                               (image, 595., 842., 0.75, []))
+            tab_parent = viewer.tabs.parent()
+            submit.reset_mock()
+            viewer._toggle_manage()
+            _app.processEvents()
+            grid = tab._manage_panel.grid
+            assert tab.in_manage_mode() and grid.isVisible()
+            assert viewer.tabs.parent() is tab_parent
+            assert not single_task._active
+            assert grid._cards[0].pixmap() is not None
+            requested = [(call.args[0], call.args[1]) for call in submit.call_args_list]
+            assert requested and all(priority == 0 and task._cidx != 0
+                                     for task, priority in requested)
+            viewer._toggle_manage()
+            assert not tab.in_manage_mode()
+            assert viewer.tabs.parent() is tab_parent
+            assert all(not task._active for task, _ in requested)
+    finally:
+        viewer.close()
+        viewer.deleteLater()
+        _app.processEvents()
+        _FullPageCache.evict_tab(FX['normal'])
+
+
 def test_closing_a_tab_takes_its_flattened_copy_with_it():
     """A snapshot is a whole document written into the temp directory. Nothing
     used to remove one: it was replaced only by the next snapshot of the same

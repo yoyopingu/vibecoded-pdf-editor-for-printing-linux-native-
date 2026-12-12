@@ -3,8 +3,8 @@ One thread, and what it renders next.
 
 Everything the viewer wants drawn is submitted here as a task with a priority:
 
-    0  the page on screen — the user is watching
-    1  thumbnails that are visible
+    0  the page or Page Manager cards on screen — the user is watching
+    1  other thumbnail requests
     2  pre-renders of pages they might turn to
 
 One worker, not a pool, because pdfium is serialised process-wide anyway (see

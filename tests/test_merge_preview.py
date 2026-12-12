@@ -376,7 +376,7 @@ def test_page_manager_tab_bar_drop_opens_selected_pages_as_pdf():
     vp.open_file(FX["normal"])
     tab = vp.tabs.currentWidget()
     vp._toggle_manage()
-    assert vp._manage_splitter_widget is not None
+    assert vp._manage_tab is not None
     grid = tab._manage_panel.grid
     first, third = tab.model.order[0], tab.model.order[2]
     tab.model.order = [third, tab.model.order[1], first] + tab.model.order[3:]
@@ -397,7 +397,7 @@ def test_page_manager_tab_bar_drop_opens_selected_pages_as_pdf():
     assert tab.model.order == [u for u in original_order if u not in {first, third}]
     assert not tab.model.selected
     assert tab._manage_panel._history, "moving pages must be undoable"
-    assert vp._manage_splitter_widget is None, "switching tabs must exit manage layout"
+    assert vp._manage_tab is None, "switching tabs must exit manage layout"
     vp.deleteLater()
 
 

@@ -59,6 +59,7 @@ class SinglePageView(QWidget):
         self.pdf_path   = None
         self.model      = None
         self._current   = 0
+        self._manager_active = False
         self._zoom      = 1.0   # 1.0 = Fit-to-window
         self._physical_size_mode = False
         self._physical_size_pending = False
@@ -1049,6 +1050,22 @@ class SinglePageView(QWidget):
         # Give the canvas focus so arrow keys work without needing a click first
         QTimer.singleShot(0, self._view.setFocus)
 
+    def set_manager_active(self, active):
+        self._manager_active = active
+        if active:
+            # A resize or settle timer from the outgoing view must not
+            # claim P0 and preempt the new view's thumbnails.
+            self.stop_background_work()
+            self._render_gen += 1
+            self._prerender_aim = None
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Returning to a tab left in Page Manager cancels its old render.
+        # Resume on show even when the canvas size stayed the same.
+        if self.pdf_path and self._prerender_aim is None and not self._manager_active:
+            self._size_retry_timer.start(0)
+
     def stop_background_work(self):
         """Cancel every render this view has outstanding and stop it asking for
         more. Called when the tab closes; safe to call twice."""
@@ -1076,7 +1093,7 @@ class SinglePageView(QWidget):
         Thumbnails are rendered on-demand by PageGrid — we don't bulk-pre-render
         them here to avoid flooding the pool for large PDFs.
         """
-        if not prerender_enabled():
+        if self._manager_active or not prerender_enabled():
             return
         if not self.pdf_path or not self.model:
             return
@@ -1142,8 +1159,9 @@ class SinglePageView(QWidget):
             self._render()
 
     def _render(self):
-        if not self.pdf_path or not self.model:
+        if self._manager_active or not self.pdf_path or not self.model:
             return
+        self._size_retry_timer.stop()
         n = len(self.model.order)
         if n == 0:
             return
@@ -1579,7 +1597,8 @@ class SinglePageView(QWidget):
         self._render()
 
     def eventFilter(self, obj, event):
-        if obj is self._view and event.type() == QEvent.Type.Resize and self.pdf_path:
+        if (obj is self._view and event.type() == QEvent.Type.Resize
+                and self.pdf_path and not self._manager_active):
             # Scrollbars, rulers and the navigation rail can resize the canvas
             # without resizing SinglePageView. Invalidate work sized for the
             # old viewport and render after Qt has finished the layout pass.

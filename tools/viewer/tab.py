@@ -60,6 +60,8 @@ class PdfTab(PdfTabBase):
         the one render thread — and the pdfium lock with it — while the tab the
         user switched to waited behind it."""
         self.single.stop_background_work()
+        if self._manage_panel is not None:
+            self._manage_panel.grid.stop_thumbnail_work()
 
     def _load(self):
         """Load the document, or raise.
@@ -106,10 +108,10 @@ class PdfTab(PdfTabBase):
         """Create PageGrid + ManagePanel once and cache them for the lifetime of the tab."""
         if self._manage_panel is not None:
             return  # already built
-        grid = PageGrid(self.model, self.pdf_path)
         grid_scroll = QScrollArea()
         grid_scroll.setWidgetResizable(True)
         grid_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        grid = PageGrid(self.model, self.pdf_path, parent=grid_scroll.viewport())
         grid_scroll.setWidget(grid)
         use_slim_scrollbars(grid_scroll)
 
@@ -134,19 +136,15 @@ class PdfTab(PdfTabBase):
             p0=total, p1=selected))
 
     def _enter_manage(self, on_exit=None):
-        self._on_manage_exit = on_exit
         self._build_manage_once()
-        self._manage_panel.show()
+        self._on_manage_exit = on_exit
+        self.single.set_manager_active(True)
         self._stack.setCurrentWidget(self._manage_widget)
         self._update_manage_status()
         self._manage_status.show()
-        # The grid is hidden while constructed; populate the actual viewport
-        # only after the stack has shown it and assigned its final geometry.
-        QTimer.singleShot(0, self._manage_widget.widget()._schedule_visible)
 
     def _exit_manage(self):
-        self._stack.setCurrentWidget(self.single)
-        self._manage_status.hide()
+        self._leave_manage_view()
         # Restore sidebar / layout via callback
         cb = getattr(self, '_on_manage_exit', None)
         if cb:
@@ -161,6 +159,11 @@ class PdfTab(PdfTabBase):
         self.single.refresh()
         self.single._view.setFocus()
         self.changed.emit()
+
+    def _leave_manage_view(self):
+        self.single.set_manager_active(False)
+        self._stack.setCurrentWidget(self.single)
+        self._manage_status.hide()
 
     def _print(self):
         """Oeffnet den vollstaendigen Druckdialog."""

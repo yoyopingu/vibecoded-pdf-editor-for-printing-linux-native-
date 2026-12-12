@@ -243,6 +243,8 @@ class PageViewerPanel(QWidget):
                 except Exception:
                     import traceback
                     logging.error(traceback.format_exc())
+                    if tab.in_manage_mode():
+                        tab._exit_manage()
                     if show_sb:
                         show_sb()  # always restore sidebar on failure
 
@@ -283,8 +285,6 @@ class PageViewerPanel(QWidget):
         self._top_bar = QWidget()
         self._top_bar.setObjectName("pvTopBar")
         self._top_bar.setFixedHeight(46)
-        self._top_bar.setStyleSheet(
-            f"QWidget#pvTopBar{{background:{_TV['sidebar_bg']};border-bottom:1px solid {_TV['border']};}}")
         top_bar = self._top_bar
         _register_themed(self)
         tbl = QHBoxLayout(top_bar)
@@ -341,15 +341,20 @@ class PageViewerPanel(QWidget):
         self.tabs.setAcceptDrops(True)
         self.tabs.installEventFilter(self)
 
-        # Body: holds [ManagePanel (optional)] + [tabs]
-        self._body = QWidget()
-        self._body_layout = QHBoxLayout(self._body)
-        self._body_layout.setContentsMargins(0, 0, 0, 0)
-        self._body_layout.setSpacing(0)
-        self._body_layout.addWidget(self.tabs, 1)
+        # Keep the tab tree attached while changing views. Reparenting it
+        # runs hide/show and stylesheet work for every open tab.
+        self._body = QSplitter(Qt.Orientation.Horizontal)
+        self._manage_host = QWidget()
+        self._manage_host_layout = QVBoxLayout(self._manage_host)
+        self._manage_host_layout.setContentsMargins(0, 0, 0, 0)
+        self._body.addWidget(self._manage_host)
+        self._body.addWidget(self.tabs)
+        self._body.setStretchFactor(0, 0)
+        self._body.setStretchFactor(1, 1)
+        self._manage_host.hide()
         layout.addWidget(self._body, 1)
+        self._apply_theme()
 
-        self._manage_splitter_widget = None  # QSplitter shown in manage mode
         self._manage_tab             = None  # PdfTab whose panel is in the splitter
         self._toggle_in_progress     = False # reentrancy guard for _toggle_manage
 
@@ -358,6 +363,8 @@ class PageViewerPanel(QWidget):
     def _apply_theme(self):
         self._top_bar.setStyleSheet(
             f"QWidget#pvTopBar{{background:{_TV['sidebar_bg']};border-bottom:1px solid {_TV['border']};}}")
+        self._body.setStyleSheet(
+            f"QSplitter::handle{{background:{_TV['splitter']};width:4px;}}")
 
     def _on_status(self, msg):
         pass  # Status wird in der Info-Leiste der SinglePageView angezeigt
@@ -366,43 +373,29 @@ class PageViewerPanel(QWidget):
 
     def _enter_manage_layout(self, panel):
         """Place ManagePanel left of QTabWidget using a splitter."""
-        if self._manage_splitter_widget:
+        if self._manage_tab is not None:
             return  # already in manage layout
 
-        panel.show()
-        # Remember which tab owns this layout so _exit can detach correctly
         self._manage_tab = self._current()
-        # Detach tabs from body, put into splitter alongside panel
-        self._body_layout.removeWidget(self.tabs)
-
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.addWidget(panel)
-        splitter.addWidget(self.tabs)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([240, 800])
-        splitter.setStyleSheet(
-            f"QSplitter::handle{{background:{_TV['splitter']};width:4px;}}")
-
-        self._body_layout.addWidget(splitter, 1)
-        self._manage_splitter_widget = splitter
+        self._manage_host_layout.addWidget(panel)
+        panel.show()
+        self._manage_host.show()
+        self._body.setSizes([240, max(1, self._body.width() - 240)])
+        # The grid now has the viewport it will actually use. Populate its
+        # cached cards and placeholders before the first paint.
+        panel.grid._schedule_visible()
 
     def _exit_manage_layout(self):
-        """Restore QTabWidget to full body width, remove the splitter."""
-        if not self._manage_splitter_widget:
-            return
-        # Detach panel back to its OWNING tab (not _current() which may have changed)
+        """Hide the manager controls so the tab area takes the full width."""
         tab = self._manage_tab
-        if tab and tab._manage_panel:
+        if tab is None:
+            return
+        self._manage_host.hide()
+        if tab._manage_panel:
+            self._manage_host_layout.removeWidget(tab._manage_panel)
             tab._manage_panel.setParent(tab)
             tab._manage_panel.hide()
         self._manage_tab = None
-        # Detach tabs, then destroy the splitter
-        self.tabs.setParent(None)
-        self._body_layout.removeWidget(self._manage_splitter_widget)
-        self._manage_splitter_widget.deleteLater()
-        self._manage_splitter_widget = None
-        self._body_layout.addWidget(self.tabs, 1)
 
     def _current(self):
         w = self.tabs.currentWidget()
@@ -1014,6 +1007,7 @@ class PageViewerPanel(QWidget):
         if tab._manage_panel is not None:
             tab._manage_panel.pdf_path = path
             tab._manage_panel.grid.pdf_path = path
+            tab._manage_panel.grid._rebuild()
         idx  = self.tabs.indexOf(tab)
         name = os.path.basename(path)
         disp = name if len(name) <= 22 else name[:19] + "..."
@@ -1024,14 +1018,14 @@ class PageViewerPanel(QWidget):
         # ── Always clean up manage layout when switching file tabs ────────────
         # The manage panel belongs to the outgoing tab; if it is still in the
         # splitter we must detach it now, before _current() changes meaning.
-        if self._manage_splitter_widget and self._manage_tab is not None:
+        if self._manage_tab is not None:
             old_tab = self._manage_tab   # tab that owns the panel
             # Exit manage mode on the old tab so its stack returns to single view
             if old_tab._stack.currentWidget() is not old_tab.single:
-                old_tab._stack.setCurrentWidget(old_tab.single)
+                old_tab._leave_manage_view()
                 old_tab._on_manage_exit = None  # discard stale callback
             try:
-                self._exit_manage_layout()   # detach panel → old tab, destroy splitter
+                self._exit_manage_layout()
             finally:
                 if self.show_sidebar:
                     self.show_sidebar()
@@ -1087,5 +1081,5 @@ class PageViewerPanel(QWidget):
         w = self.tabs.currentWidget()
         if isinstance(w, MergeOrderWidget):
             if self.hide_sidebar: self.hide_sidebar()
-        elif self._manage_splitter_widget is None:   # manage mode owns it there
+        elif self._manage_tab is None:   # manage mode owns it there
             if self.show_sidebar: self.show_sidebar()

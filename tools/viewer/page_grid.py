@@ -11,7 +11,7 @@ from PyQt6.QtCore import Qt, QRect, pyqtSignal, QMimeData, QTimer
 from PyQt6.QtGui import (QPixmap, QImage, QColor, QDrag, QPainter, QPen,
                          QTransform, QFont)
 from tools.i18n import tr
-from tools.render.caches import _ThumbnailCache
+from tools.render.caches import _ThumbnailCache, _revision, cached_screen_page
 from tools.render.placeholder import paint_page_number
 from tools.render.queue import _ThumbSignals, _ThumbTask, _render_queue, _thumb_render_width
 from tools.theme import (STATUS, _DROP_THICKNESS, _TV, _paint_drop_marker,
@@ -122,6 +122,7 @@ class PageCard(QFrame):
         self._pending_ctrl_click  = False
 
         self._pixmap = None
+        self._thumb_satisfied = False
         self._caption = str(display_pos + 1)
         if pixmap is not None:
             self.set_pixmap(pixmap, rotation)
@@ -320,21 +321,8 @@ class PageGrid(QWidget):
         self._rebuilding = True
         try:
             # Cancel all pending thumbnail tasks
-            for t in self._thumb_tasks:
-                t.cancel()
-            self._thumb_tasks.clear()
-            _render_queue.cancel_queued(1)
-            self._thumb_gen += 1
-            gen = self._thumb_gen
-
-            # Build a uid→pixmap map from the existing cards so we can reuse
-            # them as placeholders instead of going blank during re-renders.
+            self.stop_thumbnail_work()
             old_cards = [self._cards[i] for i in self._live_cards]
-            old_pm_by_uid = {}
-            for c in old_cards:
-                pm = c.pixmap()
-                if pm and not pm.isNull():
-                    old_pm_by_uid[c.orig_idx] = pm
             self._cards = [None] * len(self.model.order)
             self._live_cards.clear()
 
@@ -353,43 +341,12 @@ class PageGrid(QWidget):
             self._render_width = _thumb_render_width(
                 self._layout_w * 1.5 if is_single else max(self._card_w * 2, 200))
 
-            positions = range(min(24, len(self._cards)))
-            for pos in positions:
-                uid = self.model.order[pos]
-                src_path, orig = self.model.page_source(uid, self.pdf_path)
-                rot            = self.model.get_rotation(uid)
-                c_w, c_h, render_w = self._layout_w, self._layout_h, self._render_width
-
-                # Show cached image if available; otherwise use old placeholder.
-                # Tasks are NOT submitted here — _schedule_visible() does that
-                # lazily based on the scroll position (avoids flooding for big PDFs).
-                cached = _ThumbnailCache.get((src_path, orig, rot, render_w))
-                if cached is None:
-                    cached = _ThumbnailCache.get_any(src_path, orig, rot)
-
-                if cached is not None:
-                    pm = QPixmap.fromImage(cached).scaled(
-                        c_w, c_h,
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation)
-                else:
-                    pm = old_pm_by_uid.get(uid)
-                    if pm is not None:
-                        pm = pm.scaled(c_w, c_h,
-                                       Qt.AspectRatioMode.KeepAspectRatio,
-                                       Qt.TransformationMode.FastTransformation)
-
-                card = PageCard(pos, uid, pm, 0, self, c_w, c_h,
-                                page_index=orig)
-                card.set_selected(self.model.is_selected(pos))
-                card.clicked.connect(self._on_click)
-                self._cards[pos] = card
-                self._live_cards.add(pos)
-
-            # Destroy old cards after new ones are ready
             for c in old_cards:
                 c.hide()
                 c.deleteLater()
+            # A standalone grid has no scroll viewport to size its first row.
+            if self._cards and not self.isVisible() and self.parent() is None:
+                self._materialize(0)
             self._relayout()
             # Kick off thumbnail loading for currently visible cards only
             QTimer.singleShot(0, self._connect_scroll)
@@ -406,25 +363,50 @@ class PageGrid(QWidget):
         card = self._cards[cidx]
         if card is not None:
             card.set_image(image)
+            card._thumb_satisfied = True
 
     def _materialize(self, pos):
         """Create one nearby card only when its viewport needs it."""
-        if self._cards[pos] is not None:
-            return self._cards[pos]
+        card = self._cards[pos]
+        if card is not None:
+            return card
         uid = self.model.order[pos]
         src_path, orig = self.model.page_source(uid, self.pdf_path)
         rot = self.model.get_rotation(uid)
         render_w = self._render_width
-        cached = (_ThumbnailCache.get((src_path, orig, rot, render_w))
-                  or _ThumbnailCache.get_any(src_path, orig, rot))
+        cached = _ThumbnailCache.get((src_path, orig, rot, render_w))
+        sufficient = cached is not None
+        if cached is None:
+            cached, _ = cached_screen_page(src_path, orig, rot, render_w)
+            # The page fits inside the card. Filling either dimension
+            # means the cached page can be shown without enlarging it.
+            sufficient = cached is not None and (
+                cached.width() >= self._layout_w or cached.height() >= self._layout_h)
         pm = QPixmap.fromImage(cached) if cached is not None else None
         card = PageCard(pos, uid, pm, 0, self, self._layout_w, self._layout_h,
                         page_index=orig)
         card.set_selected(self.model.is_selected(pos))
+        card._thumb_satisfied = sufficient
+        card._source_revision = _revision(src_path)
         card.clicked.connect(self._on_click)
         self._cards[pos] = card
         self._live_cards.add(pos)
         return card
+
+    def stop_thumbnail_work(self):
+        self._thumb_gen += 1
+        for task in self._thumb_tasks:
+            task.cancel()
+        self._thumb_tasks.clear()
+
+    def hideEvent(self, event):
+        self.stop_thumbnail_work()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # A window restored after being hidden may keep the same geometry.
+        QTimer.singleShot(0, self._schedule_visible)
 
     # ── Lazy thumbnail loading ────────────────────────────────────────────────
 
@@ -447,29 +429,31 @@ class PageGrid(QWidget):
 
     def _schedule_visible(self, _=None):
         """Submit thumb tasks only for cards visible in the scroll viewport.
-        A one-viewport buffer above and below is included so scrolling feels
-        instant.  Already-cached and already-scheduled cards are skipped."""
+        Keep a buffer of cards for scrolling, but spend render time only on
+        pages intersecting the viewport. Cache hits need no render task."""
         if not self._cards or not self.isVisible():
             return
         sa = self._get_scroll_area()
         if sa is not None:
             scroll_y    = sa.verticalScrollBar().value()
             viewport_h  = sa.viewport().height() or 600
-            y_min = max(0, scroll_y - viewport_h)          # 1 vp above
-            y_max = scroll_y + 2 * viewport_h              # 2 vp below (scroll direction)
         else:
             # A detached grid (tests or a transient reparent) still must not
             # materialize an entire long document before it gets a viewport.
-            y_min, y_max = 0, 2 * (self.height() or 600)
+            scroll_y, viewport_h = 0, self.height() or 600
 
         gen      = self._thumb_gen
         per_row  = self._per_row()
 
         cell_h = self._layout_h + 28 + GAP
-        row_min = max(0, int((y_min - MARGIN) // cell_h))
-        row_max = int((y_max - MARGIN) // cell_h) + 1
-        first = min(len(self._cards), row_min * per_row)
-        last = min(len(self._cards), (row_max + 1) * per_row)
+        def row_at(y):
+            return max(0, (y - MARGIN) // cell_h)
+
+        visible_first = row_at(scroll_y) * per_row
+        visible_last = min(len(self._cards),
+                           (row_at(scroll_y + viewport_h - 1) + 1) * per_row)
+        first = row_at(scroll_y - viewport_h) * per_row
+        last = min(len(self._cards), (row_at(scroll_y + 2 * viewport_h - 1) + 1) * per_row)
         # A bounded widget set keeps the switch and later scrolls fast even
         # for PDFs with thousands of pages. Cancel stale offscreen renders.
         for i in tuple(self._live_cards):
@@ -480,15 +464,17 @@ class PageGrid(QWidget):
                 self._cards[i] = None
                 self._live_cards.remove(i)
         for task in self._thumb_tasks:
-            if not first <= task._cidx < last:
+            if not visible_first <= task._cidx < visible_last:
                 task.cancel()
+        self._thumb_tasks = [t for t in self._thumb_tasks if t._active]
         cell_w = self._layout_w + 16 + GAP
         for i in range(first, last):
             card = self._materialize(i)
             card.move(MARGIN + i % per_row * cell_w,
                       MARGIN + i // per_row * cell_h)
             card.show()
-            self._maybe_schedule(i, gen)
+            if visible_first <= i < visible_last:
+                self._maybe_schedule(i, gen)
 
     def _maybe_schedule(self, cidx, gen):
         """Submit a thumb task for card[cidx] if its thumbnail isn't cached yet."""
@@ -501,18 +487,23 @@ class PageGrid(QWidget):
         uid      = card.orig_idx
         src_path, orig = self.model.page_source(uid, self.pdf_path)
         rot      = self.model.get_rotation(uid)
-        key      = (src_path, orig, rot, render_w)
-        if _ThumbnailCache.get(key) is not None:
-            return   # already cached
-        # Prune finished tasks, then check for an in-flight task for this card
-        self._thumb_tasks = [t for t in self._thumb_tasks if t._active]
-        for t in self._thumb_tasks:
-            if t._cidx == cidx:
-                return  # already in flight
+        revision = _revision(src_path)
+        if card._source_revision != revision:
+            for task in self._thumb_tasks:
+                if task._cidx == cidx:
+                    task.cancel()
+            card._source_revision = revision
+            card._thumb_satisfied = False
+        if card._thumb_satisfied:
+            return
+        if any(t._active and t._cidx == cidx for t in self._thumb_tasks):
+            return
         task = _ThumbTask(gen, cidx, src_path, orig, rot,
                           render_w, self._thumb_signals)
         self._thumb_tasks.append(task)
-        _render_queue.submit(task, 1)   # P1: visible thumbnails
+        # These are the pages on screen in this mode. Let them preempt
+        # speculative renders and thumbnail batches from other tools.
+        _render_queue.submit(task, 0)
 
     def _relayout(self):
         if not self._cards:

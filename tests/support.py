@@ -31,6 +31,7 @@ from PIL import Image
 
 from tools.jobs import null_progress
 from tools.app_state import AppState
+from tools.render.document_cache import PDFIUM_LOCK
 from tools.viewer.model import PageModel
 from tools.panels.nup import NUpPanel
 
@@ -237,12 +238,14 @@ def _pdfium_page_text(path):
     """The text layer of each page, read through pdfium (which sees an OCR
     layer that pypdf's extract_text can miss). Named apart from _page_labels
     below — two helpers with one name silently shadowed each other."""
-    doc = pdfium.PdfDocument(path)
-    try:
-        return [doc[i].get_textpage().get_text_range().strip()
-                for i in range(len(doc))]
-    finally:
-        doc.close()
+    # The viewer can still be rendering when an export is inspected.
+    with PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(path)
+        try:
+            return [doc[i].get_textpage().get_text_range().strip()
+                    for i in range(len(doc))]
+        finally:
+            doc.close()
 
 
 def _open_single_view(path, w=1000, h=760):
