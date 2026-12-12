@@ -486,6 +486,7 @@ def recenter_on_paper(src_path, dest_path, paper_w_pt, paper_h_pt, factor=1.0):
 def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None):
     """Write a subset of pages (with rotations) to dest_path."""
     from pypdf import PdfReader, PdfWriter
+    from tools.pagebox import add_turned_page
     readers = {}
     def _rdr(p):
         if p not in readers:
@@ -502,9 +503,7 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None):
             src_path, orig = model.page_source(uid, pdf_path)
             rot            = model.get_rotation(uid)
             try:
-                writer.add_page(_rdr(src_path).pages[orig])
-                if rot:
-                    writer.pages[-1].rotate(rot)   # rotate writer's copy, not reader's
+                add_turned_page(writer, _rdr(src_path).pages[orig], rot)
             except Exception:
                 skipped.append(pos + 1)
             else:
@@ -1024,13 +1023,10 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
         for opt in _scaling_options(FIXED if fixed_sheet else scale_idx):
             cmd += ["-o", opt]
 
-        # Match the physical PDF's axes. Automatic rotation is encoded in its
-        # content, so overriding a queue's auto-rotate default cannot undo it.
-        # With unknown stock only displayed rotations were baked; the queue
-        # still owns media orientation because no target size is known.
         if sheet:
-            cmd += ["-o", "orientation-requested=3",
-                    "-o", "pdfAutoRotate=false", "-o", "landscape=false"]
+            # Prepared pages agree with the canonical media axes. Some queues
+            # apply orientation-requested as another rotation (e.g. the C70).
+            cmd += ["-o", "pdfAutoRotate=false", "-o", "landscape=false"]
 
         if duplex:
             # Emit BOTH the IPP attribute AND the PPD driver keyword.

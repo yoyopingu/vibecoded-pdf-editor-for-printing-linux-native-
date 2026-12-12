@@ -18,6 +18,7 @@ from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
 from tools.i18n import tr
+from tools.pagebox import displayed_size, write_view_pages
 
 
 @dataclass(frozen=True)
@@ -132,29 +133,20 @@ def _run(report, command, timeout=300):
 
 
 def _snapshot(sources, path, report, *, crop_to_visible=True):
-    readers = {}
+    """Write independent view pages and retain the document's form."""
     writer = PdfWriter()
     try:
-        for source, index, rotation in sources:
-            report.check()
-            if source not in readers:
-                readers[source] = PdfReader(source, strict=False)
-            reader = readers[source]
-            # A repeated source page must remain an independent copy: rotating
-            # its second instance must not rotate the first as well. append
-            # also retains AcroForm, unlike a bare add_page.
-            writer.reset_translation(reader)
-            writer.append(reader, pages=[index], import_outline=False)
-            page = writer.pages[-1]
-            if rotation:
-                page.rotate(rotation)
-            if crop_to_visible:
+        pages = write_view_pages(
+            writer,
+            [(source, index) for source, index, _ in sources],
+            [rotation for _, _, rotation in sources],
+            check=report.check)
+        if crop_to_visible:
+            for page in pages:
                 page.mediabox = page.cropbox
         writer.write(path)
     finally:
         writer.close()
-        for reader in readers.values():
-            reader.close()
 
 
 def _images(src, targets, fmt, dpi, stage, report, count, quality, compression):
@@ -260,9 +252,10 @@ def _epub(src, target, stage, report):
             report(tr('Seite {i} / {total}…').format(i=i, total=len(reader.pages)))
             svg = os.path.join(stage, f'page-{i}.svg')
             _run(report, [program, '-svg', '-origpagesizes', '-f', str(i), '-l', str(i), src, svg])
-            width, height = float(page.cropbox.width), float(page.cropbox.height)
-            if page.rotation % 180:
-                width, height = height, width
+            # The page as it is displayed: the CropBox clipped to the
+            # MediaBox, and the file's own /Rotate — which may sit on a
+            # /Pages node and is then not in page.rotation at all.
+            width, height = displayed_size(page)
             label = escape(tr('Seite {p0}').format(p0=i))
             book.write(svg, f'OEBPS/page-{i}.svg', compress_type=zipfile.ZIP_DEFLATED)
             book.writestr(f'OEBPS/page-{i}.xhtml',

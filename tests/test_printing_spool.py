@@ -115,11 +115,11 @@ def test_every_scaling_mode_sends_exactly_one_instruction():
 
 
 def test_orientation_options_match_the_prepared_physical_page_axes():
-    """Automatic turns landscape content into portrait stock inside the PDF.
+    """Automatic turns landscape content into the stock's axes inside the PDF.
 
-    The old job-wide landscape flag left filters to rotate mixed pages. Auto
-    and explicit Landscape now both send canonical feed axes, with rotation
-    in the content. Sending landscape to a filter can rotate it again.
+    Explicit orientation also uses canonical feed axes, with rotation in the
+    content. A queue can turn a prepared page again if sent an orientation
+    request, so matching media and prepared pages need no such request.
     """
     import os
     from reportlab.lib.pagesizes import A4
@@ -129,17 +129,16 @@ def test_orientation_options_match_the_prepared_physical_page_axes():
         c = canvas.Canvas(land, pagesize=(A4[1], A4[0]))
         c.drawString(40, 100, "LANDSCAPE"); c.showPage(); c.save()
 
-    def orient_for(src, orient_idx):
-        opts = _lp_options(duplex=False, src=src, orient_idx=orient_idx)
+    def orient_for(src, orient_idx, paper_key="A4"):
+        opts = _lp_options(duplex=False, src=src, orient_idx=orient_idx,
+                           paper_key=paper_key)
         return [o for o in opts if o.startswith("orientation-requested")]
 
-    assert orient_for(land, 0) == ["orientation-requested=3"], \
-        "automatic rotation must agree with the prepared portrait stock"
-    assert orient_for(land, 2) == ["orientation-requested=3"]
-    assert orient_for(land, 1) == ["orientation-requested=3"]
-    assert orient_for(FX["normal"], 0) == ["orientation-requested=3"], \
-        "a portrait document was reported as landscape"
-    return "all three orientations use canonical physical feed axes"
+    for orientation in (0, 1, 2):
+        assert orient_for(land, orientation) == []
+        assert orient_for(land, orientation, paper_key="Custom.420x297mm") == []
+    assert orient_for(FX["normal"], 0) == []
+    return "all prepared orientations use matching media and feed axes"
 
 
 def test_the_chosen_paper_tray_reaches_lp():

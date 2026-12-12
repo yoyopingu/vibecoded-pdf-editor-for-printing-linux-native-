@@ -216,7 +216,13 @@ def test_automatic_physical_rotation_is_in_the_pdf_before_any_printer_filter():
                     return original_run(command, timeout)
                 options = [command[i+1] for i, arg in enumerate(command[:-1]) if arg == '-o']
                 if paper:
-                    assert 'orientation-requested=3' in options
+                    # A portrait stock (A4) already matches the prepared
+                    # portrait page, so the job must not ask the driver to
+                    # rotate it: that request is what the C70 acted on. The
+                    # auto-rotate suppression and the named media stay.
+                    assert not any(o.startswith('orientation-requested')
+                                    for o in options), options
+                    assert 'media=A4' in options
                     assert 'pdfAutoRotate=false' in options and 'landscape=false' in options
                 else:
                     assert not any(o.startswith(('media=', 'orientation-requested=', 'pdfAutoRotate='))
@@ -294,7 +300,7 @@ def test_explicit_physical_orientation_preserves_layout_in_vector_and_bitmap():
             def capture(cmd, timeout):
                 if cmd[0] != 'lp':
                     return run(cmd, timeout)
-                assert 'orientation-requested=3' in cmd
+                assert not any(o.startswith('orientation-requested=') for o in cmd)
                 assert 'pdfAutoRotate=false' in cmd and 'print-scaling=none' in cmd
                 assert 'media=Custom.150x300' in cmd
                 assert all(abs(a - b) < 1 for a, b in zip(_shapes(cmd[-1])[0], (150, 300)))

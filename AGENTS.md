@@ -97,6 +97,32 @@ Imports only point downwards.
 - Do not guess a paper size. Unknown or "leave it to the printer" is `None` /
   empty, and the job sends no `media` option. Guessing A4 is how an SRA3 job
   printed an A4 area.
+- A page copied in the page manager is a second entry for the *same* source
+  page. pypdf's `rotate()` adds to the `/Rotate` it finds, and a reader hands
+  out the same page object for both entries, so the turn must go onto the
+  writer's copy — `tools.pagebox.add_turned_page()`, which clones the page
+  first. Turning the reader's page turned the second copy once more than the
+  first, and the document's second page came out 90 degrees further round.
+
+### Writing the page manager's view
+- The pages of the view are written in one place: `tools.pagebox.write_view_pages(writer, sources, rotations)`.
+  A module that resolves a turn (`get_rotation()`) must not put pages into a
+  pypdf writer itself. `tests/test_pagebox_rules.py` enforces that.
+- Write the view with `append`, not `add_page`. `add_page` copies the page
+  but not the catalog's `/AcroForm`, so every field was gone from the
+  flattened view and from the saved file as soon as the page manager had been
+  edited: the Formulare tool reported no fields and Ctrl+S wrote a file that
+  could no longer be filled in. `write_view_pages` appends the pages of one
+  file in a single call — one call per page would copy the reader's
+  resources once per page and double the file's size.
+- The print path is the one exception: `tools/printing/spool.py` writes its
+  subset itself, because it rebuilds the form for the printer
+  (`tools/printing/content.py`) instead of keeping the catalog's `/AcroForm`.
+- A quarter turn is told apart from a half turn in one place:
+  `tools.pagebox.is_quarter_turned()`. A turn of 90 or 270 degrees swaps the
+  page's width and height, a turn of 180 degrees does not. The places that
+  still spell `rotation % 180` out are listed in
+  `tests/test_pagebox_rules.py`; that list may only get shorter.
 
 ### Document input
 - `tools/input_formats.py` owns accepted extensions: real Pillow readers,
@@ -264,6 +290,10 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   app and rotate the landscape layout into portrait feed coordinates.
   Some filters turn mismatched page shapes during Fit even with auto-rotation
   disabled. Send these prepared sheets at 100%, with no further rotation.
+  Prepared pages and named media share feed axes. Leave CUPS
+  `orientation-requested` unset because a queue can apply it as another
+  rotation (observed on the C70). Keep `pdfAutoRotate=false` and
+  `landscape=false`.
   Apply all fixed percentages before Ghostscript so it cannot clip first.
   Unknown paper keeps displayed page axes and sends no guessed media or
   orientation to CUPS. The Qt fallback leaves the device's paper size alone

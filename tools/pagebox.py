@@ -54,6 +54,17 @@ def _visible_box(page):
     return x0, y0, x1, y1
 
 
+def is_quarter_turned(rotation) -> bool:
+    """True when the turn swaps the page's width and height.
+
+    A page turned by 90 or 270 degrees is a portrait sheet on a landscape
+    page and the other way round. The test is written out instead of
+    ``rotation % 180`` because a turn of 180 keeps the shape, and mixing the
+    two up is how a landscape sheet ended up on a portrait one.
+    """
+    return int(rotation or 0) % 180 == 90
+
+
 def displayed_size(page, extra_rot=0):
     """(width, height) as displayed, including a page-manager rotation on top
     of the file's own /Rotate. ``extra_rot`` is degrees, clockwise in the PDF
@@ -61,7 +72,7 @@ def displayed_size(page, extra_rot=0):
     x0, y0, x1, y1 = _visible_box(page)
     w, h = x1 - x0, y1 - y0
     rot = (_inherited_rotate(page) + int(extra_rot or 0)) % 360
-    if rot in (90, 270):
+    if is_quarter_turned(rot):
         w, h = h, w
     return w, h
 
@@ -111,6 +122,93 @@ def _display_matrix(box, rot):
     if rot == 270:
         return (0.0, 1.0, -1.0, 0.0, y1, -x0)
     return (1.0, 0.0, 0.0, 1.0, -x0, -y0)
+
+
+def add_turned_page(writer, page, rotation):
+    """Add `page` to a pypdf writer, turned by `rotation` degrees clockwise.
+
+    The turn goes onto the writer's copy, never onto the reader's page.
+    pypdf's rotate() *adds* to the /Rotate it finds, and a reader hands out the
+    same page object for every copy of a source page — so turning the reader's
+    page for the second copy of a page turned it once more than the first, and
+    the document's second page came out a further 90 degrees round than its
+    first. add_page clones the page, so every written page keeps its own
+    /Rotate.
+
+    `rotation` is the page manager's turn. The file's own /Rotate is kept and
+    turned with it, which is what the viewer shows (see displayed_size).
+    """
+    added = writer.add_page(page)
+    if rotation:
+        added.rotate(rotation)
+    return added
+
+
+def write_view_pages(writer, sources, rotations=None, check=None):
+    """Write the pages a page manager shows into `writer`.
+
+    `sources` is a list of (path, page_index) in display order, `rotations` a
+    parallel list of the page manager's turns in degrees (0 for none). The
+    written pages are returned, in the same order.
+
+    Why not add_page: it drops the catalog's /AcroForm, so a document with a
+    form lost every field as soon as the page manager had been edited — the
+    flattened view and Ctrl+S both wrote a file the Formulare tool could no
+    longer read. append keeps the form.
+
+    Why one append per file and not one per page: each append call copies the
+    reader's resources again unless the translation table survives it, so the
+    pages of one file go in with a single call. The output stays the size it
+    was, and every written page keeps its own /Rotate — a page the page
+    manager copied is a second entry for the same source page, and each copy
+    has to be turned on its own (see add_turned_page).
+    """
+    from pypdf import PdfReader
+    if rotations is None:
+        rotations = [0] * len(sources)
+    if len(rotations) != len(sources):
+        raise ValueError("rotations must have one entry per source")
+    readers = {}
+    written = []
+    runs = []                      # [(path, [(index, rotation), ...]), ...]
+    for (path, index), rot in zip(sources, rotations):
+        if runs and runs[-1][0] == path:
+            runs[-1][1].append((index, rot))
+        else:
+            runs.append((path, [(index, rot)]))
+    try:
+        for path, items in runs:
+            if check is not None:
+                check()
+            reader = readers.get(path)
+            if reader is None:
+                reader = PdfReader(path, strict=False)
+                readers[path] = reader
+                # Once per reader: a second reset would throw away the
+                # mapping of the pages already copied and copy the shared
+                # resources a second time.
+                writer.reset_translation(reader)
+            # A stale index (a page that is no longer in the file) is skipped
+            # rather than raised: the page manager can hold one after a failed
+            # insert, and one missing page must not lose the whole document.
+            items = [(i, r) for i, r in items if 0 <= i < len(reader.pages)]
+            if not items:
+                continue
+            before = len(writer.pages)
+            writer.append(reader, pages=[i for i, _ in items],
+                          import_outline=False)
+            for offset, (_, rot) in enumerate(items):
+                page = writer.pages[before + offset]
+                if rot:
+                    page.rotate(rot)
+                written.append(page)
+    finally:
+        for reader in readers.values():
+            try:
+                reader.close()
+            except Exception:
+                pass       # a reader that cannot be closed is not a failure
+    return written
 
 
 def _crop_hides_content(page) -> bool:
