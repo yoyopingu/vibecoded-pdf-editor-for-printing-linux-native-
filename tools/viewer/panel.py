@@ -185,11 +185,10 @@ class PageViewerPanel(QWidget):
         self._pre_manage_idx    = None   # gespeicherter Stack-Index vor Manage-Modus
         self._setup_ui()
         AppState.get().result_ready.connect(self._open_result_tab)
-        # Globaler Tab/Escape-Filter
+        # Qt removes the filter when its parent destroys it. Calling back
+        # into the viewer from its destroyed signal can hit a dead wrapper.
         self._key_filter = _ViewerKeyFilter(self)
         QApplication.instance().installEventFilter(self._key_filter)
-        self.destroyed.connect(
-            lambda: QApplication.instance().removeEventFilter(self._key_filter))
 
     def _toggle_manage(self):
         """
