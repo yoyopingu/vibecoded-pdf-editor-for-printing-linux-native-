@@ -154,11 +154,12 @@ Missing `gs`, `pdftoppm`, `tesseract`, `soffice`, `lp` / `lpstat` (optional
 traceback. Dependency lists live in `requirements.txt` and `README.md` only.
 
 ### UI
-- The page manager toolbar lives inside its document tab. Keep the tabs
+- The page manager's options column lives inside its document tab. Keep the tabs
   attached when changing views. The grid materializes only viewport cards
   and shares one action strip among them. Rotate and drag edits use the
   manager's undo history. Inserted blank pages use a one-page source so
   adding a blank does not rebuild the document or invalidate existing rasters.
+  Orientation selection reads displayed page geometry in an owned job.
 - A tool that is only a form is a slim options column beside the single-page
   viewer (`BasePanel._setup`). It does not get its own preview pane. N-Up,
   Crop/Scale and Broschüre show their output sheets, and Graustufen keeps its

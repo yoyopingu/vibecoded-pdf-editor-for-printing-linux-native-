@@ -327,6 +327,64 @@ def test_page_actions_follow_selection_and_apply_undoable_edits():
         _app.processEvents()
 
 
+def test_manager_selection_menu_uses_display_order_and_visible_orientation():
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QToolButton
+    from pypdf import PdfWriter
+    from tools.i18n import tr
+
+    tab, panel = _manage(5, "manager_selection.pdf")
+    # Page 1 is turned in the manager. Page 2 has a foreign CropBox that
+    # changes its orientation. Page 3 has an intrinsic PDF rotation.
+    first, second, third, fourth, fifth = tab.model.order
+    path = os.path.join(_TMP, "manager_selection_foreign.pdf")
+    writer = PdfWriter()
+    cropped = writer.add_blank_page(800, 600)
+    cropped.cropbox.upper_right = (300, 600)
+    writer.add_blank_page(300, 600).rotate(90)
+    writer.add_blank_page(400, 400)
+    with open(path, "wb") as file:
+        writer.write(file)
+    tab.model.foreign_src = {second: (path, 0), third: (path, 1), fourth: (path, 2)}
+    tab.model.rotations[first] = 90
+    tab.model.order = [fourth, third, fifth, first, second]
+
+    tab.resize(1000, 620)
+    tab.show()
+    tab._enter_manage()
+    try:
+        menu = next(button.menu() for button in panel.findChildren(QToolButton)
+                    if button.text() == tr("Auswählen"))
+        actions = {action.text(): action for action in menu.actions()}
+        actions[tr("Hochformatseiten")].trigger()
+        assert _wait_for(lambda: panel._orientation_job is None)
+        assert tab.model.selected == {second, fifth}
+        actions[tr("Querformatseiten")].trigger()
+        assert _wait_for(lambda: panel._orientation_job is None)
+        assert tab.model.selected == {first, third}
+
+        assert not panel._interval_row.isVisible()
+        actions[tr("Jede n-te Seite …")].trigger()
+        assert panel._interval_row.isVisible()
+        panel._interval.selectAll()
+        QTest.keyClicks(panel._interval, "3")
+        QTest.keyClick(panel._interval, Qt.Key.Key_Return)
+        assert tab.model.selected == {fifth}
+        assert panel.sel_edit.text() == "3" and not panel._interval_row.isVisible()
+        actions[tr("Gerade Seiten")].trigger()
+        assert tab.model.selected == {third, first}
+        actions[tr("Ungerade Seiten")].trigger()
+        assert tab.model.selected == {fourth, fifth, second}
+        actions[tr("Auswahl umkehren")].trigger()
+        assert tab.model.selected == {third, first}
+    finally:
+        tab.cancel_render_work()
+        tab.close()
+        tab.deleteLater()
+        _app.processEvents()
+
+
 def test_manager_save_rebases_pages_and_clears_obsolete_history():
     from shutil import copyfile
     from tools.viewer.panel import PageViewerPanel

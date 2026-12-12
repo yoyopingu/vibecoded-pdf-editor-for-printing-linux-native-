@@ -1,13 +1,21 @@
-"""The page manager toolbar and commands on the live PageModel."""
+"""The page manager controls and commands on the live PageModel."""
 import logging
 import os
 import tempfile
+from contextlib import ExitStack
+
+from PyQt6 import sip
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout,
-                             QLineEdit, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtGui import QIntValidator
+from PyQt6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                             QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy,
+                             QToolButton, QVBoxLayout, QWidget)
 from tools.app_state import AppState
 from tools.i18n import tr
+from tools.jobs import submit
+from tools.pagebox import displayed_size
+from tools.scrollbar import use_slim_scrollbars
 from tools.theme import _TV, _register_themed
 from tools.viewer.model import _parse_positions, _positions_to_str
 from tools.viewer.shortcuts import ThumbGridShortcutFilter
@@ -34,6 +42,10 @@ class ManagePanel(QWidget):
         self.status = status
         self._history = []
         self._redo_stack = []
+        self._orientation_job = None
+        self.grid.order_changed.connect(self._cancel_orientation_selection)
+        self.grid.selection_changed.connect(self._cancel_orientation_selection)
+        self.setFixedWidth(246)
         self._setup()
         self._filter = ThumbGridShortcutFilter(
             self.isVisible, self.grid, self._delete, self._copy,
@@ -43,30 +55,68 @@ class ManagePanel(QWidget):
         self.update_info()
 
     def _setup(self):
-        row = QHBoxLayout(self)
-        row.setContentsMargins(12, 8, 12, 8)
-        row.setSpacing(6)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        use_slim_scrollbars(scroll)
+        body = QWidget()
+        body.setObjectName("manageOptions")
+        options = QVBoxLayout(body)
+        options.setContentsMargins(14, 14, 14, 14)
+        options.setSpacing(8)
+        scroll.setWidget(body)
+        outer.addWidget(scroll)
 
-        back = self._button(tr("← Einzelansicht"), self.closed.emit)
-        back.setToolTip(tr("Zur Einzelansicht (Esc)"))
-        row.addWidget(back)
-        row.addSpacing(8)
+        title = QLabel(tr("Seiten verwalten"))
+        title.setObjectName("manageHeading")
+        options.addWidget(title)
+        options.addSpacing(4)
 
+        self._section(options, tr("AUSWAHL"))
         self.sel_edit = QLineEdit()
         self.sel_edit.setPlaceholderText(tr("z. B. 1, 3, 5-8"))
         self.sel_edit.setAccessibleName(tr("Seitenbereich"))
         self.sel_edit.setToolTip(tr("Seitenbereich eingeben und mit Enter bestätigen"))
-        self.sel_edit.setFixedWidth(116)
         self.sel_edit.returnPressed.connect(self._apply_sel_edit)
-        row.addWidget(self.sel_edit)
+        options.addWidget(self.sel_edit)
 
         selection = self._menu(tr("Auswählen"))
-        selection.menu().addAction(tr("Alle auswaehlen  (Strg+A)"), self.grid.select_all)
-        self._clear_action = selection.menu().addAction(
+        menu = selection.menu()
+        menu.addAction(tr("Alle auswaehlen  (Strg+A)"), self.grid.select_all)
+        self._clear_action = menu.addAction(
             tr("Auswahl aufheben  (Strg+D)"), self.grid.deselect_all)
-        row.addWidget(selection)
+        menu.addAction(tr("Auswahl umkehren"), self._invert_selection)
+        menu.addSeparator()
+        menu.addAction(tr("Hochformatseiten"), lambda: self._select_orientation(portrait=True))
+        menu.addAction(tr("Querformatseiten"), lambda: self._select_orientation(portrait=False))
+        menu.addSeparator()
+        menu.addAction(tr("Ungerade Seiten"), lambda: self._select_every(2, start=0))
+        menu.addAction(tr("Gerade Seiten"), lambda: self._select_every(2))
+        menu.addAction(tr("Jede n-te Seite …"), self._show_interval)
+        options.addWidget(selection)
 
-        row.addSpacing(8)
+        self._interval_row = QWidget()
+        self._interval_row.setObjectName("manageInterval")
+        interval_layout = QHBoxLayout(self._interval_row)
+        interval_layout.setContentsMargins(0, 0, 0, 0)
+        interval_layout.setSpacing(6)
+        self._interval = QLineEdit("2")
+        self._interval.setValidator(QIntValidator(1, 2_147_483_647, self._interval))
+        self._interval.setAccessibleName(tr("Seitenabstand"))
+        self._interval.returnPressed.connect(self._apply_interval)
+        interval_layout.addWidget(self._interval, 1)
+        apply = self._button(tr("Anwenden"), self._apply_interval)
+        self._interval.textChanged.connect(
+            lambda: apply.setEnabled(self._interval.hasAcceptableInput()))
+        interval_layout.addWidget(apply)
+        options.addWidget(self._interval_row)
+        self._interval_row.hide()
+
+        self._section(options, tr("OPERATIONEN"))
         edit = self._menu(tr("Bearbeiten"))
         menu = edit.menu()
         menu.aboutToShow.connect(
@@ -74,6 +124,7 @@ class ManagePanel(QWidget):
         self._copy_action = menu.addAction(tr("Kopieren  (Strg+C)"), self._copy)
         self._cut_action = menu.addAction(tr("Ausschneiden  (Strg+X)"), self._cut)
         self._paste_action = menu.addAction(tr("Einfuegen  (Strg+V)"), self._paste)
+        self._delete_action = menu.addAction(tr("Loeschen  (Entf)"), self._delete)
         menu.addSeparator()
         menu.addAction(tr("Leere Seite einfuegen"), self._insert_blank)
         menu.addAction(tr("Aus Datei(en) einfuegen..."), self._insert_from_file)
@@ -83,31 +134,44 @@ class ManagePanel(QWidget):
                          lambda: self.grid.rotate_selected(270))
         rotate.addAction(tr("90° im Uhrzeigersinn"),
                          lambda: self.grid.rotate_selected(90))
-        row.addWidget(edit)
+        options.addWidget(edit)
 
-        output = self._menu(tr("Ausgabe"))
+        history = QHBoxLayout()
+        self._undo_button = self._button(tr("Rückgängig"), self._undo)
+        self._undo_button.setToolTip(tr("Rueckgaengig  (Strg+Z)"))
+        self._redo_button = self._button(tr("Wiederholen"), self._redo)
+        self._redo_button.setToolTip(tr("Wiederholen (Strg+Y)"))
+        history.addWidget(self._undo_button, 1)
+        history.addWidget(self._redo_button, 1)
+        options.addLayout(history)
+
+        self._section(options, tr("Ausgabe"))
+        output = self._menu(tr("Exportieren und trennen"))
         menu = output.menu()
-        self._export_action = menu.addAction(tr("Auswahl als Datei speichern"),
-                                             lambda: self._split_selection())
+        # Extract and save selection write the same PDF. Keep one visible
+        # action with a name that makes both uses discoverable.
+        self._export_action = menu.addAction(tr("Auswahl als PDF extrahieren …"), self._extract)
         self._open_tab_action = menu.addAction(tr("Als neuen Tab oeffnen"), self._open_as_tab)
         menu.addSeparator()
         menu.addAction(tr("Jede Seite als Datei"), self._split_each)
         menu.addAction(tr("Alle N Seiten..."), self._split_n)
-        row.addWidget(output)
+        options.addWidget(output)
 
-        row.addSpacing(8)
-        self._undo_button = self._button("↶", self._undo, tr("Rueckgaengig  (Strg+Z)"))
-        self._redo_button = self._button("↷", self._redo, tr("Wiederholen (Strg+Y)"))
-        row.addWidget(self._undo_button)
-        row.addWidget(self._redo_button)
-        row.addStretch()
-
+        self._section(options, tr("ANSICHT"))
+        zoom = QHBoxLayout()
         for symbol, label, slot in (
             ("−", tr("Thumbnails verkleinern"), self.grid.zoom_out),
             ("+", tr("Thumbnails vergroessern"), self.grid.zoom_in),
             ("1:1", tr("Zoom zuruecksetzen"), self.grid.zoom_reset),
         ):
-            row.addWidget(self._button(symbol, slot, label))
+            zoom.addWidget(self._button(symbol, slot, label))
+        zoom.addStretch()
+        options.addLayout(zoom)
+        options.addStretch()
+
+        back = self._button(tr("← Einzelansicht"), self.closed.emit)
+        back.setToolTip(tr("Zur Einzelansicht (Esc)"))
+        options.addWidget(back)
 
         # One strip follows the active selection inside the viewport. Creating
         # controls for each page would defeat the grid's cheap tab switch.
@@ -129,9 +193,17 @@ class ManagePanel(QWidget):
         self._page_actions.setFixedSize(self._page_actions.sizeHint())
         self.grid.set_page_actions(self._page_actions)
 
+    @staticmethod
+    def _section(layout, text):
+        label = QLabel(text.upper())
+        label.setObjectName("manageSection")
+        layout.addSpacing(5)
+        layout.addWidget(label)
+
     def _menu(self, label):
         button = QToolButton(self)
         button.setObjectName("manageMenuButton")
+        button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         button.setText(label)
         button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(button)
@@ -156,6 +228,7 @@ class ManagePanel(QWidget):
 
     def hideEvent(self, e):
         super().hideEvent(e)
+        self._cancel_orientation_selection()
         QApplication.instance().removeEventFilter(self._filter)
 
     def _apply_theme(self):
@@ -163,7 +236,11 @@ class ManagePanel(QWidget):
         buttons = ("QPushButton#manageButton, QToolButton#manageMenuButton")
         panel_style = (
             f"QWidget#managePanel{{background:{t['panel_bg']};"
-            f"border-bottom:1px solid {t['border']};}}")
+            f"border-right:1px solid {t['border']};}}"
+            f"QScrollArea,QWidget#manageOptions,QWidget#manageInterval"
+            f"{{background:{t['panel_bg']};}}"
+            f"QLabel#manageHeading{{font-size:15px;font-weight:600;}}"
+            f"QLabel#manageSection{{font-size:11px;font-weight:600;color:{t['dim']};}}")
         controls = (
             f"{buttons}{{background:{t['btn_bg']};color:{t['text']};"
             f"border:1px solid {t['border']};border-radius:5px;padding:4px 8px;}}"
@@ -172,7 +249,8 @@ class ManagePanel(QWidget):
             f"QPushButton#manageButton:focus,QToolButton#manageMenuButton:focus"
             f"{{border-color:{t['acc']};}}"
             f"QPushButton#manageButton:disabled{{color:{t['vdim']};}}")
-        self.setStyleSheet(panel_style + controls)
+        self.setStyleSheet(panel_style + controls
+                           + "QToolButton#manageMenuButton{text-align:left;padding-right:24px;}")
         self._page_actions.setStyleSheet(
             f"QWidget#managePageActions{{background:{t['panel_bg']};"
             f"border:1px solid {t['border']};border-radius:6px;}}"
@@ -183,7 +261,7 @@ class ManagePanel(QWidget):
         positions = [i + 1 for i, uid in enumerate(self.model.order)
                      if uid in selected] if selected else []
         self.sel_edit.setText(self._positions_to_str(positions))
-        for action in (self._clear_action, self._copy_action, self._cut_action,
+        for action in (self._clear_action, self._copy_action, self._cut_action, self._delete_action,
                        self._export_action, self._open_tab_action):
             action.setEnabled(bool(selected))
         self._paste_action.setEnabled(bool(ManagePanel._shared_clipboard))
@@ -196,12 +274,67 @@ class ManagePanel(QWidget):
         """Parst den Eingabetext und setzt Auswahl — nur bei Enter."""
         positions = _parse_positions(self.sel_edit.text(), len(self.model.order))
         if positions:
-            self.model.selected = {self.model.order[i] for i in positions}
-            self.grid._update_selection()
-            self.grid.selection_changed.emit()
-        # Feld immer auf die kompakte Darstellung normalisieren (auch bei
-        # ungültiger Eingabe — die Auswahl bleibt dann unverändert).
-        self.update_info()
+            self._set_selection(self.model.order[i] for i in positions)
+        else:
+            self.update_info()
+
+    def _set_selection(self, uids):
+        self.model.selected = set(uids)
+        self.grid._update_selection()
+        self.grid.selection_changed.emit()
+
+    def _invert_selection(self):
+        self._set_selection(set(self.model.order) - self.model.selected)
+
+    def _show_interval(self):
+        self._interval_row.show()
+        self._interval.setFocus()
+        self._interval.selectAll()
+
+    def _apply_interval(self):
+        if not self._interval.hasAcceptableInput():
+            return
+        interval, ok = self._interval.locale().toInt(self._interval.text())
+        if not ok:
+            return
+        self._select_every(interval)
+        self._interval_row.hide()
+        self.sel_edit.setFocus()
+
+    def _select_every(self, interval, start=None):
+        # The default selects N, 2N, 3N in current document order.
+        start = interval - 1 if start is None else start
+        self._set_selection(self.model.order[start::interval])
+
+    def _cancel_orientation_selection(self):
+        if self._orientation_job is not None:
+            self._orientation_job.cancel()
+            self._orientation_job = None
+            if self.status.text() == tr("Seitenausrichtung wird geprüft …"):
+                self.status.clear()
+
+    def _select_orientation(self, portrait):
+        self._cancel_orientation_selection()
+        sources = tuple((uid, *self.model.page_source(uid, self.pdf_path),
+                         self.model.get_rotation(uid)) for uid in self.model.order)
+        self.status.setText(tr("Seitenausrichtung wird geprüft …"))
+
+        def done(uids):
+            if sip.isdeleted(self) or self._orientation_job is not job:
+                return
+            self._orientation_job = None
+            self._set_selection(uids)
+            self.status.setText("" if uids else tr("Keine passenden Seiten."))
+
+        def error(exc):
+            if sip.isdeleted(self) or self._orientation_job is not job:
+                return
+            self._orientation_job = None
+            self.status.setText(tr('Fehler: {p0}').format(p0=exc))
+
+        job = submit(lambda task: _pages_with_orientation(task, sources, portrait),
+                     owner=self, name="select-page-orientation", on_done=done, on_error=error)
+        self._orientation_job = job
 
     def _snapshot(self):
         return (
@@ -229,6 +362,7 @@ class ManagePanel(QWidget):
         # and rotation offsets cannot be replayed against the rebased PDF.
         self._history.clear()
         self._redo_stack.clear()
+        self._cancel_orientation_selection()
         self._swap_source(path)
         self.grid._rebuild()
         self.update_info()
@@ -439,7 +573,6 @@ class ManagePanel(QWidget):
         global _blank_sources
         try:
             from pypdf import PdfReader, PdfWriter
-            from tools.pagebox import displayed_size
 
             if self.model.selected:
                 insert_at = 1 + max(i for i, uid in enumerate(self.model.order)
@@ -620,3 +753,22 @@ class ManagePanel(QWidget):
         except Exception as e:
             logging.exception("manage: _split_n failed")
             self.status.setText(tr('Fehler: {p0}').format(p0=e))
+
+
+def _pages_with_orientation(job, sources, portrait):
+    """Read each source page tree once, without waiting for raster work."""
+    from pypdf import PdfReader
+
+    readers = {}
+    matches = set()
+    with ExitStack() as stack:
+        for uid, path, index, rotation in sources:
+            if job.cancelled:
+                return matches
+            if path not in readers:
+                stream = stack.enter_context(open(path, "rb"))
+                readers[path] = PdfReader(stream, strict=False)
+            width, height = displayed_size(readers[path].pages[index], rotation)
+            if (height > width if portrait else width > height):
+                matches.add(uid)
+    return matches

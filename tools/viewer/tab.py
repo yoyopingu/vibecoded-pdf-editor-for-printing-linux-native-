@@ -7,7 +7,7 @@ its children, and each child walks back up the parent chain to ask which tab
 owns it, so the tab imports them at call time and they import the tab normally.
 """
 import os, logging, tempfile
-from PyQt6.QtWidgets import QVBoxLayout, QFrame, QScrollArea, QStackedWidget, QWidget, QSizePolicy
+from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QFrame, QScrollArea, QStackedWidget, QWidget, QSizePolicy
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 from tools.app_state import AppState
 from tools.i18n import tr
@@ -121,7 +121,7 @@ class PdfTab(PdfTabBase):
         use_slim_scrollbars(grid_scroll)
 
         view = QWidget()
-        layout = QVBoxLayout(view)
+        layout = QHBoxLayout(view)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         panel = ManagePanel(self.model, self.pdf_path, grid, self, self._manage_message)
