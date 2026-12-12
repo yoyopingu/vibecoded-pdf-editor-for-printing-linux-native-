@@ -232,6 +232,12 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
 
 ## Print dialog
 
+- The print progress popup tracks preparation and handoff. Page events carry
+  document page numbers (or output sheet numbers for imposed layouts).
+  Ghostscript and pdfium can leave the page bar busy while they work because
+  they do not supply a within-page percentage. Queue acceptance completes
+  the popup; it cannot report physical printer progress.
+
 `docs/print-dialog-concept.html` is the original arrangement (preview left,
 settings right, text tabs for Größe / Poster / Mehrere / Broschüre, no Page
 Setup, no odd/even subset, copy order as `1,2,3,1,2,3` vs `1,1,2,2,3,3`).

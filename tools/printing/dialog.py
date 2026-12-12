@@ -6,15 +6,17 @@ collation, resolved against what the printer says it can do. The sending
 itself is tools/printing/spool.py; this decides what to ask it for.
 """
 import os, logging
+from dataclasses import replace
 from PyQt6.QtWidgets import (QButtonGroup, QWidget, QVBoxLayout, QHBoxLayout,
                              QPushButton, QTabBar, QSizePolicy,
                              QLabel, QFrame, QApplication, QScrollArea, QDialog,
-                             QSpinBox, QLineEdit, QCheckBox, QGroupBox)
+                             QSpinBox, QLineEdit, QCheckBox, QGroupBox, QProgressBar)
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QSize, QRectF, QSizeF
 from PyQt6.QtGui import (QPageLayout, QPixmap, QPainter, QPen, QColor,
                          QIcon, QPainterPath)
 from tools.i18n import tr
 from tools.printing.preview import _PrintPreview
+from tools.printing.progress import PageProgress, page_update
 from tools.render.images import pil_to_qpixmap
 from tools.printing import prefs
 from tools.printing.content import (
@@ -160,7 +162,7 @@ class PrintDialog(QDialog):
     # Print-job results delivered from the worker thread to the GUI thread.
     # (A background thread has no event loop, so QTimer.singleShot never fires
     # there — signals are auto-queued to the GUI thread instead.)
-    _print_status   = pyqtSignal(str)
+    _print_status   = pyqtSignal(object)
     _print_finished = pyqtSignal(object, int, object)   # pages, copies, skipped
     _print_failed   = pyqtSignal(str)
     _print_qt_send  = pyqtSignal(object)                # packed args tuple
@@ -2012,19 +2014,27 @@ class PrintDialog(QDialog):
                 n=n, name=self.printer_combo.currentText()))
         self._set_printing(True)
 
-        # Progress popup — shows the transfer stages as they happen.
-        from PyQt6.QtWidgets import QProgressDialog
-        self._progress = QProgressDialog(
-            tr("Druckauftrag wird vorbereitet…"), "", 0, 100, self)
+        # Keep job progress visible while the second bar follows the current page.
+        self._progress = QDialog(self)
         self._progress.setWindowTitle(tr("Drucken"))
         self._progress.setWindowModality(Qt.WindowModality.WindowModal)
-        self._progress.setCancelButton(None)       # a spooling job can't be cancelled
-        self._progress.setMinimumDuration(0)
-        self._progress.setAutoClose(False)
-        self._progress.setAutoReset(False)
-        self._progress.setValue(8)
+        self._progress.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+        progress_layout = QVBoxLayout(self._progress)
+        self._progress_label = QLabel(tr("Druckauftrag wird vorbereitet…"))
+        self._progress_label.setWordWrap(True)
+        progress_layout.addWidget(self._progress_label)
+        self._job_progress = QProgressBar()
+        self._job_progress.setAccessibleName(tr("Fortschritt des Druckauftrags"))
+        self._job_progress.setFormat(tr("Druckauftrag: %p%"))
+        self._job_progress.setValue(0)
+        progress_layout.addWidget(self._job_progress)
+        self._page_progress = QProgressBar()
+        self._page_progress.setRange(0, 0)
+        self._page_progress.setAccessibleName(tr("Fortschritt der aktuellen Seite"))
+        self._page_progress.setFormat(tr("Aktuelle Seite: %v/%m Schritte"))
+        progress_layout.addWidget(self._page_progress)
+        self._progress.setMinimumWidth(420)
         self._progress.show()
-        QApplication.processEvents()
 
         # ── Query printer DPI on GUI thread — QPrinter must not be used from ──
         # ── background threads (Qt constraint).                               ──
@@ -2054,15 +2064,21 @@ class PrintDialog(QDialog):
         import shutil, weakref
         self_ref = weakref.ref(self)
 
+        imposed_pages = False
+
+        def _report_page(update):
+            _report(replace(update, sheet=imposed_pages))
+
         def _report(msg):
             obj = self_ref()
-            if obj is not None:
+            if obj is not None and not _is_gone(obj):
                 try:
                     obj._print_status.emit(msg)   # queued to the GUI thread
                 except RuntimeError:
                     pass
 
         def _bg(job):
+            nonlocal imposed_pages
             errors = []
             print_path = self.pdf_path
             print_model = self.model
@@ -2093,7 +2109,8 @@ class PrintDialog(QDialog):
                     fd, imposed = tempfile.mkstemp(suffix="_imposed.pdf"); os.close(fd)
                     work.extend((sub, prep, imposed))
                     write_subset_pdf(
-                        self.pdf_path, self.model, pages_to_print, sub)
+                        self.pdf_path, self.model, pages_to_print, sub,
+                        page_progress=_report_page)
                     try:
                         prepare_print_pdf(sub, prep, comments_forms)
                         tile_src = prep
@@ -2106,6 +2123,7 @@ class PrintDialog(QDialog):
                         with PdfReader(tile_src, strict=False) as reader:
                             sizes = [displayed_size(page) for page in reader.pages]
                         pts = sheet_size(pts, orient_idx, sizes, handling)
+                    _report(tr("Druckbögen werden aufgebaut…"))
                     if handling == "poster":
                         n_out = build_poster_pdf(
                             tile_src, None, pts,
@@ -2134,6 +2152,7 @@ class PrintDialog(QDialog):
                             handling_opts.get("booklet_rotate", True),
                             imposed)
                         _report(tr("Broschüre: {n} Bogen…").format(n=n_out))
+                    imposed_pages = True
                     print_path = imposed
                     print_model = PageModel(n_out)
                     print_pages = list(range(n_out))
@@ -2166,8 +2185,10 @@ class PrintDialog(QDialog):
                                 color_mode, print_scale, print_orient,
                                 print_paper, qt_dpi, hw_margin_mm, _report,
                                 scale_pct=print_pct,
-                                comments_forms=print_comments)
-                            write_raster_pdf(rendered, save_pdf, qt_dpi)
+                                comments_forms=print_comments, page_progress=_report_page)
+                            kept = [p for p in print_pages if p + 1 not in skipped]
+                            write_raster_pdf(rendered, save_pdf, qt_dpi,
+                                             pages=kept, page_progress=_report_page)
                         else:
                             _report(tr("PDF wird geschrieben…"))
                             skipped = build_print_pdf(
@@ -2175,14 +2196,15 @@ class PrintDialog(QDialog):
                                 color_mode=color_mode, scale_idx=print_scale,
                                 scale_pct=print_pct, paper_key=print_paper,
                                 orient_idx=print_orient,
-                                comments_forms=print_comments, report=_report)
+                                comments_forms=print_comments, report=_report,
+                                page_progress=_report_page)
                         obj = self_ref()
-                        if obj is not None:
+                        if obj is not None and not job.cancelled and not _is_gone(obj):
                             obj._print_finished.emit(print_pages, copies, skipped)
                     except Exception as e:
                         logging.exception("print to pdf failed")
                         obj = self_ref()
-                        if obj is not None and not job.cancelled:
+                        if obj is not None and not job.cancelled and not _is_gone(obj):
                             obj._print_failed.emit(
                                 tr("Druckfehler:") + "\n" + str(e))
                     return
@@ -2199,9 +2221,10 @@ class PrintDialog(QDialog):
                             duplex_edge, printer_name, print_scale,
                             print_paper, print_orient, _report,
                             paper_source=paper_source, scale_pct=print_pct,
-                            comments_forms=print_comments, hw_margin_mm=hw_margin_mm)
+                            comments_forms=print_comments, hw_margin_mm=hw_margin_mm,
+                            page_progress=_report_page)
                         obj = self_ref()
-                        if obj is not None:
+                        if obj is not None and not job.cancelled and not _is_gone(obj):
                             obj._print_finished.emit(print_pages, copies, skipped)
                         return
                     except Exception as e:
@@ -2215,21 +2238,27 @@ class PrintDialog(QDialog):
                         print_pages, color_mode, print_scale, print_orient,
                         print_paper, qt_dpi, hw_margin_mm, _report,
                         scale_pct=print_pct,
-                        comments_forms=print_comments, physical=True)
+                        comments_forms=print_comments, physical=True,
+                        page_progress=_report_page)
                 except Exception as e:
                     errors.append(f"Qt render: {e}")
                     msg = tr("Druckfehler:") + "\n" + "\n".join(errors)
                     obj = self_ref()
-                    if obj is not None and not job.cancelled:
+                    if obj is not None and not job.cancelled and not _is_gone(obj):
                         obj._print_failed.emit(msg)
                     return
 
                 obj = self_ref()
-                if obj is not None and not job.cancelled:
+                if obj is not None and not job.cancelled and not _is_gone(obj):
                     obj._print_qt_send.emit((
                         rendered, skipped, print_pages, copies, color_mode,
                         collate, duplex, duplex_edge, printer_name, print_paper,
                         print_orient, qt_dpi))
+            except Exception as e:
+                logging.exception("print preparation failed")
+                obj = self_ref()
+                if obj is not None and not job.cancelled and not _is_gone(obj):
+                    obj._print_failed.emit(tr("Druckfehler:") + "\n" + str(e))
             finally:
                 from tools.ghostscript import unlink as _unlink
                 _unlink(*work)
@@ -2237,37 +2266,42 @@ class PrintDialog(QDialog):
         from tools.jobs import submit
         self._print_job = submit(_bg, owner=self, name="print-job")
 
-    def _progress_pct(self, msg):
-        """Map a status message to an approximate transfer-progress percentage.
-
-        Matches on language-independent tokens (the ``x / y`` fraction) and on
-        both the German and English keyword stems, so translated status text
-        still advances the progress bar correctly.
-        """
-        import re
-        m = re.search(r'(\d+)\s*/\s*(\d+)', msg)   # "Seite x / y" / "page x / y"
-        if m:   # per-page rendering (Qt fallback) gives a real fraction
-            x, tot = int(m.group(1)), max(1, int(m.group(2)))
-            return 15 + int(60 * x / tot)
-        low = msg.lower()
-        if "zusammenstellen" in low or "collecting" in low:  return 20
-        if "ghostscript" in low or "normalis" in low:        return 50
-        if "sende an drucker" in low or "sending to printer" in low: return 85
-        if "fallback" in low or "render" in low:             return 30
-        return None
-
-    def _on_print_status(self, msg):
+    def _on_print_status(self, update):
+        if isinstance(update, PageProgress):
+            title = tr("Bogen {page} ({position}/{total})") if update.sheet else tr(
+                "Seite {page} ({position}/{total})")
+            title = title.format(page=update.page, position=update.position, total=update.total)
+            msg = f"{title} — {update.stage}"
+        else:
+            msg = update
         self.status_lbl.setText(msg)
-        if self._progress is not None:
-            self._progress.setLabelText(msg)
-            pct = self._progress_pct(msg)
-            if pct is not None:
-                # Only ever advance the bar, never jump backwards.
-                self._progress.setValue(max(self._progress.value(), pct))
+        if self._progress is None:
+            return
+
+        self._progress_label.setText(msg)
+        if isinstance(update, PageProgress) and update.steps:
+            self._page_progress.setRange(0, update.steps)
+            self._page_progress.setValue(update.completed)
+        else:
+            self._page_progress.setRange(0, 0)
+        if isinstance(update, PageProgress):
+            start, end = {"collect": (0, 20), "layout": (25, 45),
+                          "normalize": (45, 80), "render": (45, 80),
+                          "output": (80, 95)}[update.phase]
+            finished = update.position - 1 + update.completed / max(1, update.steps)
+            pct = start + int((end - start) * finished / update.total)
+            self._job_progress.setValue(max(self._job_progress.value(), pct))
+        elif update == tr("Sende an Drucker…"):
+            self._job_progress.setValue(95)
+        # Repaint also during synchronous Qt drawing on the GUI thread.
+        # Avoid pumping events in the middle of a native printer call.
+        self._progress.repaint()
+        self._page_progress.repaint()
 
     def _close_progress(self):
         if self._progress is not None:
             self._progress.close()
+            self._progress.deleteLater()
             self._progress = None
 
     def _on_print_failed(self, msg):
@@ -2303,10 +2337,11 @@ class PrintDialog(QDialog):
             msg += tr("  (Übersprungen: S. {skipped})").format(skipped=skipped)
         self.status_lbl.setText(msg)
         if self._progress is not None:
-            self._progress.setLabelText(
+            self._progress_label.setText(
                 tr("Fertig — PDF gespeichert.") if self._is_pdf_printer()
                 else tr("Fertig — an Drucker gesendet."))
-            self._progress.setValue(100)
+            self._job_progress.setValue(100)
+            self._page_progress.hide()
         # Briefly show 100 %, then close the popup AND the print dialog.
         QTimer.singleShot(600, self._after_print_close)
 
@@ -2389,7 +2424,11 @@ class PrintDialog(QDialog):
                 raise RuntimeError(tr("QPainter konnte nicht gestartet werden."))
             try:
                 first = True
-                for pil, page_orient, _target_w, _target_h in rendered:
+                kept = [p for p in pages if p + 1 not in skipped]
+                for i, (pil, page_orient, _target_w, _target_h) in enumerate(rendered):
+                    stage = "Seite wird an den Drucker übergeben…"
+                    page_update(self._on_print_status, "output", kept, i, stage, steps=0,
+                                sheet=self.handling != "size")
                     if sheet is None and orient_idx == 0 and not first:
                         printer.setPageOrientation(page_orient)
                     if not first:
@@ -2406,6 +2445,9 @@ class PrintDialog(QDialog):
                     cx = (area.width() - pm.width()) // 2
                     cy = (area.height() - pm.height()) // 2
                     painter.drawPixmap(cx, cy, pm)
+                    page_update(self._on_print_status, "output", kept, i, stage, 1,
+                                sheet=self.handling != "size")
+                self._on_print_status(tr("Sende an Drucker…"))
             finally:
                 painter.end()
 
