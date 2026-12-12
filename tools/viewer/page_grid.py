@@ -119,7 +119,7 @@ class PageCard(QFrame):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._selected            = False
         self._drag_pos            = None
-        self._pending_ctrl_click  = False
+        self._pending_click       = False
 
         self._pixmap = None
         self._thumb_satisfied = False
@@ -162,22 +162,21 @@ class PageCard(QFrame):
         if e.button() != Qt.MouseButton.LeftButton:
             return
         self._drag_pos = e.position().toPoint()
-        mods  = QApplication.keyboardModifiers()
-        ctrl  = bool(mods & Qt.KeyboardModifier.ControlModifier)
-
-        # Ctrl+click on an already-selected card: don't deselect yet — wait to
-        # see if the user drags (multi-drag) or just releases (then deselect).
-        if ctrl and self._selected:
-            self._pending_ctrl_click = True
+        # Preserve the selection until we know if the gesture is a drag.
+        if self._selected:
+            self._pending_click = True
         else:
-            self._pending_ctrl_click = False
+            self._pending_click = False
             self.clicked.emit(self.display_pos)
 
     def mouseReleaseEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton and getattr(self, '_pending_ctrl_click', False):
-            # No drag happened — process the deferred Ctrl+click now
-            self._pending_ctrl_click = False
-            self.clicked.emit(self.display_pos)
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = None
+            if self._pending_click:
+                # An ordinary click reduces a multi-selection, but a drag
+                # starting on one of its cards carries the whole selection.
+                self._pending_click = False
+                self.clicked.emit(self.display_pos)
 
     def mouseMoveEvent(self, e):
         if not (e.buttons() & Qt.MouseButton.LeftButton): return
@@ -187,8 +186,7 @@ class PageCard(QFrame):
         mods  = QApplication.keyboardModifiers()
         ctrl  = bool(mods & Qt.KeyboardModifier.ControlModifier)
 
-        # Deferred Ctrl+click: card stays selected for multi-drag, no deselect
-        self._pending_ctrl_click = False
+        self._pending_click = False
 
         # Find parent grid
         grid = self.parent()
@@ -240,15 +238,19 @@ class PageCard(QFrame):
         # while it is active, but deleting the source widget mid-drag is unsafe.
         if grid:
             grid._dragging_card = self
+            grid._place_page_actions()
         try:
             drag.exec(actions)
         finally:
             if grid:
                 grid._dragging_card = None
+                if not any(grid._cards[i] is self for i in grid._live_cards):
+                    self.deleteLater()
                 grid._schedule_visible()
 
 
 class PageGrid(QWidget):
+    order_about_to_change = pyqtSignal()
     order_changed     = pyqtSignal()
     selection_changed = pyqtSignal()
 
@@ -261,6 +263,8 @@ class PageGrid(QWidget):
         self._dragging_card = None
         self._drop_indicator = -1
         self._last_click_pos   = None  # für Shift+Click Bereichsauswahl
+        self._active_uid = None
+        self._page_actions = None
         self._card_w  = default_card_width(self)   # zoombarer Thumbnail-Breite
         self._card_h  = card_height(self._card_w)
         # Background thumbnail rendering
@@ -312,7 +316,42 @@ class PageGrid(QWidget):
         # Before layout, width() returns 0; using a default prevents zero-column layouts
         # but we also clamp to at least 1 column.
         w = self.width() or 800
-        return max(1, (w - 2*MARGIN + GAP) // (self._card_w+16+GAP))
+        return max(1, (w - 2*MARGIN + GAP) //
+                   (card_size(self._card_w, self._card_h)[0] + self._action_gutter() + GAP))
+
+    def set_page_actions(self, widget):
+        self._page_actions = widget
+        widget.hide()
+        self._rebuild()
+
+    def _action_gutter(self):
+        return self._page_actions.width() + 4 if self._page_actions is not None else 0
+
+    def _cell_size(self):
+        w, h = card_size(self._layout_w, self._layout_h)
+        return w + self._action_gutter() + GAP, h + GAP
+
+    def _place_page_actions(self):
+        strip = self._page_actions
+        if strip is None:
+            return
+        scroll = self._get_scroll_area()
+        visible = self.visibleRegion().boundingRect()
+        # A visible fallback keeps range selections actionable when their
+        # anchor has scrolled out. Look only at the materialized cards.
+        candidates = [self._cards[i] for i in self._live_cards
+                      if self._cards[i]._selected and
+                      self._cards[i].geometry().intersects(visible)]
+        if not candidates or scroll is None or self._dragging_card is not None:
+            strip.hide()
+            return
+        card = min(candidates, key=lambda item: (item.orig_idx != self._active_uid,
+                                                item.display_pos))
+        y = max(card.y() + 6, visible.top() + 4)
+        y = min(y, visible.bottom() - strip.height() + 1)
+        strip.move(card.geometry().right() + 5, max(visible.top(), y))
+        strip.show()
+        strip.raise_()
 
     def _rebuild(self):
         # Crash-Guard: verhindert doppelten Aufruf
@@ -320,6 +359,7 @@ class PageGrid(QWidget):
             return
         self._rebuilding = True
         try:
+            self._resize_timer.stop()
             # Cancel all pending thumbnail tasks
             self.stop_thumbnail_work()
             old_cards = [self._cards[i] for i in self._live_cards]
@@ -331,19 +371,20 @@ class PageGrid(QWidget):
             self._layout_single = is_single
             grid_w    = max(100, self.width() or 800)
 
-            # Narrow single-column mode uses a full-width, uniform page well.
+            # Narrow single-column mode caps the thumbnail to the viewport.
             # Reading every page's exact dimensions here used to freeze the
             # switch on large documents. The thumbnail keeps its aspect ratio
             # inside the well when it arrives; geometry needs no PDF reads.
-            self._layout_w = max(60, grid_w - 2*MARGIN - 16) if is_single else self._card_w
-            self._layout_h = (int(self._layout_w * CARD_H / CARD_W)
-                              if is_single else self._card_h)
+            available_w = grid_w - 2 * MARGIN - 16 - self._action_gutter()
+            self._layout_w = min(self._card_w, max(60, available_w)) if is_single else self._card_w
+            self._layout_h = card_height(self._layout_w)
             self._render_width = _thumb_render_width(
                 self._layout_w * 1.5 if is_single else max(self._card_w * 2, 200))
 
             for c in old_cards:
                 c.hide()
-                c.deleteLater()
+                if c is not self._dragging_card:
+                    c.deleteLater()
             # A standalone grid has no scroll viewport to size its first row.
             if self._cards and not self.isVisible() and self.parent() is None:
                 self._materialize(0)
@@ -432,7 +473,11 @@ class PageGrid(QWidget):
         Keep a buffer of cards for scrolling, but spend render time only on
         pages intersecting the viewport. Cache hits need no render task."""
         if not self._cards or not self.isVisible():
+            if self._page_actions is not None:
+                self._page_actions.hide()
             return
+        if (self._per_row() == 1) != self._layout_single:
+            return  # The pending resize rebuild will schedule at the right size.
         sa = self._get_scroll_area()
         if sa is not None:
             scroll_y    = sa.verticalScrollBar().value()
@@ -445,7 +490,8 @@ class PageGrid(QWidget):
         gen      = self._thumb_gen
         per_row  = self._per_row()
 
-        cell_h = self._layout_h + 28 + GAP
+        cell_w, cell_h = self._cell_size()
+        left = self._row_left(per_row, cell_w)
         def row_at(y):
             return max(0, (y - MARGIN) // cell_h)
 
@@ -467,14 +513,14 @@ class PageGrid(QWidget):
             if not visible_first <= task._cidx < visible_last:
                 task.cancel()
         self._thumb_tasks = [t for t in self._thumb_tasks if t._active]
-        cell_w = self._layout_w + 16 + GAP
         for i in range(first, last):
             card = self._materialize(i)
-            card.move(MARGIN + i % per_row * cell_w,
+            card.move(left + i % per_row * cell_w,
                       MARGIN + i // per_row * cell_h)
             card.show()
             if visible_first <= i < visible_last:
                 self._maybe_schedule(i, gen)
+        self._place_page_actions()
 
     def _maybe_schedule(self, cidx, gen):
         """Submit a thumb task for card[cidx] if its thumbnail isn't cached yet."""
@@ -507,23 +553,29 @@ class PageGrid(QWidget):
 
     def _relayout(self):
         if not self._cards:
-            self.setMinimumHeight(200); return
+            self.setMinimumHeight(200)
+            self._place_page_actions()
+            return
         pr = self._per_row()
-        cell_w = self._layout_w + 16 + GAP
-        cell_h = self._layout_h + 28 + GAP
+        cell_w, cell_h = self._cell_size()
+        left = self._row_left(pr, cell_w)
         rows = (len(self._cards) + pr - 1) // pr
         for i in self._live_cards:
             card = self._cards[i]
-            card.move(MARGIN + i % pr * cell_w, MARGIN + i // pr * cell_h)
+            card.move(left + i % pr * cell_w, MARGIN + i // pr * cell_h)
             card.show()
         self.setMinimumHeight(MARGIN + rows * cell_h + MARGIN)
         self._schedule_visible()
         self.update()
 
+    def _row_left(self, columns, cell_w):
+        return max(MARGIN, (self.width() - columns * cell_w + GAP) // 2)
+
     def resizeEvent(self, e):
         # In single-page mode the card width must track the widget width.
         # Debounce to avoid triggering _rebuild on every pixel of a drag-resize.
-        if self._per_row() == 1 or (self._per_row() == 1) != self._layout_single:
+        single = self._per_row() == 1
+        if single or single != self._layout_single:
             self._resize_timer.start(120)
         else:
             self._relayout()
@@ -533,18 +585,18 @@ class PageGrid(QWidget):
         super().paintEvent(e)
         if self._drop_indicator < 0 or not self._cards: return
         pr = self._per_row()
+        cell_w, cell_h = self._cell_size()
+        left = self._row_left(pr, cell_w)
         p  = QPainter(self)
         if pr == 1:
             idx = min(self._drop_indicator, len(self._cards))
-            y = MARGIN + idx * (self._layout_h + 28 + GAP) - GAP // 2
-            _paint_drop_marker(p, MARGIN, y - _DROP_THICKNESS/2.0,
-                               self._layout_w + 16, horizontal=True)
+            y = MARGIN + idx * cell_h - GAP // 2
+            _paint_drop_marker(p, left, y - _DROP_THICKNESS/2.0,
+                               cell_w - GAP, horizontal=True)
         else:
-            cell_w = self._layout_w+16+GAP
-            cell_h = self._layout_h+28+GAP
             pos    = min(self._drop_indicator, len(self._cards))
             col    = pos % pr; row = pos // pr
-            x      = MARGIN + col*cell_w - GAP//2
+            x      = left + col*cell_w - GAP//2
             y      = MARGIN + row*cell_h
             _paint_drop_marker(p, x - _DROP_THICKNESS/2.0, y, self._layout_h)
         p.end()
@@ -553,12 +605,10 @@ class PageGrid(QWidget):
         if not self._cards: return 0
         n  = len(self._cards)
         pr = self._per_row()
+        cell_w, cell_h = self._cell_size()
         if pr == 1:
-            cell_h = self._layout_h + 28 + GAP
             return max(0, min(n, (pt.y() - MARGIN + cell_h // 2) // cell_h))
-        cell_w = self._layout_w + 16 + GAP
-        cell_h = self._layout_h + 28 + GAP
-        rel_x  = pt.x() - MARGIN
+        rel_x  = pt.x() - self._row_left(pr, cell_w)
         rel_y  = pt.y() - MARGIN
         col    = max(0, min(rel_x // cell_w, pr - 1))
         row    = max(0, rel_y // cell_h)
@@ -585,7 +635,7 @@ class PageGrid(QWidget):
         if shift and self._last_click_pos is not None:
             # Bereichsauswahl: alle Seiten zwischen letztem Klick und jetzt
             lo = min(self._last_click_pos, pos)
-            hi = max(self._last_click_pos, pos)
+            hi = min(len(self.model.order) - 1, max(self._last_click_pos, pos))
             for i in range(lo, hi + 1):
                 uid = self.model.order[i]
                 self.model.selected.add(uid)
@@ -593,15 +643,22 @@ class PageGrid(QWidget):
             self.model.select(pos, multi=ctrl)
             self._last_click_pos = pos
 
+        self._active_uid = self.model.order[pos]
         self._update_selection()
         self.selection_changed.emit()
 
     def _update_selection(self):
         for i in self._live_cards:
             self._cards[i].set_selected(self.model.is_selected(i))
+        self._place_page_actions()
 
     def handle_drop(self, from_pos, to_pos, multi=False, copy=False):
         self._drop_indicator = -1; self.update()
+        if not 0 <= from_pos < len(self.model.order):
+            return
+        if not copy and not multi and to_pos in (from_pos, from_pos + 1):
+            return
+        self.order_about_to_change.emit()
         if copy:
             # Ctrl+drag: duplicate pages at destination, leave originals in place
             if multi:
@@ -667,6 +724,9 @@ class PageGrid(QWidget):
 
     # Public
     def rotate_selected(self, deg):
+        if not self.model.order or deg % 360 == 0:
+            return
+        self.order_about_to_change.emit()
         self.model.rotate_selected(deg); self._rebuild(); self.order_changed.emit()
 
     def delete_selected(self):

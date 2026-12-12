@@ -7,8 +7,8 @@ its children, and each child walks back up the parent chain to ask which tab
 owns it, so the tab imports them at call time and they import the tab normally.
 """
 import os, logging, tempfile
-from PyQt6.QtWidgets import QVBoxLayout, QFrame, QScrollArea, QStackedWidget
-from PyQt6.QtCore import pyqtSignal, QTimer
+from PyQt6.QtWidgets import QVBoxLayout, QFrame, QScrollArea, QStackedWidget, QWidget, QSizePolicy
+from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 from tools.app_state import AppState
 from tools.i18n import tr
 from tools.pdf_access import is_locked
@@ -42,6 +42,9 @@ class PdfTab(PdfTabBase):
         layout.addWidget(self._stack, 1)
         self._manage_status = PreviewStatusBar()
         self._manage_count = self._manage_status.add_label()
+        self._manage_message = self._manage_status.add_label()
+        self._manage_message.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._manage_status.row.setStretchFactor(self._manage_message, 1)
         self._manage_status.hide()
         layout.addWidget(self._manage_status)
 
@@ -51,6 +54,7 @@ class PdfTab(PdfTabBase):
         self._stack.addWidget(self.single)
         self._manage_widget = None
         self._manage_panel  = None
+        self._manage_view   = None
 
     def cancel_render_work(self):
         """Stop everything this tab has on the render queue.
@@ -111,13 +115,20 @@ class PdfTab(PdfTabBase):
         grid_scroll = QScrollArea()
         grid_scroll.setWidgetResizable(True)
         grid_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        grid_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         grid = PageGrid(self.model, self.pdf_path, parent=grid_scroll.viewport())
         grid_scroll.setWidget(grid)
         use_slim_scrollbars(grid_scroll)
 
-        panel = ManagePanel(self.model, self.pdf_path, grid, parent=self, tab=self)
-        panel.hide()
+        view = QWidget()
+        layout = QVBoxLayout(view)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        panel = ManagePanel(self.model, self.pdf_path, grid, self, self._manage_message)
+        layout.addWidget(panel)
+        layout.addWidget(grid_scroll, 1)
         panel.closed.connect(self._exit_manage)
+        grid.order_about_to_change.connect(panel._save_history)
         grid.order_changed.connect(self.changed.emit)
         grid.order_changed.connect(panel.update_info)
         grid.selection_changed.connect(panel.update_info)
@@ -126,7 +137,8 @@ class PdfTab(PdfTabBase):
 
         self._manage_panel = panel
         self._manage_widget = grid_scroll
-        self._stack.addWidget(grid_scroll)
+        self._manage_view = view
+        self._stack.addWidget(view)
         self._update_manage_status()
 
     def _update_manage_status(self):
@@ -139,9 +151,13 @@ class PdfTab(PdfTabBase):
         self._build_manage_once()
         self._on_manage_exit = on_exit
         self.single.set_manager_active(True)
-        self._stack.setCurrentWidget(self._manage_widget)
+        self._stack.setCurrentWidget(self._manage_view)
         self._update_manage_status()
         self._manage_status.show()
+        self._manage_widget.setFocus()
+        # The hidden grid was built before it had viewport geometry. Build
+        # its first row at the final width before it can queue any renders.
+        self._manage_panel.grid._rebuild()
 
     def _exit_manage(self):
         self._leave_manage_view()
@@ -178,8 +194,8 @@ class PdfTab(PdfTabBase):
     def in_manage_mode(self):
         """True while this tab is showing the page manager rather than the
         single-page preview."""
-        return bool(self._manage_widget is not None
-                    and self._stack.currentWidget() is self._manage_widget)
+        return bool(self._manage_view is not None
+                    and self._stack.currentWidget() is self._manage_view)
 
     def selected_uids(self):
         """Selected pages in display order — empty when nothing is picked."""

@@ -143,18 +143,16 @@ def _open_in_manage(path):
     tab = vp.tabs.currentWidget()
     vp._toggle_manage()
     assert _wait_for(tab.in_manage_mode), "page manager did not open"
-    # Not findChild(): manage mode reparents the panel out of the tab and into
-    # the viewer's splitter. The tab keeps its own reference.
     panel = tab._manage_panel
     assert panel is not None and tab.in_manage_mode(), "page manager did not open"
     return vp, tab, panel
 
 
 def test_inserted_blank_page_renders_in_the_preview():
-    """"Leere Seite einfuegen" rebuilds the PDF into a temp file. The single-page
-    view has to follow it there — it used to keep the old, shorter path, so the
-    blank page's index was past the end of the file it was rendering from and
-    the preview showed the blue "render failed" fallback at a bogus size."""
+    """The single-page viewer must resolve an inserted blank's model source.
+
+    Resolving it against the original file alone used to show a render-failed
+    fallback with bogus dimensions."""
     vp, tab, panel = _open_in_manage(FX["normal"])          # 5 pages
     before = len(tab.model.order)
     tab.model.selected = {tab.model.order[1]}
@@ -162,8 +160,9 @@ def test_inserted_blank_page_renders_in_the_preview():
     assert _wait_for(lambda: len(tab.model.order) == before + 1), \
         "blank page was not inserted"
     assert len(tab.model.order) == before + 1, panel.status.text()
-    assert tab.pdf_path == panel.pdf_path, \
-        "the tab still points at the pre-insert file"
+    assert tab.pdf_path == panel.pdf_path == FX["normal"]
+    blank_uid = tab.model.order[2]
+    assert tab.model.page_source(blank_uid, tab.pdf_path)[0] != tab.pdf_path
 
     vp._toggle_manage()                                      # back to preview
     assert _wait_for(lambda: not tab.in_manage_mode()), \

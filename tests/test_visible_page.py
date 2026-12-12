@@ -200,6 +200,7 @@ def test_placing_on_a_sheet_uses_the_visible_page():
 
 
 def test_a_blank_page_matches_the_cropped_page_it_follows():
+    from tools._base import ensure_view_snapshot
     from tools.viewer.tab import PdfTab
     src = _cropped("blank_src")
     tab = PdfTab(src)
@@ -208,7 +209,7 @@ def test_a_blank_page_matches_the_cropped_page_it_follows():
     st.page_model = tab.model
     tab._build_manage_once()
     tab._manage_panel._insert_blank()
-    doc = pdfium.PdfDocument(tab.pdf_path)
+    doc = pdfium.PdfDocument(ensure_view_snapshot(tab.pdf_path))
     try:
         shown = (doc[0].get_width(), doc[0].get_height())
         blank = (doc[1].get_width(), doc[1].get_height())

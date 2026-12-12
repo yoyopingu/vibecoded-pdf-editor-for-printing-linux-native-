@@ -266,6 +266,96 @@ def test_manage_panel_has_no_duplicate_actions():
         win.deleteLater(); _app.processEvents()
 
 
+def test_page_actions_follow_selection_and_apply_undoable_edits():
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QPushButton
+    from tools.pagebox import displayed_size
+    from tools.viewer.panel import PageViewerPanel
+
+    viewer = PageViewerPanel()
+    viewer.resize(1000, 620)
+    viewer.show()
+    try:
+        viewer.open_file(FX["mixed"])
+        tab = viewer.tabs.currentWidget()
+        viewer._toggle_manage()
+        panel = tab._manage_panel
+        grid, strip = panel.grid, panel._page_actions
+        assert _wait_for(lambda: len(grid._live_cards) >= 2)
+        assert not strip.isVisible()
+        first, second = tab.model.order[:2]
+        QTest.mouseClick(grid._cards[1], Qt.MouseButton.LeftButton)
+        assert tab.model.selected == {second} and strip.isVisible()
+        assert strip.x() > grid._cards[1].geometry().right()
+        left, right, blank, delete = strip.findChildren(QPushButton)
+        right.click()
+        assert tab.model.get_rotation(second) == 90
+        assert tab.model.get_rotation(first) == 0
+
+        blank.click()
+        uid = tab.model.order[2]
+        path, pos = tab.model.page_source(uid, tab.pdf_path)
+        assert tab.pdf_path == FX["mixed"] and path != tab.pdf_path
+        assert displayed_size(PdfReader(path).pages[pos]) == (700, 500)
+        panel._undo_button.click()
+        assert uid not in tab.model.order
+        panel._undo_button.click()
+        assert tab.model.get_rotation(second) == 0
+        panel._redo_button.click()
+        assert tab.model.get_rotation(second) == 90
+
+        panel.sel_edit.setText("1-2")
+        QTest.keyClick(panel.sel_edit, Qt.Key.Key_Return)
+        assert tab.model.selected == {first, second} and strip.isVisible()
+        left.click()
+        assert tab.model.get_rotation(first) == 270
+        assert tab.model.get_rotation(second) == 0
+        delete.click()
+        assert len(tab.model.order) == 1 and not strip.isVisible()
+        panel._undo_button.click()
+        assert len(tab.model.order) == 3
+
+        original = list(tab.model.order)
+        grid.handle_drop(0, 3)
+        assert tab.model.order == original[1:] + original[:1]
+        panel._undo_button.click()
+        assert tab.model.order == original
+    finally:
+        viewer.close()
+        viewer.deleteLater()
+        _app.processEvents()
+
+
+def test_manager_save_rebases_pages_and_clears_obsolete_history():
+    from shutil import copyfile
+    from tools.viewer.panel import PageViewerPanel
+
+    path = os.path.join(_TMP, "manager_save.pdf")
+    copyfile(FX["mixed"], path)
+    viewer = PageViewerPanel()
+    try:
+        viewer.open_file(path)
+        tab = viewer.tabs.currentWidget()
+        viewer._toggle_manage()
+        panel = tab._manage_panel
+        uid = tab.model.order[0]
+        panel.grid._on_click(0)
+        panel.grid.rotate_selected(90)
+        panel._insert_blank()
+        viewer._save_current()
+        assert tab.pdf_path == path and not tab.model.foreign_src
+        assert not tab.model.rotations and not panel._undo_button.isEnabled()
+        assert tab.model.page_source(uid, path) == (path, 0)
+        viewer._save_current()
+        pages = PdfReader(path).pages
+        assert len(pages) == 4 and pages[0].rotation == 90
+        assert pages[1].extract_text() == ""
+    finally:
+        viewer.deleteLater()
+        _app.processEvents()
+
+
 def test_a_snapshot_is_never_flattened_twice():
     """ensure_view_snapshot returns its own output unchanged when handed back.
 

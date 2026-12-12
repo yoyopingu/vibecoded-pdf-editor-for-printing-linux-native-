@@ -8,7 +8,7 @@ large PDF is hundreds of megabytes, so a tab that is gone must not keep one.
 """
 import os, shutil, atexit, logging
 from PyQt6 import sip
-from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QTabWidget, QFileDialog, QApplication, QSplitter, QLineEdit
+from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QTabWidget, QFileDialog, QApplication, QLineEdit
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QEvent
 from PyQt6.QtGui import QKeySequence, QShortcut
 from tools.app_state import AppState
@@ -213,7 +213,6 @@ class PageViewerPanel(QWidget):
 
         if currently_in_manage:
             # → Manage verlassen und zurück zur vorherigen Ansicht
-            self._exit_manage_layout()
             tab._exit_manage()
             if self._pre_manage_idx is not None and self.restore_main_idx:
                 self.restore_main_idx(self._pre_manage_idx)
@@ -230,20 +229,18 @@ class PageViewerPanel(QWidget):
                     self.hide_sidebar()
                 show_sb = self.show_sidebar
                 def _on_exit():
-                    self._exit_manage_layout()
+                    self._manage_tab = None
                     if show_sb:
                         show_sb()
                 try:
+                    self._manage_tab = tab
                     tab._enter_manage(on_exit=_on_exit)
-                    self._enter_manage_layout(tab._manage_panel)
-                    # Give the grid keyboard focus so arrow keys work immediately
-                    if tab._manage_widget:
-                        tab._manage_widget.setFocus()
                 except Exception:
                     import traceback
                     logging.error(traceback.format_exc())
                     if tab.in_manage_mode():
                         tab._exit_manage()
+                    self._manage_tab = None
                     if show_sb:
                         show_sb()  # always restore sidebar on failure
 
@@ -253,7 +250,6 @@ class PageViewerPanel(QWidget):
             self.switch_to_viewer()
         tab = self._current()
         if tab and tab._stack.currentWidget() is not tab.single:
-            self._exit_manage_layout()
             tab._exit_manage()
             if self.show_sidebar:
                 self.show_sidebar()
@@ -345,21 +341,10 @@ class PageViewerPanel(QWidget):
         self.tabs.setAcceptDrops(True)
         self.tabs.installEventFilter(self)
 
-        # Keep the tab tree attached while changing views. Reparenting it
-        # runs hide/show and stylesheet work for every open tab.
-        self._body = QSplitter(Qt.Orientation.Horizontal)
-        self._manage_host = QWidget()
-        self._manage_host_layout = QVBoxLayout(self._manage_host)
-        self._manage_host_layout.setContentsMargins(0, 0, 0, 0)
-        self._body.addWidget(self._manage_host)
-        self._body.addWidget(self.tabs)
-        self._body.setStretchFactor(0, 0)
-        self._body.setStretchFactor(1, 1)
-        self._manage_host.hide()
-        layout.addWidget(self._body, 1)
+        layout.addWidget(self.tabs, 1)
         self._apply_theme()
 
-        self._manage_tab             = None  # PdfTab whose panel is in the splitter
+        self._manage_tab = None
         self._toggle_in_progress     = False # reentrancy guard for _toggle_manage
 
         AppState.get().status_message.connect(self._on_status)
@@ -367,39 +352,9 @@ class PageViewerPanel(QWidget):
     def _apply_theme(self):
         self._top_bar.setStyleSheet(
             f"QWidget#pvTopBar{{background:{_TV['sidebar_bg']};border-bottom:1px solid {_TV['border']};}}")
-        self._body.setStyleSheet(
-            f"QSplitter::handle{{background:{_TV['splitter']};width:4px;}}")
 
     def _on_status(self, msg):
         pass  # Status wird in der Info-Leiste der SinglePageView angezeigt
-
-    # ── Manage-Layout helpers ─────────────────────────────────────────────────
-
-    def _enter_manage_layout(self, panel):
-        """Place ManagePanel left of QTabWidget using a splitter."""
-        if self._manage_tab is not None:
-            return  # already in manage layout
-
-        self._manage_tab = self._current()
-        self._manage_host_layout.addWidget(panel)
-        panel.show()
-        self._manage_host.show()
-        self._body.setSizes([240, max(1, self._body.width() - 240)])
-        # The grid now has the viewport it will actually use. Populate its
-        # cached cards and placeholders before the first paint.
-        panel.grid._schedule_visible()
-
-    def _exit_manage_layout(self):
-        """Hide the manager controls so the tab area takes the full width."""
-        tab = self._manage_tab
-        if tab is None:
-            return
-        self._manage_host.hide()
-        if tab._manage_panel:
-            self._manage_host_layout.removeWidget(tab._manage_panel)
-            tab._manage_panel.setParent(tab)
-            tab._manage_panel.hide()
-        self._manage_tab = None
 
     def _current(self):
         w = self.tabs.currentWidget()
@@ -872,6 +827,9 @@ class PageViewerPanel(QWidget):
         if not tab: return
         try:
             tab.save_to(tab.pdf_path)
+            self._retarget_tab(tab, tab.pdf_path)
+            if not tab.in_manage_mode():
+                tab.single.refresh()
             AppState.get().status_message.emit(
                 tr('Gespeichert: {p0}').format(p0=os.path.basename(tab.pdf_path)))
         except Exception as e:
@@ -1009,9 +967,8 @@ class PageViewerPanel(QWidget):
         model.foreign_src = {}
         model.rotations   = {}
         if tab._manage_panel is not None:
-            tab._manage_panel.pdf_path = path
-            tab._manage_panel.grid.pdf_path = path
-            tab._manage_panel.grid._rebuild()
+            panel = tab._manage_panel
+            panel.reset_after_save(path)
         idx  = self.tabs.indexOf(tab)
         name = os.path.basename(path)
         if idx >= 0:
@@ -1019,20 +976,13 @@ class PageViewerPanel(QWidget):
             self.tabs.setTabToolTip(idx, name)
 
     def _on_tab_changed(self, idx):
-        # ── Always clean up manage layout when switching file tabs ────────────
-        # The manage panel belongs to the outgoing tab; if it is still in the
-        # splitter we must detach it now, before _current() changes meaning.
         if self._manage_tab is not None:
-            old_tab = self._manage_tab   # tab that owns the panel
-            # Exit manage mode on the old tab so its stack returns to single view
-            if old_tab._stack.currentWidget() is not old_tab.single:
-                old_tab._leave_manage_view()
-                old_tab._on_manage_exit = None  # discard stale callback
-            try:
-                self._exit_manage_layout()
-            finally:
-                if self.show_sidebar:
-                    self.show_sidebar()
+            old_tab = self._manage_tab
+            old_tab._leave_manage_view()
+            old_tab._on_manage_exit = None
+            self._manage_tab = None
+            if self.show_sidebar:
+                self.show_sidebar()
 
         # ── Memory management: freeze outgoing tab, resume incoming tab ────────
         # Cancel pre-render tasks for ALL non-active tabs to stop them burning

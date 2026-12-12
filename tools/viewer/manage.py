@@ -1,21 +1,20 @@
-"""
-The toolbar over the page grid.
-
-Rotate, delete, insert, extract, select by range — the operations of "Seiten
-verwalten", and the shortcut filter that makes them reachable from the keyboard
-whatever has focus. The edits themselves go to the PageModel; this is the
-control surface over it.
-"""
+"""The page manager toolbar and commands on the live PageModel."""
 import logging
 import os
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFrame, QFileDialog, QApplication, QScrollArea, QLineEdit
+import tempfile
+
 from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout,
+                             QLineEdit, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget)
 from tools.app_state import AppState
 from tools.i18n import tr
+from tools.theme import _TV, _register_themed
 from tools.viewer.model import _parse_positions, _positions_to_str
 from tools.viewer.shortcuts import ThumbGridShortcutFilter
-from tools.viewer.tab_base import PdfTabBase, owning_tab
-from tools.theme import _TV, _register_themed
+
+# Blank pages can be copied to another tab. Their source files must survive
+# the originating tab and its undo history.
+_blank_sources = None
 
 
 class ManagePanel(QWidget):
@@ -24,203 +23,172 @@ class ManagePanel(QWidget):
     # Shared cross-tab clipboard: list of (pdf_path, orig_page_idx, rotation)
     _shared_clipboard: list = []
 
-    def __init__(self, model, pdf_path, grid, parent=None, tab=None):
+    def __init__(self, model, pdf_path, grid, tab, status, parent=None):
         super().__init__(parent)
         self.setObjectName("managePanel")
-        self.model        = model
-        self.pdf_path     = pdf_path
-        self.grid         = grid
-        # The owning PdfTab, kept explicitly. Manage mode reparents this panel
-        # into a splitter owned by the viewer, so the parent chain no longer
-        # leads back to the tab — see _swap_source.
-        self.tab          = tab if tab is not None else parent
-        self._history     = []
-        self._redo_stack  = []
-        self._filter    = None
-        self.setMinimumWidth(220)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.model = model
+        self.pdf_path = pdf_path
+        self.grid = grid
+        self.tab = tab
+        self.status = status
+        self._history = []
+        self._redo_stack = []
         self._setup()
+        self._filter = ThumbGridShortcutFilter(
+            self.isVisible, self.grid, self._delete, self._copy,
+            self._cut, self._paste, self._undo, self._redo, parent=self)
         _register_themed(self)
-        self.destroyed.connect(self._cleanup_filter)
+        self._apply_theme()
+        self.update_info()
 
     def _setup(self):
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 8, 12, 8)
+        row.setSpacing(6)
 
-        # Titel oben (fixiert)
-        self._title_w = QWidget()
-        self._title_w.setObjectName("manageTitleW")
-        self._title_w.setFixedHeight(36)
-        tl = QHBoxLayout(self._title_w)
-        tl.setContentsMargins(10, 0, 10, 0)
-        self._title_lbl = QLabel(tr("Seiten verwalten"))
-        self._title_lbl.setStyleSheet(
-            "font-size:13px;font-weight:bold;background:transparent;")
-        tl.addWidget(self._title_lbl)
-        outer.addWidget(self._title_w)
-
-        # Scrollbarer Bereich
-        self._scroll_area = QScrollArea()
-        self._scroll_area.setWidgetResizable(True)
-        self._scroll_area.setFrameShape(QFrame.Shape.NoFrame)
-        self._scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
-        self._content_w = QWidget()
-        self._content_w.setObjectName("manageContentW")
-        layout = QVBoxLayout(self._content_w)
-        layout.setContentsMargins(10, 8, 22, 10)
-        layout.setSpacing(5)
-        self._scroll_area.setWidget(self._content_w)
-        outer.addWidget(self._scroll_area, 1)
-
-        sel_lbl = QLabel(tr("Auswahl  (z.B. 1, 3, 5-8)"))
-        sel_lbl.setObjectName("sectionLabel")
-        layout.addWidget(sel_lbl)
+        back = self._button(tr("← Einzelansicht"), self.closed.emit)
+        back.setToolTip(tr("Zur Einzelansicht (Esc)"))
+        row.addWidget(back)
+        row.addSpacing(8)
 
         self.sel_edit = QLineEdit()
-        self.sel_edit.setPlaceholderText(tr("z.B. 1, 3, 5-8, 12  →  Enter"))
+        self.sel_edit.setPlaceholderText(tr("z. B. 1, 3, 5-8"))
+        self.sel_edit.setAccessibleName(tr("Seitenbereich"))
+        self.sel_edit.setToolTip(tr("Seitenbereich eingeben und mit Enter bestätigen"))
+        self.sel_edit.setFixedWidth(116)
         self.sel_edit.returnPressed.connect(self._apply_sel_edit)
-        layout.addWidget(self.sel_edit)
-        layout.addWidget(self._sep())
+        row.addWidget(self.sel_edit)
 
-        # Zoom and rotation are both one-click view actions, so they share a
-        # single row of icon buttons. Rotation used to be its own section with
-        # two full-width buttons — three rows of sidebar for two clicks — while
-        # this row carried a "↺" that looked like rotate but reset the zoom.
-        self._section(layout, tr("ANSICHT"))
-        view_row = QHBoxLayout()
-        view_row.setSpacing(4)
-        self._zoom_btns_manage = []
-        def _icon_btn(text, tip, slot):
-            b = QPushButton(text)
-            b.setFixedSize(32, 26)
-            b.setToolTip(tr(tip))
-            b.clicked.connect(slot)
-            view_row.addWidget(b)
-            self._zoom_btns_manage.append(b)
-            return b
-        _icon_btn("−",   "Thumbnails verkleinern", lambda: self._zoom_grid(-1))
-        _icon_btn("+",   "Thumbnails vergroessern", lambda: self._zoom_grid(+1))
-        _icon_btn("1:1", "Zoom zuruecksetzen",      lambda: self._zoom_grid(0))
-        view_row.addSpacing(10)
-        _icon_btn("↺", "Auswahl 90° gegen den Uhrzeigersinn drehen",
-                  lambda: self.grid.rotate_selected(270))
-        _icon_btn("↻", "Auswahl 90° im Uhrzeigersinn drehen",
-                  lambda: self.grid.rotate_selected(90))
-        view_row.addStretch()
-        layout.addLayout(view_row)
-        layout.addWidget(self._sep())
+        selection = self._menu(tr("Auswählen"))
+        selection.menu().addAction(tr("Alle auswaehlen  (Strg+A)"), self.grid.select_all)
+        self._clear_action = selection.menu().addAction(
+            tr("Auswahl aufheben  (Strg+D)"), self.grid.deselect_all)
+        row.addWidget(selection)
 
-        self._section(layout, tr("AUSWAHL"))
-        layout.addWidget(self._btn(tr("Alle auswaehlen  (Strg+A)"),  self.grid.select_all))
-        layout.addWidget(self._btn(tr("Auswahl aufheben  (Strg+D)"), self.grid.deselect_all))
-        layout.addWidget(self._sep())
+        row.addSpacing(8)
+        edit = self._menu(tr("Bearbeiten"))
+        menu = edit.menu()
+        menu.aboutToShow.connect(
+            lambda: self._paste_action.setEnabled(bool(ManagePanel._shared_clipboard)))
+        self._copy_action = menu.addAction(tr("Kopieren  (Strg+C)"), self._copy)
+        self._cut_action = menu.addAction(tr("Ausschneiden  (Strg+X)"), self._cut)
+        self._paste_action = menu.addAction(tr("Einfuegen  (Strg+V)"), self._paste)
+        menu.addSeparator()
+        menu.addAction(tr("Leere Seite einfuegen"), self._insert_blank)
+        menu.addAction(tr("Aus Datei(en) einfuegen..."), self._insert_from_file)
+        menu.addSeparator()
+        rotate = menu.addMenu(tr("Drehen"))
+        rotate.addAction(tr("90° gegen den Uhrzeigersinn"),
+                         lambda: self.grid.rotate_selected(270))
+        rotate.addAction(tr("90° im Uhrzeigersinn"),
+                         lambda: self.grid.rotate_selected(90))
+        row.addWidget(edit)
 
-        self._section(layout, tr("OPERATIONEN"))
-        layout.addWidget(self._btn(tr("Loeschen  (Entf)"),         self._delete))
-        layout.addWidget(self._btn(tr("Kopieren  (Strg+C)"),       self._copy))
-        layout.addWidget(self._btn(tr("Einfuegen  (Strg+V)"),      self._paste))
-        layout.addWidget(self._btn(tr("Rueckgaengig  (Strg+Z)"),   self._undo))
-        layout.addWidget(self._btn(tr("Extrahieren..."),            self._extract))
-        layout.addWidget(self._btn(tr("Als neuen Tab oeffnen"),    self._open_as_tab))
-        layout.addWidget(self._btn(tr("Leere Seite einfuegen"),    self._insert_blank))
-        # Takes several files at once, which is what the separate
-        # "ZUSAMMENFUEHREN ▸ PDFs zusammenfuehren..." section did — same dialog,
-        # same insert position, one button.
-        layout.addWidget(self._btn(tr("Aus Datei(en) einfuegen..."), self._insert_from_file))
-        layout.addWidget(self._sep())
+        output = self._menu(tr("Ausgabe"))
+        menu = output.menu()
+        self._export_action = menu.addAction(tr("Auswahl als Datei speichern"),
+                                             lambda: self._split_selection())
+        self._open_tab_action = menu.addAction(tr("Als neuen Tab oeffnen"), self._open_as_tab)
+        menu.addSeparator()
+        menu.addAction(tr("Jede Seite als Datei"), self._split_each)
+        menu.addAction(tr("Alle N Seiten..."), self._split_n)
+        row.addWidget(output)
 
-        # Speichern / Speichern unter live in Datei ▸ at the top of the window
-        # (Strg+S / Strg+Umschalt+S) — they are document-wide, not page-manager
-        # actions, and having them in both places invited saving twice.
+        row.addSpacing(8)
+        self._undo_button = self._button("↶", self._undo, tr("Rueckgaengig  (Strg+Z)"))
+        self._redo_button = self._button("↷", self._redo, tr("Wiederholen (Strg+Y)"))
+        row.addWidget(self._undo_button)
+        row.addWidget(self._redo_button)
+        row.addStretch()
 
-        self._section(layout, tr("TRENNEN"))
-        layout.addWidget(self._btn(tr("Auswahl als Datei speichern"), self._split_selection))
-        layout.addWidget(self._btn(tr("Jede Seite als Datei"),        self._split_each))
-        layout.addWidget(self._btn(tr("Alle N Seiten..."),            self._split_n))
+        for symbol, label, slot in (
+            ("−", tr("Thumbnails verkleinern"), self.grid.zoom_out),
+            ("+", tr("Thumbnails vergroessern"), self.grid.zoom_in),
+            ("1:1", tr("Zoom zuruecksetzen"), self.grid.zoom_reset),
+        ):
+            row.addWidget(self._button(symbol, slot, label))
 
-        layout.addStretch()
+        # One strip follows the active selection inside the viewport. Creating
+        # controls for each page would defeat the grid's cheap tab switch.
+        self._page_actions = QWidget(self.grid)
+        self._page_actions.setObjectName("managePageActions")
+        self._page_actions.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        strip = QVBoxLayout(self._page_actions)
+        strip.setContentsMargins(3, 3, 3, 3)
+        strip.setSpacing(3)
+        for symbol, label, slot in (
+            ("↺", tr("Auswahl 90° gegen den Uhrzeigersinn drehen"),
+             lambda: self.grid.rotate_selected(270)),
+            ("↻", tr("Auswahl 90° im Uhrzeigersinn drehen"),
+             lambda: self.grid.rotate_selected(90)),
+            ("+", tr("Leere Seite nach der Auswahl einfügen"), self._insert_blank),
+            ("×", tr("Loeschen  (Entf)"), self._delete),
+        ):
+            strip.addWidget(self._button(symbol, slot, label))
+        self._page_actions.setFixedSize(self._page_actions.sizeHint())
+        self.grid.set_page_actions(self._page_actions)
 
-        back_btn = QPushButton(tr("◀  Einzelansicht  [Tab / Esc]"))
-        back_btn.setObjectName("secondaryBtn")
-        back_btn.clicked.connect(self.closed.emit)
-        layout.addWidget(back_btn)
+    def _menu(self, label):
+        button = QToolButton(self)
+        button.setObjectName("manageMenuButton")
+        button.setText(label)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(button)
+        button.setMenu(menu)
+        return button
 
-        self.status = QLabel("")
-        self.status.setWordWrap(True)
-        self.status.setStyleSheet("font-size:10px;min-height:32px;background:transparent;")
-        layout.addWidget(self.status)
+    @staticmethod
+    def _button(label, slot, description=None):
+        button = QPushButton(label)
+        button.setObjectName("manageButton")
+        button.clicked.connect(slot)
+        if description:
+            button.setFixedSize(30, 28)
+            button.setToolTip(description)
+            button.setAccessibleName(description)
+        return button
 
     def showEvent(self, e):
-        """Installiere Event-Filter wenn Panel sichtbar wird."""
         super().showEvent(e)
-        if self._filter is None:
-            self._filter = ThumbGridShortcutFilter(
-                self.isVisible, self.grid, self._delete, self._copy,
-                self._cut, self._paste, self._undo, self._redo)
-            QApplication.instance().installEventFilter(self._filter)
+        QApplication.instance().installEventFilter(self._filter)
+        self.update_info()
 
     def hideEvent(self, e):
-        """Entferne Event-Filter wenn Panel unsichtbar wird."""
         super().hideEvent(e)
-        self._cleanup_filter()
-
-    def _cleanup_filter(self):
-        if self._filter:
-            QApplication.instance().removeEventFilter(self._filter)
-            self._filter = None
+        QApplication.instance().removeEventFilter(self._filter)
 
     def _apply_theme(self):
         t = _TV
-        self.setStyleSheet(
-            f"QWidget#managePanel{{background:{t['sidebar_bg']};border-right:1px solid {t['border']};}}")
-        self._title_w.setStyleSheet(
-            f"QWidget#manageTitleW{{background:{t['sidebar_bg']};}}")
-        self._title_lbl.setStyleSheet(
-            f"color:{t['text']};font-size:13px;font-weight:bold;background:transparent;")
-        self._scroll_area.setStyleSheet(
-            f"QScrollArea{{background:{t['sidebar_bg']};border:none;}}")
-        self._content_w.setStyleSheet(
-            f"QWidget#manageContentW{{background:{t['sidebar_bg']};}}")
-        _zs = (f"QPushButton{{background:{t['btn_bg']};color:{t['text']};"
-               f"border:1px solid {t['btn_brd']};border-radius:4px;font-size:13px;}}"
-               f"QPushButton:hover{{background:{t['hover']};}}")
-        for b in getattr(self, '_zoom_btns_manage', []):
-            b.setStyleSheet(_zs)
-        if hasattr(self, '_zoom_hint_lbl'):
-            self._zoom_hint_lbl.setStyleSheet(
-                f"color:{t['vdim']};font-size:9px;background:transparent;")
-        if hasattr(self, 'sel_edit'):
-            self.sel_edit.setStyleSheet(
-                f"QLineEdit{{background:{t['input_bg']};color:{t['text']};"
-                f"border:1px solid {t['input_brd']};border-radius:3px;"
-                f"padding:3px 6px;font-size:12px;}}"
-                f"QLineEdit:focus{{border:1px solid {t['acc']};}}")
-
-    def _section(self, layout, text):
-        lbl = QLabel(text)
-        lbl.setObjectName("sectionLabel")
-        layout.addWidget(lbl)
-
-    def _btn(self, text, fn):
-        b = QPushButton(text)
-        b.setObjectName("secondaryBtn")
-        b.clicked.connect(fn)
-        b.setMinimumHeight(28)
-        return b
-
-    def _sep(self):
-        f = QFrame()
-        f.setFrameShape(QFrame.Shape.HLine)
-        f.setStyleSheet(f"color:{_TV['border']};margin:3px 0;")
-        return f
+        buttons = ("QPushButton#manageButton, QToolButton#manageMenuButton")
+        panel_style = (
+            f"QWidget#managePanel{{background:{t['panel_bg']};"
+            f"border-bottom:1px solid {t['border']};}}")
+        controls = (
+            f"{buttons}{{background:{t['btn_bg']};color:{t['text']};"
+            f"border:1px solid {t['border']};border-radius:5px;padding:4px 8px;}}"
+            f"QPushButton#manageButton:hover,QToolButton#manageMenuButton:hover"
+            f"{{background:{t['hover']};border-color:{t['acc']};}}"
+            f"QPushButton#manageButton:focus,QToolButton#manageMenuButton:focus"
+            f"{{border-color:{t['acc']};}}"
+            f"QPushButton#manageButton:disabled{{color:{t['vdim']};}}")
+        self.setStyleSheet(panel_style + controls)
+        self._page_actions.setStyleSheet(
+            f"QWidget#managePageActions{{background:{t['panel_bg']};"
+            f"border:1px solid {t['border']};border-radius:6px;}}"
+            + controls + "QPushButton#manageButton{padding:0;font-size:16px;}")
 
     def update_info(self):
-        positions = sorted(i+1 for i, u in enumerate(self.model.order)
-                           if u in self.model.selected)
-        self.sel_edit.blockSignals(True)
+        selected = self.model.selected
+        positions = [i + 1 for i, uid in enumerate(self.model.order)
+                     if uid in selected] if selected else []
         self.sel_edit.setText(self._positions_to_str(positions))
-        self.sel_edit.blockSignals(False)
+        for action in (self._clear_action, self._copy_action, self._cut_action,
+                       self._export_action, self._open_tab_action):
+            action.setEnabled(bool(selected))
+        self._paste_action.setEnabled(bool(ManagePanel._shared_clipboard))
+        self._undo_button.setEnabled(bool(self._history))
+        self._redo_button.setEnabled(bool(self._redo_stack))
 
     _positions_to_str = staticmethod(_positions_to_str)
 
@@ -254,8 +222,16 @@ class ManagePanel(QWidget):
         self.model.foreign_src = foreign_src
         self.model.selected.clear()
         if pdf_path and pdf_path != self.pdf_path:
-            self.pdf_path      = pdf_path
-            self.grid.pdf_path = pdf_path
+            self._swap_source(pdf_path)
+
+    def reset_after_save(self, path):
+        # A save can replace the file those snapshots index. Old positions
+        # and rotation offsets cannot be replayed against the rebased PDF.
+        self._history.clear()
+        self._redo_stack.clear()
+        self._swap_source(path)
+        self.grid._rebuild()
+        self.update_info()
 
     def _save_history(self):
         self._history.append(self._snapshot())
@@ -341,38 +317,8 @@ class ManagePanel(QWidget):
         self.grid._rebuild(); self.grid.order_changed.emit()
         self.status.setText(tr("Wiederholt."))
 
-    def _zoom_grid(self, direction):
-        """direction: +1=rein, -1=raus, 0=reset"""
-        if direction > 0:   self.grid.zoom_in()
-        elif direction < 0: self.grid.zoom_out()
-        else:               self.grid.zoom_reset()
-
     def _extract(self):
-        """Save the selected pages; opening them is a separate page-manager action."""
-        if not self.model.selected:
-            self.status.setText(tr("Zuerst Seiten auswaehlen.")); return
-        path, _ = QFileDialog.getSaveFileName(
-            self, tr("Extrahieren als"), "", tr("PDF (*.pdf)"))
-        if not path: return
-        try:
-            from pypdf import PdfReader, PdfWriter
-            readers = {}
-            def _rdr(p):
-                if p not in readers: readers[p] = PdfReader(p, strict=False)
-                return readers[p]
-            writer = PdfWriter()
-            for uid in self.model.order:
-                if uid in self.model.selected:
-                    src_path, orig = self.model.page_source(uid, self.pdf_path)
-                    page = _rdr(src_path).pages[orig]
-                    rot  = self.model.get_rotation(uid)
-                    if rot: page.rotate(rot)
-                    writer.add_page(page)
-            with open(path, "wb") as f: writer.write(f)
-            self.status.setText(tr('{p0} Seite(n) extrahiert.').format(p0=len(self.model.selected)))
-        except Exception as e:
-            logging.exception("manage: _extract failed")
-            self.status.setText(tr('Fehler: {p0}').format(p0=e))
+        self._split_selection(tr("Extrahieren als"))
 
     def _open_as_tab(self):
         """Ausgewählte Seiten als neue temporäre PDF in neuem Tab öffnen.
@@ -420,7 +366,6 @@ class ManagePanel(QWidget):
         A page may come from an inserted document and may have a live rotation;
         both the toolbar action and a tab-bar drop must use this same view.
         """
-        import tempfile
         from pypdf import PdfReader, PdfWriter
         readers = {}
         writer = PdfWriter()
@@ -485,61 +430,49 @@ class ManagePanel(QWidget):
         snapped the viewer back to it too."""
         self.pdf_path = new_path
         self.grid.pdf_path = new_path
-        # Use the recorded tab, not a walk up the parent chain: in manage mode
-        # this panel lives in the viewer's splitter, so the walk found no PdfTab
-        # and silently skipped the update. The single view then resolved the new
-        # page indexes against the old, shorter file — an inserted blank page is
-        # past its last index, so the render threw and the preview showed the
-        # blue "could not render" fallback at a bogus size.
-        tab = self.tab if isinstance(self.tab, PdfTabBase) else None
-        if tab is None:
-            tab = owning_tab(self.parent())
-        if tab is not None:
-            tab.pdf_path = new_path
-            tab.single.pdf_path = new_path
+        self.tab.pdf_path = new_path
+        self.tab.single.pdf_path = new_path
         if AppState.get().page_model is self.model:
             AppState.get().current_pdf = new_path
 
     def _insert_blank(self):
+        global _blank_sources
         try:
             from pypdf import PdfReader, PdfWriter
-            import tempfile
-            self._save_history()
-            reader = PdfReader(self.pdf_path, strict=False)
+            from tools.pagebox import displayed_size
+
             if self.model.selected:
-                positions = [i for i, u in enumerate(self.model.order)
-                             if u in self.model.selected]
-                insert_at = max(positions) + 1
+                insert_at = 1 + max(i for i, uid in enumerate(self.model.order)
+                                    if uid in self.model.selected)
             else:
                 insert_at = len(self.model.order)
-            # Size the blank like the page it follows, as that page is displayed
-            # (page 0's raw MediaBox gave a mixed-size document an A4 sheet in
-            # the middle of its A5 pages, and a portrait one next to landscape).
-            if self.model.order:
-                ref_uid = self.model.order[min(max(0, insert_at - 1),
-                                               len(self.model.order) - 1)]
-                ref_path, ref_orig = self.model.page_source(ref_uid, self.pdf_path)
-                ref = PdfReader(ref_path, strict=False).pages[ref_orig]
-                extra = self.model.get_rotation(ref_uid)
+            if insert_at:
+                uid = self.model.order[insert_at - 1]
+                ref_path, ref_orig = self.model.page_source(uid, self.pdf_path)
+                extra = self.model.get_rotation(uid)
             else:
-                ref, extra = reader.pages[0], 0
-            # The page on screen: a CropBox smaller than the MediaBox used to
-            # make the blank the old uncropped sheet.
-            from tools.pagebox import displayed_size
+                ref_path, ref_orig, extra = self.pdf_path, 0, 0
+            ref = PdfReader(ref_path, strict=False).pages[ref_orig]
             pw, ph = displayed_size(ref, extra)
-            # Leerseite ans Ende der Datei anhängen
-            new_orig = len(reader.pages)
+
+            # Use a tiny foreign source, so inserting a blank never copies
+            # the entire document or invalidates its rendered pages.
+            if _blank_sources is None:
+                _blank_sources = tempfile.TemporaryDirectory(prefix="copyshop_blank_")
             writer = PdfWriter()
-            for page in reader.pages: writer.add_page(page)
             writer.add_blank_page(pw, ph)
-            tmp = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False).name
-            with open(tmp, "wb") as f: writer.write(f)
-            # Neue UID für die Leerseite
+            with tempfile.NamedTemporaryFile(dir=_blank_sources.name, suffix=".pdf",
+                                             delete=False) as out:
+                writer.write(out)
+                path = out.name
+
+            self._save_history()
             new_uid = self.model._new_uid()
-            self.model.src[new_uid] = new_orig
+            self.model.src[new_uid] = 0
+            self.model.foreign_src[new_uid] = (path, 0)
             self.model.order.insert(insert_at, new_uid)
-            self._swap_source(tmp)
-            self.grid._rebuild(); self.grid.order_changed.emit()
+            self.grid._rebuild()
+            self.grid.order_changed.emit()
             self.status.setText(tr("Leere Seite eingefuegt."))
         except Exception as e:
             logging.exception("manage: _insert_blank failed")
@@ -558,8 +491,6 @@ class ManagePanel(QWidget):
         if not paths: return
         try:
             from pypdf import PdfReader, PdfWriter
-            self._save_history()
-            import tempfile
             ins_pages = []
             for p in paths:
                 ins_pages.extend(PdfReader(p, strict=False).pages)
@@ -593,6 +524,7 @@ class ManagePanel(QWidget):
             from pypdf import PdfReader as PR
             n_new = len(PR(tmp).pages)
             # Model neu aufbauen mit frischen UIDs
+            self._save_history()
             self.model.__init__(n_new)
             self.model.selected.clear()
             self._swap_source(tmp)
@@ -603,13 +535,13 @@ class ManagePanel(QWidget):
             self.status.setText(tr('Fehler: {p0}').format(p0=e))
 
     # ── Trennen ──────────────────────────────────────────────────────────────
-    def _split_selection(self):
+    def _split_selection(self, title=None):
         """Save the selection without creating a tab; that has its own action."""
         from pypdf import PdfReader, PdfWriter
         if not self.model.selected:
             self.status.setText(tr("Zuerst Seiten auswaehlen.")); return
         path, _ = QFileDialog.getSaveFileName(
-            self, tr("Auswahl speichern als"), "", tr("PDF (*.pdf)"))
+            self, title or tr("Auswahl speichern als"), "", tr("PDF (*.pdf)"))
         if not path: return
         try:
             readers = {}

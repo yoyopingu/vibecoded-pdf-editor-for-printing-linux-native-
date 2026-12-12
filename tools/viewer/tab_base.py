@@ -25,9 +25,7 @@ def owning_tab(widget):
     """The tab `widget` belongs to, or None if it is not in one.
 
     `widget` itself counts, so the callers that already hold a candidate can
-    pass it straight in. A widget that has been reparented out of its tab — the
-    manage panel is, into the viewer's splitter — walks to None rather than
-    guessing, and the caller decides what that means."""
+    pass it straight in. A widget outside a tab walks to None."""
     while widget is not None:
         if isinstance(widget, PdfTabBase):
             return widget
