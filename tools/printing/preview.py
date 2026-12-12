@@ -19,7 +19,7 @@ from tools.render.document_cache import open_document as _open_pdf
 from tools.ghostscript import unlink
 from tools.printing.content import DOCUMENT, prepare_print_page
 from tools.render.placeholder import paint_page_number, source_page_index
-from tools.printing.handling import preview_sheets
+from tools.printing.handling import preview_sheets, size_orientation
 from tools.pagebox import displayed_size
 
 
@@ -58,6 +58,7 @@ class _PrintPreview(QWidget):
         self._scale_pct  = 100      # what "Originalgrösse" is a % of
         self._paper_key  = "A4"
         self._orient_idx = 0        # 0=auto, 1=portrait, 2=landscape
+        self._physical = False
         self._comments_forms = DOCUMENT
         self._handling = "size"
         self._handling_opts = {}
@@ -135,7 +136,7 @@ class _PrintPreview(QWidget):
 
     def update_settings(self, scale_idx, paper_key, orient_idx, margin_mm,
                         scale_pct=100, comments_forms=DOCUMENT,
-                        handling="size", handling_opts=None):
+                        handling="size", handling_opts=None, physical=False):
         content_changed = self._comments_forms != comments_forms
         handling = handling or "size"
         opts = dict(handling_opts or {})
@@ -145,6 +146,7 @@ class _PrintPreview(QWidget):
                    self._scale_pct  != scale_pct  or
                    self._paper_key  != paper_key  or
                    self._orient_idx != orient_idx or
+                   self._physical   != physical or
                    self._margin_mm  != margin_mm)
         if self._handling != handling:
             self._current = 0
@@ -152,6 +154,7 @@ class _PrintPreview(QWidget):
         self._scale_pct  = scale_pct
         self._paper_key  = paper_key
         self._orient_idx = orient_idx
+        self._physical = physical
         self._margin_mm  = margin_mm
         self._comments_forms = comments_forms or DOCUMENT
         self._handling = handling
@@ -173,7 +176,8 @@ class _PrintPreview(QWidget):
     def set_margin_mm(self, mm):
         self.update_settings(self._scale_idx, self._paper_key,
                              self._orient_idx, mm, self._scale_pct,
-                             self._comments_forms, self._handling, self._handling_opts)
+                             self._comments_forms, self._handling, self._handling_opts,
+                             physical=self._physical)
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
@@ -372,6 +376,12 @@ class _PrintPreview(QWidget):
             self._pixmap = pm
         self._redraw()
 
+    def _size_orientation(self):
+        from tools.printing.spool import paper_size_pt
+        return size_orientation(paper_size_pt(self._paper_key), self._orient_idx,
+                                (self._page_w_pt, self._page_h_pt),
+                                physical=self._physical)
+
     def _paper_dims_mm(self):
         """(w_mm, h_mm) for the chosen paper, or None when there is no chosen
         paper to draw.
@@ -381,24 +391,8 @@ class _PrintPreview(QWidget):
         same answer of A4 for everything else — so choosing SRA3 drew an A4
         sheet in the preview while the job went out as SRA3.
         """
-        from tools.printing.spool import paper_size_pt
-        size = paper_size_pt(self._paper_key)
-        if size is None:
-            return None
-        pw, ph = size[0] * 25.4 / 72.0, size[1] * 25.4 / 72.0
-        # Auto-orient: match paper to page shape
-        page_landscape = self._page_w_pt > self._page_h_pt
-        if self._orient_idx == 0:   # auto
-            paper_landscape = page_landscape
-        elif self._orient_idx == 2: # explicit landscape
-            paper_landscape = True
-        else:                       # explicit portrait
-            paper_landscape = False
-        if paper_landscape and pw < ph:
-            pw, ph = ph, pw
-        elif not paper_landscape and pw > ph:
-            pw, ph = ph, pw
-        return pw, ph
+        size, _ = self._size_orientation()
+        return tuple(v * 25.4 / 72.0 for v in size) if size else None
 
     def _redraw(self):
         cw = self._canvas.width()
@@ -408,6 +402,12 @@ class _PrintPreview(QWidget):
 
         page_w_mm = self._page_w_pt * 25.4 / 72.0
         page_h_mm = self._page_h_pt * 25.4 / 72.0
+        pixmap = self._pixmap
+        sheet_pt, turn = self._size_orientation()
+        if self._handling == "size" and turn:
+            page_w_mm, page_h_mm = page_h_mm, page_w_mm
+            if pixmap is not None:
+                pixmap = pixmap.transformed(QTransform().rotate(90))
 
         # No chosen paper means no sheet to draw the page against, and nothing
         # here knows what it will land on. Everything the sheet is used for —
@@ -415,15 +415,13 @@ class _PrintPreview(QWidget):
         # the warning about edges that will be cut — is a statement about a
         # sheet nobody picked, so none of it is drawn. The page is shown at its
         # own size, which is all that is actually known.
-        sheet = self._paper_dims_mm()
+        sheet = tuple(v * 25.4 / 72.0 for v in sheet_pt) if sheet_pt else None
         if self._handling != "size" and self._pages:
             layouts = self._sheets()
             sheet = tuple(v * 25.4 / 72 for v in layouts[self._current].size)
         on_a_sheet = sheet is not None
         if on_a_sheet:
             paper_w_mm, paper_h_mm = sheet
-            if self._handling == "booklet" and paper_w_mm < paper_h_mm:
-                paper_w_mm, paper_h_mm = paper_h_mm, paper_w_mm
             full_bleed = self._margin_mm < 0.5
         else:
             paper_w_mm, paper_h_mm = page_w_mm, page_h_mm
@@ -458,7 +456,7 @@ class _PrintPreview(QWidget):
         # cries wolf on every file is one nobody reads on the file that
         # deserves it.
         will_clip = on_a_sheet and overflows and self._ink_outside(
-            content_w_mm, content_h_mm, printable_w, printable_h)
+            content_w_mm, content_h_mm, printable_w, printable_h, pixmap)
 
         # Map the paper rectangle into the canvas
         pad = 14
@@ -502,10 +500,10 @@ class _PrintPreview(QWidget):
             self._draw_handling(p, QRectF(ox, oy, pw, ph))
         else:
             # Draw page image into content_rect (clipped to printable_area if overflows)
-            if self._pixmap and not self._pixmap.isNull():
+            if pixmap and not pixmap.isNull():
                 p.save()
                 p.setClipRect(pr)           # clip to printable area
-                scaled_page = self._pixmap.scaled(
+                scaled_page = pixmap.scaled(
                     max(1, int(cw_px)), max(1, int(ch_px)),
                     Qt.AspectRatioMode.IgnoreAspectRatio,
                     Qt.TransformationMode.SmoothTransformation)
@@ -653,7 +651,7 @@ class _PrintPreview(QWidget):
                            int(sheet.y() + 14 * scale), tag)
         p.restore()
 
-    def _ink_outside(self, content_w_mm, content_h_mm, printable_w, printable_h):
+    def _ink_outside(self, content_w_mm, content_h_mm, printable_w, printable_h, pm=None):
         """Is there anything drawn in the part that will not print?
 
         The bands that fall outside the printable area are mapped back onto the
@@ -666,7 +664,8 @@ class _PrintPreview(QWidget):
         is many pixels across at preview resolution. Errs towards warning: if
         the page cannot be measured, say it clips.
         """
-        pm = self._pixmap
+        if pm is None:
+            pm = self._pixmap
         if pm is None or pm.isNull():
             return True
         try:

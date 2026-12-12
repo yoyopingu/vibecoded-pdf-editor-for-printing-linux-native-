@@ -89,3 +89,38 @@ def test_the_preview_uses_the_size_that_was_actually_chosen():
         pv.deleteLater(); tab.deleteLater(); _app.processEvents()
     return "SRA3 previews as 320x450, not as A4"
 
+
+def test_automatic_preview_turns_content_only_for_physical_stock():
+    from PyQt6.QtGui import QColor, QPainter, QPixmap
+    tab, pv = _preview_for("A4", 0)
+    try:
+        # Red is initially at the left. A clockwise quarter turn puts it
+        # above blue. Test the preview pixels as well as the paper dimensions.
+        source = QPixmap(240, 120)
+        source.fill(QColor('blue'))
+        painter = QPainter(source)
+        painter.fillRect(0, 0, 120, 120, QColor('red'))
+        painter.end()
+        pv._page_w_pt, pv._page_h_pt = 240, 120
+        pv._pixmap = source
+
+        def red_and_blue():
+            img = pv._canvas.pixmap().toImage()
+            return (img.pixelColor(img.width() // 2, img.height() // 3).name(),
+                    img.pixelColor(img.width() // 2, 2 * img.height() // 3).name())
+
+        pv._physical = True
+        pv._redraw()
+        w, h = pv._paper_dims_mm()
+        assert w < h
+        assert red_and_blue() == ('#ff0000', '#0000ff')
+        pv._physical = False
+        pv._redraw()
+        w, h = pv._paper_dims_mm()
+        assert w > h
+        img = pv._canvas.pixmap().toImage()
+        assert img.pixelColor(img.width() // 3, img.height() // 2).name() == '#ff0000'
+        assert img.pixelColor(2 * img.width() // 3, img.height() // 2).name() == '#0000ff'
+    finally:
+        pv.deleteLater(); tab.deleteLater(); _app.processEvents()
+

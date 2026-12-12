@@ -7,12 +7,14 @@ the settings that were chosen, and it is the part that has to be right when the
 copy shop is billing for the output.
 """
 import logging
+from PIL import Image
 from PyQt6.QtGui import QPageLayout
 from tools.ghostscript import ghostscript_binary, unlink
 from tools.i18n import tr
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from tools.render.document_cache import open_document as _open_pdf
 from tools.printing.content import DOCUMENT, prepare_print_pdf
+from tools.printing.handling import size_orientation
 
 def _run_capturing(cmd, timeout):
     """subprocess.run with the shape every call to lp/lpstat/lpoptions/
@@ -51,6 +53,20 @@ PAPER_PRINTER_DEFAULT = ""
 _CUSTOM_PREFIX = "Custom."
 
 
+def _feed_media_name(paper_key):
+    """Keep the original units while naming landscape-first custom stock."""
+    if paper_key.startswith(_CUSTOM_PREFIX):
+        spec = paper_key[len(_CUSTOM_PREFIX):]
+        for suffix in ("mm", "cm", "in", ""):
+            if spec.endswith(suffix):
+                dims = spec[:-len(suffix)] if suffix else spec
+                w, h = dims.lower().split("x", 1)
+                if float(w) > float(h):
+                    return f"{_CUSTOM_PREFIX}{h}x{w}{suffix}"
+                break
+    return paper_key
+
+
 def custom_paper_key(width_mm, height_mm):
     """The lp media name for a sheet given in millimetres."""
     return f"{_CUSTOM_PREFIX}{width_mm:g}x{height_mm:g}mm"
@@ -80,7 +96,7 @@ def paper_size_pt(paper_key):
             w, h = (float(v) for v in spec.lower().split("x", 1))
             factor = {"pt": 1.0, "mm": 72.0 / 25.4,
                       "cm": 72.0 / 2.54, "in": 72.0}[unit]
-            return (w * factor, h * factor)
+            return (w * factor, h * factor) if w > 0 and h > 0 else None
         except Exception:
             logging.debug("could not read the custom paper size %r", paper_key,
                           exc_info=True)
@@ -399,54 +415,9 @@ def paper_sources(printer_name):
     return None
 
 
-def _place_displayed(src_path, dest_path, paper_w_pt, paper_h_pt, factor):
-    """Centre each page, as it is displayed, on a sheet of the given size.
-
-    The size and the rotation are the visible page: a CropBox smaller than
-    the MediaBox used to scale the hidden original onto the sheet and then
-    make that the whole page, and a /Rotate left in place turned the sheet
-    again after it had been measured unrotated. Scaling is about the
-    displayed origin, then the result is centred — scaling after centring
-    walks it off the sheet.
-    """
-    import pikepdf
-    from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_mul,
-                               _visible_box, _visible_size, apply_visible_transform)
-    with pikepdf.open(src_path) as pdf:
-        if not pdf.pages:
-            raise RuntimeError(tr("Re-centre: keine Seiten."))
-        for page in pdf.pages:
-            box = _visible_box(page)
-            dw, dh = _visible_size(page)
-            w1, h1 = dw * factor, dh * factor
-            tx = (paper_w_pt - w1) / 2.0
-            ty = (paper_h_pt - h1) / 2.0
-            placed = _mat_mul(
-                _display_matrix(box, _inherited_rotate(page)),
-                _mat_mul((factor, 0.0, 0.0, factor, 0.0, 0.0),
-                         (1.0, 0.0, 0.0, 1.0, tx, ty)))
-            apply_visible_transform(page, pdf, placed, box, paper_w_pt, paper_h_pt)
-        pdf.save(dest_path)
-
-
 def recenter_on_paper(src_path, dest_path, paper_w_pt, paper_h_pt, factor=1.0):
-    """Enlarge every page's media box to the full physical sheet size and
-    centre the existing content on it, optionally scaled by `factor`.
-
-    `factor` is what the percentage box beside "Originalgrösse" asks for: 1.0
-    is the page at its own size, 0.5 half of it, 2.0 twice. It is applied here
-    rather than by Ghostscript because GS can fit a page to the media or leave
-    it alone, and neither of those is "make it 70 % of what it is". Scaling the
-    content and re-centring it on a full sheet is the same operation this
-    already did for the printable-area fit, with one more number in it.
-
-    Ghostscript fits the content to the *printable area* (media set to
-    paper − hardware margins).  This step places that page, as it is
-    displayed, in the exact centre of a full-size sheet so the printer driver
-    receives correctly-sized media and does not rescale — the on-screen
-    preview and the physical print then agree.
-    """
-    _place_displayed(src_path, dest_path, paper_w_pt, paper_h_pt, factor)
+    """Centre displayed content on a full sheet at a fixed scale."""
+    _place_on_sheet(src_path, dest_path, paper_w_pt, paper_h_pt, FIXED, factor * 100)
 
 
 def write_subset_pdf(pdf_path, model, pages, dest_path):
@@ -512,8 +483,9 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
             # No sheet was chosen, so the page is its own target: it goes out
             # at the size it is, onto whatever the printer has loaded.
             w_pt, h_pt = page_w_pt, page_h_pt
-        w_px = max(1, int(w_pt * qt_dpi / 72) - 2 * margin_px)
-        h_px = max(1, int(h_pt * qt_dpi / 72) - 2 * margin_px)
+        margin = margin_px if sheet else 0
+        w_px = max(1, int(w_pt * qt_dpi / 72) - 2 * margin)
+        h_px = max(1, int(h_pt * qt_dpi / 72) - 2 * margin)
         return w_px, h_px
 
     rendered    = []
@@ -561,10 +533,12 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
 
                         if physical and orient_idx == 0 and sheet:
                             page_is_ls = False  # rotation is already in the pixels
-                        elif orient_idx == 0:
-                            page_is_ls = pdfw > pdfh
                         else:
-                            page_is_ls = (orient_idx == 2)
+                            axes, _ = size_orientation(sheet, orient_idx, (pdfw, pdfh))
+                            if axes:
+                                page_is_ls = axes[0] > axes[1]
+                            else:
+                                page_is_ls = orient_idx == 2 or (orient_idx == 0 and pdfw > pdfh)
                         page_orient = (QPageLayout.Orientation.Landscape
                                        if page_is_ls
                                        else QPageLayout.Orientation.Portrait)
@@ -581,12 +555,22 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
                         else:
                             scale = min(scale_100, scale_fit)
 
-                        bm  = pdfpage.render(scale=max(0.5, scale),
+                        bm  = pdfpage.render(scale=scale,
                                             optimize_mode="print")
-                        pil = bm.to_pil().convert("RGB")
+                        try:
+                            pil = bm.to_pil().convert("RGB")
+                        finally:
+                            bm.close()
                     finally:
                         pdfpage.close()
 
+                if physical and sheet and page_is_ls:
+                    # Send the selected landscape layout in portrait device
+                    # coordinates, just like the vector spool path. The whole
+                    # sheet turns, including any margins and clipping.
+                    pil = pil.transpose(Image.Transpose.ROTATE_270)
+                    page_orient = QPageLayout.Orientation.Portrait
+                    target_w, target_h = target_h, target_w
                 rendered.append((pil, page_orient, target_w, target_h))
 
             except Exception:
@@ -638,53 +622,17 @@ def _scaling_options(scale_idx):
     return ["print-scaling=none"]
 
 
-def oriented_sheet_pt(paper_key, orient_idx, pdf_path, model, pages):
-    """The sheet in points, after the orientation this job actually uses.
-
-    None when no sheet was named — the pages keep their own size, and
-    nothing about paper is sent. Landscape swaps the axes. Automatic
-    follows the first selected page as the initial PDF-export orientation;
-    export chooses axes again for every displayed page. Physical automatic
-    printing instead uses canonical stock axes and turns source content into
-    them before handing the job to the printer.
-    """
-    sheet = paper_size_pt(paper_key)
-    if not sheet:
-        return None
-    pw_pt, ph_pt = sorted(sheet)
-    if orient_idx == 2:                 # explicit landscape
-        pw_pt, ph_pt = ph_pt, pw_pt
-    elif orient_idx == 0 and pages:     # auto — the first selected page
-        try:
-            uid = model.order[pages[0]]
-            src_path, orig = model.page_source(uid, pdf_path)
-            with _pdfium_lock:
-                doc = _open_pdf(src_path)
-                try:
-                    pg = doc[orig]
-                    pdfw, pdfh = pg.get_width(), pg.get_height()
-                finally:
-                    doc.close()
-            rot0 = model.get_rotation(uid)
-            if (pdfw > pdfh) != bool(rot0 % 180):
-                if pw_pt < ph_pt:
-                    pw_pt, ph_pt = ph_pt, pw_pt
-        except Exception:
-            logging.debug("could not read the first page's orientation; "
-                          "using the paper as given", exc_info=True)
-    return pw_pt, ph_pt
-
-
 def _place_on_sheet(src_path, dest_path, paper_w_pt, paper_h_pt,
-                    scale_idx, scale_pct, auto_orient=False):
+                    scale_idx, scale_pct, auto_orient=False, *,
+                    physical=False, margin_pt=0.0):
     """Put every page on a sheet of the given size.
 
     Fit scales up and down so the page fills the sheet. Shrink only scales
     down. Feste Größe uses the percentage (100 is the page's own size) and
     centres it, which is what Acrobat does for Adobe PDF — there is no
-    printer left to apply print-scaling= afterwards. Automatic orientation
-    chooses the sheet axes per displayed page; a mixed job must not inherit
-    the first page's orientation and clip its later landscape pages.
+    printer left to apply print-scaling= afterwards. Automatic PDF output
+    chooses sheet axes per displayed page. Physical output uses portrait
+    feed coordinates and composes any turn before the document leaves us.
     """
     import pikepdf
     from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_mul,
@@ -698,25 +646,42 @@ def _place_on_sheet(src_path, dest_path, paper_w_pt, paper_h_pt,
         for page in pdf.pages:
             box = _visible_box(page)
             dw, dh = _visible_size(page)
+            display = _display_matrix(box, _inherited_rotate(page))
             sheet_w, sheet_h = paper_w_pt, paper_h_pt
-            if auto_orient and (dw > dh) != (sheet_w > sheet_h):
-                sheet_w, sheet_h = sheet_h, sheet_w
+            if physical and auto_orient:
+                sheet, turn = size_orientation((paper_w_pt, paper_h_pt),
+                                               0, (dw, dh), physical=True)
+                sheet_w, sheet_h = sheet
+                if turn:
+                    display = _mat_mul(display, _clockwise_turn(dw))
+                    dw, dh = dh, dw
+            elif auto_orient:
+                (sheet_w, sheet_h), _ = size_orientation(
+                    (paper_w_pt, paper_h_pt), 0, (dw, dh))
+            fit = min(max(1.0, sheet_w - 2*margin_pt) / max(dw, 1.0),
+                      max(1.0, sheet_h - 2*margin_pt) / max(dh, 1.0))
             if scale_idx == FIXED:
-                factor = (scale_pct or 100) / 100.0
+                factor = scale_pct / 100.0
             elif scale_idx == FIT:
-                factor = min(sheet_w / max(dw, 1.0), sheet_h / max(dh, 1.0))
+                factor = fit
             else:
-                factor = min(1.0, sheet_w / max(dw, 1.0),
-                             sheet_h / max(dh, 1.0))
+                factor = min(1.0, fit)
             w1, h1 = dw * factor, dh * factor
             tx = (sheet_w - w1) / 2.0
             ty = (sheet_h - h1) / 2.0
             placed = _mat_mul(
-                _display_matrix(box, _inherited_rotate(page)),
+                display,
                 _mat_mul((factor, 0.0, 0.0, factor, 0.0, 0.0),
                          (1.0, 0.0, 0.0, 1.0, tx, ty)))
+            if physical and sheet_w > sheet_h:
+                placed = _mat_mul(placed, _clockwise_turn(sheet_w))
+                sheet_w, sheet_h = sheet_h, sheet_w
             apply_visible_transform(page, pdf, placed, box, sheet_w, sheet_h)
         pdf.save(dest_path)
+
+
+def _clockwise_turn(width):
+    return (0.0, -1.0, 1.0, 0.0, 0.0, width)
 
 
 def _scale_pages(src_path, dest_path, factor, orient_to=None):
@@ -727,7 +692,6 @@ def _scale_pages(src_path, dest_path, factor, orient_to=None):
     size preserves the displayed axes, rather than guessing a target sheet.
     """
     import pikepdf
-    from tools.printing.handling import rotation_to_fit
     from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_mul,
                                _visible_box, _visible_size, apply_visible_transform)
     with pikepdf.open(src_path) as pdf:
@@ -737,10 +701,11 @@ def _scale_pages(src_path, dest_path, factor, orient_to=None):
             box = _visible_box(page)
             dw, dh = _visible_size(page)
             display = _display_matrix(box, _inherited_rotate(page))
-            if orient_to and rotation_to_fit((dw, dh), orient_to):
+            _, turn = size_orientation(orient_to, 0, (dw, dh), physical=True)
+            if turn:
                 # Clockwise quarter turn in displayed PDF coordinates. Bake
                 # it into content; downstream filters need no /Rotate support.
-                display = _mat_mul(display, (0.0, -1.0, 1.0, 0.0, 0.0, dw))
+                display = _mat_mul(display, _clockwise_turn(dw))
                 dw, dh = dh, dw
             placed = _mat_mul(display, (factor, 0.0, 0.0, factor, 0.0, 0.0))
             apply_visible_transform(page, pdf, placed, box, dw * factor, dh * factor)
@@ -808,11 +773,12 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
                 logging.warning("print to pdf: ghostscript failed (rc=%s): %s",
                                 r.returncode, (r.stderr or "")[:300])
 
-        sheet = oriented_sheet_pt(paper_key, orient_idx, pdf_path, model, pages)
+        sheet = paper_size_pt(paper_key)
         if sheet:
+            axes, _ = size_orientation(sheet, orient_idx, (0, 0))
             placed_fd, placed_tmp = tempfile.mkstemp(suffix="_pdfplace.pdf")
             os.close(placed_fd)
-            _place_on_sheet(src, placed_tmp, sheet[0], sheet[1],
+            _place_on_sheet(src, placed_tmp, *axes,
                             scale_idx, scale_pct, auto_orient=(orient_idx == 0))
             src = placed_tmp
         elif scale_idx == FIXED and scale_pct and scale_pct != 100:
@@ -856,24 +822,23 @@ def write_raster_pdf(rendered, dest_path, dpi):
 def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
                   duplex_edge, printer_name, scale_idx,
                   paper_key, orient_idx, report,
-                  paper_source=None, scale_pct=100, comments_forms=DOCUMENT):
+                  paper_source=None, scale_pct=100, comments_forms=DOCUMENT,
+                  hw_margin_mm=0.0):
     """Full-quality print via Ghostscript + CUPS/lp.
 
     Ghostscript normalises, embeds fonts and applies the colour conversion.
     Who resizes the page depends on the mode, and only ever one of them does:
 
-    * "An Seite anpassen" and "Auf bedruckbaren Bereich verkleinern" are left
-      to CUPS, which fits to the driver's *real* imageable area rather than to
-      an estimate of it, and adapts to whichever printer the job goes to.
-      Ghostscript passes the pages through at their own size.
+    * Automatic Fit/Shrink leave scaling to CUPS for the actual imageable area.
+      An explicit orientation on known stock needs the fit baked in as well:
+      some filters turn mismatched page shapes during fitting, even with
+      auto-rotation disabled. Compose the selected layout and turn a whole
+      landscape sheet into canonical portrait feed coordinates.
     * Automatic orientation is baked into the PDF. Known stock uses canonical
       portrait axes throughout the physical job; landscape sources are turned
       in their content before any fitting. CUPS is told not to rotate again.
-    * "Feste Groesse" is done here: automatic orientation places each page
-      on that stock at the requested percentage before normalisation.
-      Explicit orientation fixes the media in Ghostscript and applies the
-      percentage with recenter_on_paper. CUPS is told print-scaling=none so
-      it does not scale the result a second time.
+    * "Feste Groesse" places each page at the requested percentage before
+      normalisation. Ghostscript must not clip the unscaled page first.
     """
     import tempfile, os
 
@@ -881,12 +846,8 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
     # sheet for this side to reason about, and nothing about it is sent: the
     # queue's own default applies, which is the only thing that can be right
     # for a size this application does not know.
-    oriented = oriented_sheet_pt(paper_key, orient_idx, pdf_path, model, pages)
+    oriented, _ = size_orientation(paper_size_pt(paper_key), orient_idx, (0, 0))
     sheet = oriented is not None
-    # A physical sheet has one coordinate system for the job. Rotating content
-    # to these axes avoids asking a driver to interpret per-page landscape.
-    if sheet and orient_idx == 0:
-        oriented = tuple(sorted(oriented))
     pw_pt, ph_pt = oriented if sheet else (0.0, 0.0)
 
     sub_fd, sub_tmp = tempfile.mkstemp(suffix="_sub.pdf")
@@ -905,24 +866,24 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
             logging.exception("print: could not prepare form fields / comments")
             print_src = sub_tmp
 
-        auto_prepared = orient_idx == 0
-        if auto_prepared:
-            fd, orientation_tmp = tempfile.mkstemp(suffix="_print_orientation.pdf")
-            os.close(fd)
-            scaled_tmps.append(orientation_tmp)
-            _scale_pages(print_src, orientation_tmp, 1.0, orient_to=oriented)
-            print_src = orientation_tmp
-
-        auto_fixed = sheet and orient_idx == 0 and scale_idx == FIXED
-        if auto_fixed:
-            # Apply the requested percentage once, after content has been
-            # oriented. Mixed sources now share the physical stock's axes.
+        fixed_sheet = sheet and (scale_idx == FIXED or orient_idx != 0)
+        if fixed_sheet:
             placed_fd, placed_tmp = tempfile.mkstemp(suffix="_oriented.pdf")
             os.close(placed_fd)
             scaled_tmps.append(placed_tmp)
+            margin_pt = hw_margin_mm * 72 / 25.4 if hw_margin_mm >= 0.5 else 0.0
             _place_on_sheet(print_src, placed_tmp, pw_pt, ph_pt,
-                            FIXED, scale_pct, auto_orient=False)
+                            scale_idx, scale_pct, auto_orient=(orient_idx == 0),
+                            physical=True, margin_pt=margin_pt)
             print_src = placed_tmp
+        elif orient_idx == 0 or (scale_idx == FIXED and scale_pct != 100):
+            fd, orientation_tmp = tempfile.mkstemp(suffix="_print_orientation.pdf")
+            os.close(fd)
+            scaled_tmps.append(orientation_tmp)
+            factor = scale_pct / 100.0 if scale_idx == FIXED and not sheet else 1.0
+            _scale_pages(print_src, orientation_tmp, factor,
+                         orient_to=oriented if orient_idx == 0 else None)
+            print_src = orientation_tmp
 
         gs_bin = ghostscript_binary()
         if gs_bin:
@@ -941,29 +902,6 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
                 "-dCompressFonts=true",
                 "-dDetectDuplicateImages=true",
             ]
-            if scale_idx == FIXED and sheet and not auto_fixed:
-                # Only with a sheet to fix it to. Left to the printer, there is
-                # no size to hold the page against, and the pages go through at
-                # their own — which is what "print it at this size" means when
-                # the sheet is whatever happens to be loaded.
-                #
-                # The only mode Ghostscript resizes for: fix the media so the
-                # page lands on the sheet at its own size. The other two are
-                # CUPS's job, and pages are passed through untouched — see the
-                # docstring.
-                #
-                # -dPDFFitPage is not used for the shrink mode any more. It
-                # applies to every page once it is switched on, so a document
-                # of mixed page sizes had its small pages *enlarged* to the
-                # sheet as soon as one big page turned it on (measured: an A6
-                # page in an A3/A6 document came out full A4). "Verkleinern"
-                # must never enlarge, and CUPS's auto-fit decides per page.
-                gs_cmd += [
-                    f"-dDEVICEWIDTHPOINTS={pw_pt}",
-                    f"-dDEVICEHEIGHTPOINTS={ph_pt}",
-                    "-dFIXEDMEDIA",
-                ]
-
             # Colour handling. Colour conversion used to be offered here
             # (CMYK / sRGB re-computation via pdfwrite) and was removed with
             # the Farbraum dropdown; the data always leaves this path as it
@@ -987,25 +925,6 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
                 logging.warning("GS normalization failed (rc=%d): %s",
                                 r.returncode, r.stderr[:300])
 
-        # Feste Groesse at anything but 100 %: scale the content and centre it
-        # on the sheet here, because Ghostscript can fit a page or leave it
-        # alone and neither of those is "make it 70 % of what it is".
-        if scale_idx == FIXED and scale_pct != 100 and not auto_fixed:
-            try:
-                pct_fd, pct_tmp = tempfile.mkstemp(suffix="_pct.pdf")
-                os.close(pct_fd)
-                scaled_tmps.append(pct_tmp)
-                if sheet:
-                    recenter_on_paper(print_src, pct_tmp, pw_pt, ph_pt,
-                                      factor=scale_pct / 100.0)
-                else:
-                    _scale_pages(print_src, pct_tmp, scale_pct / 100.0)
-                if os.path.getsize(pct_tmp) > 100:
-                    print_src = pct_tmp
-            except Exception:
-                logging.warning("print: could not apply %d%% scaling; printing "
-                                "at original size", scale_pct, exc_info=True)
-
         # Spool via lp/CUPS
         report(tr("Sende an Drucker…"))
         cmd = ["lp"]
@@ -1013,7 +932,7 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
             cmd += ["-d", printer_name]
         cmd += ["-n", str(copies)]
 
-        for opt in _scaling_options(scale_idx):
+        for opt in _scaling_options(FIXED if fixed_sheet else scale_idx):
             cmd += ["-o", opt]
 
         # Match the physical PDF's axes. Automatic rotation is encoded in its
@@ -1021,10 +940,8 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
         # With unknown stock only displayed rotations were baked; the queue
         # still owns media orientation because no target size is known.
         if sheet:
-            cmd += ["-o", "orientation-requested=4" if pw_pt > ph_pt
-                    else "orientation-requested=3"]
-            if auto_prepared:
-                cmd += ["-o", "pdfAutoRotate=false", "-o", "landscape=false"]
+            cmd += ["-o", "orientation-requested=3",
+                    "-o", "pdfAutoRotate=false", "-o", "landscape=false"]
 
         if duplex:
             # Emit BOTH the IPP attribute AND the PPD driver keyword.
@@ -1075,7 +992,10 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
         # an A4 area on a 320x450 sheet; saying nothing lets the queue's own
         # setting stand, which is what the colour control beside it has always
         # done with "Drucker-Standard".
-        media_name = paper_key
+        # Feed axes and custom media must agree. The dialog allows entering
+        # width and height in either order; the queue gets the same canonical
+        # custom dimensions for either entry.
+        media_name = _feed_media_name(paper_key) if sheet else paper_key
         if not media_name and paper_source:
             # A tray was chosen and the size was left to the printer. Sending
             # nothing lets CUPS fill in the queue's *default* size, which is

@@ -133,8 +133,10 @@ def test_custom_landscape_stock_uses_orientation_instead_of_entry_order():
             for (_image, _orient, w, h), landscape in zip(rendered, expected):
                 assert abs(w - (1190.55 if landscape else 841.89)) < 2
                 assert abs(h - (841.89 if landscape else 1190.55)) < 2
-            width, height = spool.oriented_sheet_pt(paper, orientation, src, model, [0, 1])
-            assert (width > height) == expected[0]
+            out = os.path.join(_TMP, 'custom-axes-vector.pdf')
+            spool.build_print_pdf(src, model, [0, 1], out, paper_key=paper,
+                                  orient_idx=orientation)
+            assert [w > h for w, h in _shapes(out)] == expected
 
 
 def test_bitmap_pdf_preserves_sheet_size_centering_and_automatic_orientation():
@@ -240,3 +242,68 @@ def test_automatic_physical_rotation_is_in_the_pdf_before_any_printer_filter():
                      patch.object(spool, 'ghostscript_binary', gs):
                     spool.print_via_gs(src, model, [0, 1, 2], 1, 'auto', True,
                                        False, 'long', 'test', scaling, paper, 0, lambda *_: None)
+
+
+def test_explicit_physical_orientation_preserves_layout_in_vector_and_bitmap():
+    """Red/blue corners reveal direction, clipping and asymmetric placement."""
+    from unittest.mock import patch
+    src = os.path.join(_TMP, 'explicit-rotation-source.pdf')
+    c = canvas.Canvas(src, pagesize=(400, 200))
+    for r, g, b, x, y in ((1, 0, 0, 10, 170), (0, 0, 1, 370, 10)):
+        c.setFillColorRGB(r, g, b)
+        c.rect(x, y, 20, 20, fill=1, stroke=0)
+    c.showPage()
+    c.save()
+    paper = 'Custom.300x150'
+    model = PageModel(1)
+    run = spool._run_capturing
+
+    def read_ink(path):
+        from PIL import ImageChops
+        with PDFIUM_LOCK, pdfium.PdfDocument(path) as doc:
+            page = doc[0]
+            try:
+                bm = page.render(scale=1)
+                try:
+                    red, green, blue = bm.to_pil().convert('RGB').split()
+                finally:
+                    bm.close()
+            finally:
+                page.close()
+        return [ImageChops.subtract(channel, green).getbbox() for channel in (red, blue)]
+
+    for orient in (1, 2):
+        for scaling, pct in ((spool.FIT, 100), (spool.SHRINK, 100),
+                             (spool.FIXED, 30)):
+            (image, page_orient, width, height), = spool.prerender_for_qt(
+                src, model, [0], 'auto', scaling, orient, paper, 72, 0,
+                lambda *_: None, scale_pct=pct, physical=True)[0]
+            assert page_orient.name == 'Portrait'
+            assert (width, height) == (150, 300)
+            bitmap = os.path.join(_TMP, 'explicit-rotation-bitmap.pdf')
+            spool.write_raster_pdf([(image, page_orient, width, height)], bitmap, 72)
+
+            # The marks on a portrait layout are to the upper left and lower
+            # right. Turning the landscape sheet puts them at the upper right
+            # and lower left in the printer's portrait feed coordinates.
+            actual_bitmap = read_ink(bitmap)
+            red, blue = actual_bitmap
+            assert red and blue
+            assert red[1] < blue[1] and (red[0] > blue[0]) == (orient == 2)
+
+            def capture(cmd, timeout):
+                if cmd[0] != 'lp':
+                    return run(cmd, timeout)
+                assert 'orientation-requested=3' in cmd
+                assert 'pdfAutoRotate=false' in cmd and 'print-scaling=none' in cmd
+                assert 'media=Custom.150x300' in cmd
+                assert all(abs(a - b) < 1 for a, b in zip(_shapes(cmd[-1])[0], (150, 300)))
+                for actual, expected in zip(read_ink(cmd[-1]), actual_bitmap):
+                    assert actual and all(abs(a - b) <= 2 for a, b in zip(actual, expected)), (
+                        orient, scaling, actual, expected)
+                return type('Result', (), {'returncode': 0})()
+
+            with patch.object(spool, '_run_capturing', side_effect=capture):
+                spool.print_via_gs(src, model, [0], 1, 'auto', False, False,
+                                   'long', 'test', scaling, paper, orient,
+                                   lambda *_: None, scale_pct=pct)

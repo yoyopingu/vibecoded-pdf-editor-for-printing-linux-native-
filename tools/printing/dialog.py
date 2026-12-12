@@ -20,7 +20,7 @@ from tools.printing import prefs
 from tools.printing.content import (
     DOCUMENT, DOCUMENT_AND_MARKUPS, DOCUMENT_AND_STAMPS, FORM_FIELDS_ONLY)
 from tools.printing.spool import (PAPER_PRINTER_DEFAULT,
-                                  _run_capturing, print_via_gs,
+                                  _run_capturing, paper_size_pt, print_via_gs,
                                   prerender_for_qt, paper_sources, queue_defaults)
 from tools.viewer.model import _positions_to_str
 from tools.viewer.tab_base import owning_tab
@@ -1006,6 +1006,9 @@ class PrintDialog(QDialog):
         self._scale_group.idToggled.connect(lambda *_: self._sync_preview())
         self.scale_pct.valueChanged.connect(self._sync_preview)
         self.paper_combo.currentIndexChanged.connect(self._sync_preview)
+        for field in (self.paper_w_mm, self.paper_h_mm):
+            field.valueChanged.connect(self._sync_preview)
+            field.valueChanged.connect(self._note_user_change)
         self.by_page_size_check.toggled.connect(self._sync_preview)
         self.comments_combo.currentIndexChanged.connect(self._sync_preview)
 
@@ -1819,6 +1822,9 @@ class PrintDialog(QDialog):
         """Push current dialog settings into the preview widget."""
         if _is_gone(self) or _is_gone(self._preview):
             return
+        # Booklet uses a landscape spread. Size can only choose sheet axes
+        # when paper is known; otherwise the queue or source owns them.
+        self._sync_orientation_controls()
         if self.booklet_from.value() > self.booklet_to.value():
             target = (self.booklet_from if self.sender() is self.booklet_to
                       else self.booklet_to)
@@ -1832,11 +1838,18 @@ class PrintDialog(QDialog):
             paper_key  = (self._job_paper() if self.handling == "size"
                           else self.selected_paper()),
             orient_idx = self.orient_idx,
-            margin_mm  = self._hw_margin_mm,
+            margin_mm  = 0.0 if self._is_pdf_printer() else self._hw_margin_mm,
             comments_forms = self.comments_forms_mode(),
             handling = self.handling,
             handling_opts = self._handling_opts(),
+            physical = not self._is_pdf_printer(),
         )
+
+    def _sync_orientation_controls(self):
+        paper = self._job_paper() if self.handling == "size" else self.selected_paper()
+        enabled = self.handling != "booklet" and paper_size_pt(paper) is not None
+        for button in self._orient_btns:
+            button.setEnabled(enabled)
 
     def _detect_pdf_paper(self):
         """Auto-select the paper size that best matches the PDF's first page."""
@@ -1918,6 +1931,7 @@ class PrintDialog(QDialog):
         """Disable/re-enable controls while a print job is in progress."""
         for w in [self.printer_combo, self.copies_spin,
                   self.paper_combo,
+                  self.paper_w_mm, self.paper_h_mm,
                   self.color_combo,
                   self._collate_sorted, self._collate_grouped,
                   self.duplex_check, self.duplex_edge_combo,
@@ -1946,6 +1960,7 @@ class PrintDialog(QDialog):
             self.range_edit.setEnabled(self.radio_range.isChecked())
             self._sync_scale_pct()
             self._apply_pdf_target_limits()
+            self._sync_orientation_controls()
 
     def _do_print(self):
         pages_to_print = self._get_pages()
@@ -2029,7 +2044,7 @@ class PrintDialog(QDialog):
             qt_dpi = 600   # laser-printer safe default
         as_bitmap = self.prints_as_bitmap()
         qt_dpi = self._raster_dpi(qt_dpi)
-        hw_margin_mm = self._hw_margin_mm   # capture now; _on_printer_changed won't run in bg
+        hw_margin_mm = 0.0 if save_pdf else self._hw_margin_mm
         comments_forms = self.comments_forms_mode()
         handling = self.handling
         handling_opts = self._handling_opts()
@@ -2070,8 +2085,7 @@ class PrintDialog(QDialog):
                     from tools.printing.handling import (
                         build_booklet_pdf, build_nup_pdf, build_poster_pdf, sheet_size)
                     from tools.pagebox import displayed_size
-                    from tools.printing.spool import (
-                        paper_size_pt, write_subset_pdf)
+                    from tools.printing.spool import write_subset_pdf
                     from tools.viewer.model import PageModel
 
                     fd, sub = tempfile.mkstemp(suffix="_psub.pdf"); os.close(fd)
@@ -2120,8 +2134,6 @@ class PrintDialog(QDialog):
                             handling_opts.get("booklet_rotate", True),
                             imposed)
                         _report(tr("Broschüre: {n} Bogen…").format(n=n_out))
-                        if pts:
-                            print_orient = 2 if pts[0] > pts[1] else 1
                     print_path = imposed
                     print_model = PageModel(n_out)
                     print_pages = list(range(n_out))
@@ -2131,9 +2143,14 @@ class PrintDialog(QDialog):
                     # The imposed pages already contain the selected print
                     # content. Applying "fields only" again erases it all.
                     print_comments = DOCUMENT
-                    with PdfReader(imposed, strict=False) as reader:
-                        w, h = displayed_size(reader.pages[0])
-                    print_orient = 2 if w > h else 1
+                    if pts:
+                        print_orient = 2 if pts[0] > pts[1] else 1
+                    else:
+                        # The imposed file owns its geometry. A mixed-size
+                        # poster can have landscape and portrait tiles.
+                        print_orient = 0
+                elif paper_size_pt(paper_key) is None:
+                    print_orient = 0
 
                 # ── Print to PDF (Acrobat's Adobe PDF) ───────────────────────────
                 # The file is the job. No lp, no queue scaling afterwards, so
@@ -2182,7 +2199,7 @@ class PrintDialog(QDialog):
                             duplex_edge, printer_name, print_scale,
                             print_paper, print_orient, _report,
                             paper_source=paper_source, scale_pct=print_pct,
-                            comments_forms=print_comments)
+                            comments_forms=print_comments, hw_margin_mm=hw_margin_mm)
                         obj = self_ref()
                         if obj is not None:
                             obj._print_finished.emit(print_pages, copies, skipped)
@@ -2350,11 +2367,14 @@ class PrintDialog(QDialog):
             else:
                 printer.setColorMode(QPrinter.ColorMode.Color)
 
-            from tools.printing.spool import paper_size_pt
             sheet = paper_size_pt(paper_key)
             if sheet is not None:
                 printer.setPageSize(QPageSize(QSizeF(*sorted(sheet)), QPageSize.Unit.Point))
-            if orient_idx == 1:
+            if sheet is not None:
+                # The raster already encodes the selected logical orientation
+                # in portrait feed coordinates.
+                printer.setPageOrientation(QPageLayout.Orientation.Portrait)
+            elif orient_idx == 1:
                 printer.setPageOrientation(QPageLayout.Orientation.Portrait)
             elif orient_idx == 2:
                 printer.setPageOrientation(QPageLayout.Orientation.Landscape)
@@ -2369,16 +2389,22 @@ class PrintDialog(QDialog):
                 raise RuntimeError(tr("QPainter konnte nicht gestartet werden."))
             try:
                 first = True
-                for pil, page_orient, target_w, target_h in rendered:
-                    if orient_idx == 0 and not first:
+                for pil, page_orient, _target_w, _target_h in rendered:
+                    if sheet is None and orient_idx == 0 and not first:
                         printer.setPageOrientation(page_orient)
                     if not first:
                         printer.newPage()
                     first = False
 
                     pm = pil_to_qpixmap(pil)
-                    cx = max(0, int((target_w - pm.width())  / 2))
-                    cy = max(0, int((target_h - pm.height()) / 2))
+                    # The device's real margins can differ from the preview
+                    # estimate, especially after changing orientation. Fixed
+                    # oversize pages must crop equally on both sides.
+                    layout = printer.pageLayout()
+                    area = (layout.fullRectPixels(printer.resolution()) if printer.fullPage()
+                            else layout.paintRectPixels(printer.resolution()))
+                    cx = (area.width() - pm.width()) // 2
+                    cy = (area.height() - pm.height()) // 2
                     painter.drawPixmap(cx, cy, pm)
             finally:
                 painter.end()

@@ -240,18 +240,20 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   always in the printer list. Drucken asks for a path; `build_print_pdf`
   writes the vector job and `write_raster_pdf` writes it when Als Bitmap is
   on. Copies, duplex and the tray are disabled for that target. Fit, Shrink
-  and the percentage are applied in the file — there is no CUPS pass
-  afterwards. `oriented_sheet_pt` is shared with `print_via_gs` so the sheet
-  matches.
-- Physical Automatic orientation is baked into the job by `_scale_pages`:
-  known stock uses canonical portrait axes and each source is turned to fit
-  before CUPS or Qt sees it. Preserve the source's visible CropBox and model
-  rotation, and do not resize Fit/Shrink sources before the driver's actual
-  imageable-area fitting. Disable CUPS auto-rotation for these prepared jobs.
-  Unknown paper keeps displayed page axes and sends no guessed media/orientation.
-  Print to PDF retains per-page sheet orientation. Qt physical rendering uses
-  `physical=True`; set its first orientation before `QPainter.begin` and leave
-  the device's paper size alone when no stock was selected.
+  and the percentage are applied in the file. Automatic chooses sheet axes
+  for each displayed page.
+- `handling.size_orientation` shares Size-mode geometry across preview,
+  vector output and Qt raster output. Preserve CropBox and model rotation.
+  Physical Automatic turns content to fit portrait stock axes. Automatic
+  Fit/Shrink on the vector path can still use the driver's imageable area.
+  For explicit orientation on known stock, lay out the entire sheet in the
+  app and rotate the landscape layout into portrait feed coordinates.
+  Some filters turn mismatched page shapes during Fit even with auto-rotation
+  disabled. Send these prepared sheets at 100%, with no further rotation.
+  Apply all fixed percentages before Ghostscript so it cannot clip first.
+  Unknown paper keeps displayed page axes and sends no guessed media or
+  orientation to CUPS. The Qt fallback leaves the device's paper size alone
+  and sets the first page orientation before `QPainter.begin`.
 - Custom stock dimensions may be entered landscape-first. Normalize their
   axes before applying Automatic/Portrait/Landscape in vector and Qt paths.
   Bitmap Print to PDF uses the selected sheet dimensions and centres the

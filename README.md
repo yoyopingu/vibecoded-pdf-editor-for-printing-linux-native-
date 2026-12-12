@@ -299,12 +299,14 @@ the GPL v3, so a distributable combined work has to be GPL-compatible. If you
 would rather allow later versions of the GPL, change the `license` field in
 `pyproject.toml` to `GPL-3.0-or-later`; the licence text is the same either way.
 
-### Automatic print orientation
+### Print orientation
 
-With a paper size selected, **Automatic** turns each page in the outgoing PDF
-or bitmap before submitting it to the printer. Mixed portrait/landscape jobs
-use the same physical stock axes, and the app asks CUPS not to rotate them
-again. Fit and Shrink still use the printer's actual printable area.
+With a paper size selected, **Automatic** shows how each page turns onto
+the physical stock. **Portrait** and **Landscape** keep the source content
+upright in the chosen layout. The app prepares that layout before sending it
+to the printer so the queue does not need to rotate or fit it again.
+Automatic Fit and Shrink on the vector path still use the driver's actual
+printable area. Fixed percentages are applied before sending the job.
 
 When paper is left to the printer, the app preserves the displayed page
 orientation and lets the printer handle the unknown stock. Choosing a paper

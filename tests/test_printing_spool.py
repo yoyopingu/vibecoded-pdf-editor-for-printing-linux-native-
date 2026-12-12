@@ -118,8 +118,8 @@ def test_orientation_options_match_the_prepared_physical_page_axes():
     """Automatic turns landscape content into portrait stock inside the PDF.
 
     The old job-wide landscape flag left filters to rotate mixed pages. Auto
-    now sends the same physical axes as its prepared pages, while explicit
-    landscape continues to request landscape media.
+    and explicit Landscape now both send canonical feed axes, with rotation
+    in the content. Sending landscape to a filter can rotate it again.
     """
     import os
     from reportlab.lib.pagesizes import A4
@@ -135,11 +135,11 @@ def test_orientation_options_match_the_prepared_physical_page_axes():
 
     assert orient_for(land, 0) == ["orientation-requested=3"], \
         "automatic rotation must agree with the prepared portrait stock"
-    assert orient_for(land, 2) == ["orientation-requested=4"]
+    assert orient_for(land, 2) == ["orientation-requested=3"]
     assert orient_for(land, 1) == ["orientation-requested=3"]
     assert orient_for(FX["normal"], 0) == ["orientation-requested=3"], \
         "a portrait document was reported as landscape"
-    return "auto, portrait and landscape all name the orientation they used"
+    return "all three orientations use canonical physical feed axes"
 
 
 def test_the_chosen_paper_tray_reaches_lp():

@@ -209,6 +209,23 @@ def nup_order(n, cols, rows, order):
     return [cells.index(i) for i in range(n)]
 
 
+def size_orientation(paper_pts, orient_idx, page_size, *, physical=False):
+    """Return the Size-mode sheet and whether to turn the displayed page.
+
+    On known physical stock, Automatic turns the content into portrait
+    stock axes. In a PDF file it can instead orient each sheet independently.
+    Explicit Portrait and Landscape preserve the displayed content direction.
+    """
+    if paper_pts is None:
+        return None, False
+    short, long = sorted(paper_pts)
+    if orient_idx == 0 and physical:
+        sheet = (short, long)
+        return sheet, rotation_to_fit(page_size, sheet)
+    landscape = orient_idx == 2 or (orient_idx == 0 and page_size[0] > page_size[1])
+    return ((long, short) if landscape else (short, long)), False
+
+
 def sheet_size(paper_pts, orient_idx, sizes, mode):
     """Sheet geometry shared by preview and imposition, in displayed points."""
     first = sizes[0]
@@ -217,10 +234,7 @@ def sheet_size(paper_pts, orient_idx, sizes, mode):
             w, h = max(sizes, key=lambda wh: wh[0] * wh[1])
             return w * 2, h
         return first
-    w, h = paper_pts
-    landscape = (mode == "booklet" or orient_idx == 2 or
-                 (orient_idx == 0 and first[0] > first[1]))
-    return (max(w, h), min(w, h)) if landscape else (min(w, h), max(w, h))
+    return size_orientation(paper_pts, 2 if mode == "booklet" else orient_idx, first)[0]
 
 
 def rotation_to_fit(size, slot):
