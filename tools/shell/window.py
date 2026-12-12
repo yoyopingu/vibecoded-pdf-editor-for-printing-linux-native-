@@ -20,7 +20,7 @@ from tools.panels.compress import CompressPanel
 from tools.panels.crop_resize import CropResizePanel
 from tools.panels.forms import FormsPanel
 from tools.panels.grayscale import GrayscalePanel
-from tools.panels.img_pdf import ImgPdfPanel
+from tools.panels.export_file import ExportFilePanel
 from tools.panels.impose import ImposePanel
 from tools.panels.nup import NUpPanel
 from tools.panels.ocr import OcrPanel
@@ -38,7 +38,7 @@ TOOLS = [
     ("Komprimieren",              CompressPanel),
     ("Zuschneiden / Skalieren",   CropResizePanel),
     ("Seitenzahlen",              PageNumbersPanel),
-    ("Bild ↔ PDF",                ImgPdfPanel),
+    ("Datei exportieren",         ExportFilePanel),
     ("Graustufen",                GrayscalePanel),
     ("Formulare / Reduzieren",    FormsPanel),
     ("OCR — Texterkennung",       OcrPanel),
@@ -273,7 +273,8 @@ class MainWindow(QMainWindow):
         the main area (N-Up, Crop/Scale, Booklet, Graustufen). Any other panel is a
         column of options and leaves the viewer where it is.
         """
-        panel = PanelClass()
+        panel = (PanelClass(self.viewer.export_copy)
+                 if PanelClass is ExportFilePanel else PanelClass())
         self._by_nav.append(panel)
         if getattr(panel, "_tool_splitter", None) is not None:
             self._stage.addWidget(panel)

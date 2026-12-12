@@ -34,6 +34,10 @@ class ExportFormat:
     def dialog_filter(self):
         return f'{tr(self.label)} ({" ".join("*." + e for e in self.extensions)})'
 
+    @property
+    def has_quality(self):
+        return self.key in ('jpeg', 'webp', 'avif')
+
 
 FORMATS = (
     ExportFormat('pdf', 'PDF', ('pdf',)),
@@ -127,7 +131,7 @@ def _run(report, command, timeout=300):
     report.check()
 
 
-def _snapshot(sources, path, report):
+def _snapshot(sources, path, report, *, crop_to_visible=True):
     readers = {}
     writer = PdfWriter()
     try:
@@ -144,7 +148,8 @@ def _snapshot(sources, path, report):
             page = writer.pages[-1]
             if rotation:
                 page.rotate(rotation)
-            page.mediabox = page.cropbox
+            if crop_to_visible:
+                page.mediabox = page.cropbox
         writer.write(path)
     finally:
         writer.close()
@@ -152,7 +157,7 @@ def _snapshot(sources, path, report):
             reader.close()
 
 
-def _images(src, targets, fmt, dpi, stage, report, count):
+def _images(src, targets, fmt, dpi, stage, report, count, quality, compression):
     program = _program('pdftoppm')
 
     def frames():
@@ -171,20 +176,22 @@ def _images(src, targets, fmt, dpi, stage, report, count):
         if fmt.key == 'tiff':
             first = next(images)
             first.save(targets[0], 'TIFF', save_all=True, append_images=images,
-                       compression='tiff_deflate', dpi=(dpi, dpi))
+                       compression=compression or 'tiff_deflate', dpi=(dpi, dpi))
         else:
             for image, target in zip(images, targets):
                 kwargs = {'dpi': (dpi, dpi)}
-                if fmt.key in ('jpeg', 'webp', 'avif'):
-                    kwargs['quality'] = 95
+                if fmt.has_quality:
+                    kwargs['quality'] = quality
+                if fmt.key == 'png' and compression is not None:
+                    kwargs['compress_level'] = compression
                 image.save(target, fmt.output_filter, **kwargs)
     finally:
         images.close()
 
 
-def _convert(src, targets, fmt, dpi, stage, report, count):
+def _convert(src, targets, fmt, dpi, stage, report, count, quality, compression):
     if fmt.backend == 'image':
-        _images(src, targets, fmt, dpi, stage, report, count)
+        _images(src, targets, fmt, dpi, stage, report, count, quality, compression)
     elif fmt.backend == 'cairo':
         program = _program('pdftocairo')
         for i, target in enumerate(targets):
@@ -314,7 +321,7 @@ def _publish(staged, destinations, stage):
         raise
 
 
-def export_document(sources, path, fmt, report, dpi=300):
+def export_document(sources, path, fmt, report, dpi=300, *, quality=95, compression=None):
     """Stage everything before replacing any destination; failure/cancellation
     must leave existing files intact. Render one page at a time to bound memory.
     `sources` is captured on the GUI thread, so later page-manager edits cannot
@@ -324,14 +331,23 @@ def export_document(sources, path, fmt, report, dpi=300):
         raise ValueError(tr('Keine PDF geladen.'))
     required = {'image': 'pdftoppm', 'cairo': 'pdftocairo', 'text': 'pdftotext',
                 'html': 'pdftohtml', 'xml': 'pdftohtml', 'office': 'soffice', 'epub': 'pdftocairo'}
-    _program(required[fmt.backend])
+    if fmt.key != 'pdf':
+        _program(required[fmt.backend])
     destinations = output_paths(path, fmt, len(sources))
+    # Exporting a copy must not overwrite one of the files the live page model
+    # still indexes. realpath also catches saving through a directory symlink.
+    inputs = {os.path.realpath(source) for source, _, _ in sources}
+    if any(os.path.realpath(destination) in inputs for destination in destinations):
+        raise ValueError(tr('Wählen Sie für den Export einen anderen Dateinamen.'))
     with tempfile.TemporaryDirectory(prefix='.copyshop-export-', dir=os.path.dirname(os.path.abspath(path))) as stage:
         src = os.path.join(stage, 'document.pdf')
         report.check()
-        _snapshot(sources, src, report)
-        staged = [os.path.join(stage, f'output-{i}.{fmt.extensions[0]}') for i in range(len(destinations))]
-        _convert(src, staged, fmt, dpi, stage, report, len(sources))
+        _snapshot(sources, src, report, crop_to_visible=fmt.key != 'pdf')
+        staged = [src]
+        if fmt.key != 'pdf':
+            staged = [os.path.join(stage, f'output-{i}.{fmt.extensions[0]}')
+                      for i in range(len(destinations))]
+            _convert(src, staged, fmt, dpi, stage, report, len(sources), quality, compression)
         for file in staged:
             if not os.path.isfile(file) or not os.path.getsize(file):
                 raise RuntimeError(tr('Konvertierung fehlgeschlagen:\n{p0}').format(p0=fmt.label))

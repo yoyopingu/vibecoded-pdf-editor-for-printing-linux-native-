@@ -14,7 +14,6 @@ from tests.support import _TMP, _app
 from tools.input_formats import IMAGE_EXTS, OFFICE_EXTS, ALL_EXTS, _registry_extensions
 from tools.jobs import Cancelled, null_progress
 from tools.multi_open import convert_to_pdf, file_dialog_filter, images_to_pdf_bytes, classify
-from tools.panels.img_pdf import ImgPdfPanel
 from tools.viewer.merge import FileCard
 
 
@@ -31,13 +30,6 @@ def test_input_picker_exposes_new_image_office_and_postscript_families():
     assert classify('input.ps') == 'postscript'
     assert classify('input.ai') == 'postscript'
     assert not ({'.bufr', '.grib', '.h5', '.hdf', '.mpeg', '.mov', '.zip', '.xxx'} & ALL_EXTS)
-    panel = ImgPdfPanel()
-    try:
-        assert set(panel.img_list.extensions) == IMAGE_EXTS
-    finally:
-        panel.close()
-        panel.deleteLater()
-        _app.processEvents()
 
 
 def test_registry_only_exposes_imports_with_a_pdf_exporter():

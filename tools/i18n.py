@@ -39,6 +39,18 @@ def tr(text: str) -> str:
 
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
+    "Datei exportieren": "Export File",
+    "Exportieren…": "Export…",
+    "Ausgabeformat": "Output format",
+    "Bildqualität": "Image quality",
+    "PNG-Komprimierung": "PNG compression",
+    "TIFF-Komprimierung": "TIFF compression",
+    "Deflate (verlustfrei)": "Deflate (lossless)",
+    "LZW (verlustfrei)": "LZW (lossless)",
+    "Unkomprimiert": "Uncompressed",
+    "Eine Datei pro Seite.": "One file per page.",
+    "Alle Seiten in einer TIFF-Datei.": "All pages in one TIFF file.",
+    "Wählen Sie für den Export einen anderen Dateinamen.": "Choose a different filename for the export.",
     "Rich Text (Textfluss)": "Rich Text (flowing text)",
     "EPUB (festes Layout)": "EPUB (fixed layout)",
     "PostScript": "PostScript",

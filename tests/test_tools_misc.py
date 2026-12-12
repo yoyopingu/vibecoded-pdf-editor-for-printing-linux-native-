@@ -15,7 +15,6 @@ from tools.panels.colour_profile import ColourProfilePanel
 from tools.panels.compress import CompressPanel
 from tools.panels.crop_resize import CropResizePanel
 from tools.panels.forms import FormsPanel
-from tools.panels.img_pdf import ImgPdfPanel
 from tools.panels.impose import ImposePanel
 from tools.panels.pdfx import PdfxPanel
 from tools.panels.nup import NUpPanel
@@ -261,7 +260,7 @@ def _damage_gs(patch):
 
 
 def test_output_validity():
-    """Every tool (incl. the multi-button Image→PDF and the transformers) must
+    """Every PDF-producing tool must
     produce a valid, openable PDF — guards against silent corruption. Merging
     is covered on tools.viewer.merge instead: tools.panels.merge_split was a
     second, unregistered implementation of the same feature, never reachable
@@ -270,12 +269,10 @@ def test_output_validity():
     def pages(path):
         return len(PdfReader(path).pages)
 
-    # Image -> PDF (1 page). Runs on a worker now, like every other tool here —
-    # _sync_async runs it inline instead so the file exists by the time this
-    # function reads it back.
-    ip = ImgPdfPanel(); _sync_async(ip); ip.img_list.add_files([FX["image"]])
-    o = out("img"); ip.save_pdf = lambda *a, **k: o; ip.open_result = lambda *a, **k: None
-    ip._to_pdf()
+    from tools.multi_open import images_to_pdf_bytes
+    o = out("img")
+    with open(o, "wb") as file:
+        file.write(images_to_pdf_bytes([FX["image"]]))
     assert pages(o) == 1, f"img2pdf expected 1, got {pages(o)}"
 
     # transformers on a 3-page doc -> valid output

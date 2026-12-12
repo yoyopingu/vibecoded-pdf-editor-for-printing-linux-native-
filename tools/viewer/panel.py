@@ -882,7 +882,29 @@ class PageViewerPanel(QWidget):
             # would delete the user's previous file after a failed save.
             AppState.get().status_message.emit(f"Speicherfehler: {e}")
 
-    def _export_current(self, tab, path, fmt, uids=None, *, overwrite_confirmed=False):
+    def export_copy(self, fmt, *, dpi, quality, compression):
+        """Pick the destination for the format already chosen in the tool."""
+        tab = self._current()
+        if tab is None or not tab.model.order:
+            raise ValueError(tr('Keine PDF geladen.'))
+        active = getattr(tab, '_export_job', None)
+        if active is not None and not active.is_finished:
+            raise RuntimeError(tr("Vorgang läuft bereits — bitte warten."))
+        extension = '.' + fmt.extensions[0]
+        stem = os.path.splitext(tab.pdf_path)[0]
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr('Datei exportieren'), stem + ('_export' if fmt.key == 'pdf' else '') + extension,
+            fmt.dialog_filter(), options=QFileDialog.Option.DontConfirmOverwrite)
+        if not path:
+            return
+        if os.path.splitext(path)[1].lower().lstrip('.') not in fmt.extensions:
+            path += extension
+        uids = (tab.selected_uids() or None) if tab.in_manage_mode() else None
+        self._export_current(tab, path, fmt, uids, dpi=dpi, quality=quality,
+                             compression=compression)
+
+    def _export_current(self, tab, path, fmt, uids=None, *, overwrite_confirmed=False,
+                        dpi=None, quality=95, compression=None):
         # Capture the view before starting a worker. An image/Office export is
         # a copy; it must not rebase the PDF tab or clear its unsaved edits.
         active = getattr(tab, '_export_job', None)
@@ -910,8 +932,7 @@ class PageViewerPanel(QWidget):
                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                     QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
-        dpi = 300
-        if fmt.backend == 'image':
+        if dpi is None and fmt.backend == 'image':
             dpi, ok = QInputDialog.getInt(self, tr('Bildexport'), tr('Auflösung (DPI):'),
                                          300, 72, 600)
             if not ok:
@@ -946,7 +967,8 @@ class PageViewerPanel(QWidget):
                 progress.setLabelText(message)
 
         tab._export_job = submit(
-            lambda job: export_document(sources, path, fmt, Progress(job), dpi),
+            lambda job: export_document(sources, path, fmt, Progress(job), dpi or 300,
+                                        quality=quality, compression=compression),
             owner=tab, name='export-document', on_done=done, on_error=error,
             on_progress=report, on_finished=finished)
         progress.canceled.connect(tab._export_job.cancel)

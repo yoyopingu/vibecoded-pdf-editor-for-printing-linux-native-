@@ -118,6 +118,8 @@ Imports only point downwards.
   must not retarget the PDF tab or clear its model edits. Capture source pages,
   order and rotations on the GUI thread, then convert in a cancellable job
   owned by the tab. Honour partial selection only in the visible page manager.
+- The Export File tool uses the same catalog and tab-owned export job.
+  Its PDF option writes a copy, preserving both MediaBox and CropBox.
 - Office export must explicitly choose Writer/Impress/Draw's PDF input filter
   and use an isolated LibreOffice profile (RTF uses flowing HTML instead).
   EPUB uses Cairo SVG pages in an EPUB 3 fixed-layout package; Writer's EPUB

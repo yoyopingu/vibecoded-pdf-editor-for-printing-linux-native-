@@ -200,6 +200,79 @@ def test_save_as_routes_formats_honours_selection_and_keeps_pdf_tab():
             _app.processEvents()
 
 
+def test_export_tool_shares_catalog_and_applies_format_settings():
+    from tools.shell.window import MainWindow
+    from tools.panels.export_file import ExportFilePanel
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = _fixture(folder)
+        window = MainWindow()
+        try:
+            window.viewer.open_file(source)
+            tab = window.viewer.tabs.currentWidget()
+            tab.model.order.reverse()
+            tab.model.rotations[1] = 90
+            panel = next(p for p in window._by_nav if isinstance(p, ExportFilePanel))
+            window._switch(window._by_nav.index(panel))
+            modes = {panel.format.itemData(i).key: i for i in range(panel.format.count())}
+            assert tuple(panel.format.itemData(i) for i in range(len(modes))) == export_formats()
+            assert panel.dpi_controls.isHidden() and panel.quality_controls.isHidden()
+            panel.format.setCurrentIndex(modes['tiff'])
+            assert not panel.tiff_controls.isHidden() and panel.quality_controls.isHidden()
+            panel.format.setCurrentIndex(modes['png'])
+            assert not panel.png_controls.isHidden() and panel.tiff_controls.isHidden()
+            panel.format.setCurrentIndex(modes['jpeg'])
+            assert panel.png_controls.isHidden()
+            assert not panel.dpi_controls.isHidden() and not panel.quality_controls.isHidden()
+            panel.dpi.setValue(144)
+            panel.quality.setValue(25)
+            dest = os.path.join(folder, 'export')
+            with patch('tools.viewer.panel.QFileDialog.getSaveFileName', return_value=(dest, '')), \
+                 patch('tools.viewer.panel.QMessageBox.question', return_value=QMessageBox.StandardButton.Ok), \
+                 patch('tools.viewer.panel.QInputDialog.getInt') as second_prompt:
+                panel._run_action()
+                assert _wait_for(lambda: tab._export_job.is_finished)
+                assert not second_prompt.called
+            with Image.open(dest + '_001.jpg') as image:
+                assert image.size == (240, 180)
+                assert image.quantization[0][0] == 32  # JPEG quality 25
+            assert tab.pdf_path == source and tab.model.order == [1, 0]
+            assert tab.model.rotations[1] == 90
+        finally:
+            while window.viewer.tabs.count():
+                window.viewer._close_tab(0)
+            window.deleteLater()
+            _app.processEvents()
+
+
+def test_pdf_export_copy_preserves_page_boxes_and_source():
+    fmt = next(f for f in export_formats() if f.key == 'pdf')
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = _fixture(folder)
+        cropped = os.path.join(folder, 'cropped.pdf')
+        writer = PdfWriter(clone_from=PdfReader(source))
+        try:
+            writer.pages[1].cropbox.upper_right = (50, 60)
+            writer.write(cropped)
+        finally:
+            writer.close()
+        original = Path(cropped).read_bytes()
+        sources = ((cropped, 1, 90),)
+        copy = os.path.join(folder, 'copy.pdf')
+        export_document(sources, copy, fmt, null_progress())
+        page = PdfReader(copy).pages[0]
+        assert page.rotation == 90
+        assert tuple(page.mediabox) == (0, 0, 90, 120)
+        assert tuple(page.cropbox) == (0, 0, 50, 60)
+        try:
+            export_document(sources, cropped, fmt, null_progress())
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('export replaced the open source')
+        assert Path(cropped).read_bytes() == original
+
+
 def test_multi_file_publish_failure_rolls_back_already_replaced_pages():
     fmt = next(f for f in export_formats() if f.key == 'png')
     with tempfile.TemporaryDirectory(dir=_TMP) as folder:

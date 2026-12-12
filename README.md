@@ -50,7 +50,7 @@ Written in Python with PyQt6. The interface ships in German and English
 | Komprimieren | Ghostscript-based size reduction, output validated |
 | Zuschneiden / Skalieren | crop or resize to a format, with cut marks |
 | Seitenzahlen | page numbers |
-| Bild ↔ PDF | images to PDF and back |
+| Datei exportieren | save a copy of the open document as PDF, image, vector, Office, or text, with format-specific options |
 | Graustufen | greyscale conversion that refuses to damage a page |
 | Formulare / Reduzieren | fill and flatten AcroForms |
 | OCR — Texterkennung | make scanned PDFs searchable |
@@ -351,7 +351,10 @@ line, drag and drop, the multi-file merge preview, and the image-to-PDF tool:
 Each converted input gets its own output directory and LibreOffice profile,
 so same-name inputs cannot overwrite one another or reuse a stale conversion.
 
-**Ctrl+S** saves the current PDF. **File → Save As (Ctrl+Shift+S)** also offers:
+**Ctrl+S** saves the current PDF. **File → Save As (Ctrl+Shift+S)** and the
+**Export File** sidebar tool offer the same formats. The sidebar writes a
+copy and shows image resolution, quality, and compression controls where
+the selected format supports them.
 
 - Images: PNG, JPEG, multipage TIFF, WebP, BMP, GIF, JPEG 2000, AVIF, QOI,
   PPM, PGM, PBM, TGA and PCX. The image encoders available in the installed

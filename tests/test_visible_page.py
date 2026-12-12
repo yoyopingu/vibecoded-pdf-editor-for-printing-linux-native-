@@ -11,7 +11,7 @@ from tools.app_state import AppState
 from tools.pagebox import displayed_size
 from tools.panels.page_numbers import PageNumbersPanel
 from tools.panels.preflight import _preflight
-from tools.panels.img_pdf import _pdf_to_images
+from tools.export import export_document, export_formats
 from tools.printing.spool import _place_on_sheet, _scale_pages, FIT
 from tests.support import FX, _TMP, _open, _app, _open_single_view
 
@@ -243,14 +243,11 @@ def test_exporting_pages_as_images_uses_the_crop():
     """Poppler defaults to the MediaBox, so PDF-to-images and the OCR render
     exported the hidden page."""
     src = _cropped("img_crop")
-    out = os.path.join(_TMP, "img_crop_pages")
-    os.makedirs(out, exist_ok=True)
-    try:
-        _pdf_to_images(src, out, "png", 72, null_progress())
-    except Exception as e:
-        return f"skipped — no poppler ({e})"
+    out = os.path.join(_TMP, "img_crop.png")
+    fmt = next(f for f in export_formats() if f.key == "png")
+    export_document(((src, 0, 0),), out, fmt, null_progress(), dpi=72)
     from PIL import Image
-    im = Image.open(os.path.join(out, "img_crop_s001.png"))
+    im = Image.open(out)
     vis = displayed_size(PdfReader(src).pages[0])
     assert abs(im.size[0] - vis[0]) < 3 and abs(im.size[1] - vis[1]) < 3, (
         f"exported {im.size}, the visible page is {vis[0]:.0f}x{vis[1]:.0f}")
