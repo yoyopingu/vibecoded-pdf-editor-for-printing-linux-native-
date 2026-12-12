@@ -21,7 +21,7 @@ from tools.i18n import tr
 # the shell mutates, and a rebind here would leave them on the old one.
 from tools.theme import SHELL_KEYS as _SHELL_KEYS, shell_colours as _shell_colours
 
-THEME = {k: _shell_colours("dark")[k] for k in _SHELL_KEYS}
+THEME = {k: _shell_colours("light")[k] for k in _SHELL_KEYS}
 
 def theme_color(key: str) -> str:
     return THEME.get(key, "#000000")

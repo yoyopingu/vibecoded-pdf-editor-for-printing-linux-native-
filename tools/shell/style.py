@@ -439,8 +439,8 @@ def apply_theme_globally(theme: str):
     app_state.THEME.
 
     Startup used to set only the first two, so on a light-mode launch every
-    widget styled through theme_color() kept the dark defaults — the Greyscale
-    preview area most visibly."""
+    widget styled through theme_color() kept the palette it started with — the
+    Greyscale preview area most visibly."""
     QApplication.instance().setStyleSheet(LIGHT_STYLE if theme == "light" else STYLE)
     import tools.app_state as _as
     colours = shell_colours("light" if theme == "light" else "dark")

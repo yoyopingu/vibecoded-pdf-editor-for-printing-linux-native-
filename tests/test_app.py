@@ -267,8 +267,8 @@ def test_dropdowns_show_all_their_options():
 
 def test_light_theme_reaches_every_colour_source():
     """Startup used to set the stylesheet and the viewer palette but leave
-    app_state.THEME on its dark defaults, so anything drawn with theme_color()
-    — the Greyscale preview area above all — stayed dark in light mode."""
+    app_state.THEME on its initial defaults, so anything drawn with theme_color()
+    — the Greyscale preview area above all — kept the old palette in light mode."""
     import tools.app_state as _as
     old = _app.styleSheet()
     try:

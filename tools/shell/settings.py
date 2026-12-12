@@ -64,7 +64,7 @@ class AppSettings:
 
     # Appearance
     def theme(self) -> str:
-        return self._qs.value("appearance/theme", "dark")
+        return self._qs.value("appearance/theme", "light")
 
     def set_theme(self, val: str):
         self._qs.setValue("appearance/theme", val)
