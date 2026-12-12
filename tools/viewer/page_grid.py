@@ -82,8 +82,14 @@ def paint_card(widget, pixmap, caption, card_w, card_h, selected,
     p.drawRect(x, y, card_w - 1, card_h - 1)
 
     if pixmap is not None and not pixmap.isNull():
-        p.drawPixmap(x + (card_w - pixmap.width()) // 2,
-                     y + (card_h - pixmap.height()) // 2, pixmap)
+        px = x + (card_w - pixmap.width()) // 2
+        py = y + (card_h - pixmap.height()) // 2
+        p.drawPixmap(px, py, pixmap)
+        # Hairline around the page so it stays defined on a light background,
+        # matching the outline in the single-page viewer.
+        p.setPen(QPen(QColor(0, 0, 0, 45), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(px, py, pixmap.width() - 1, pixmap.height() - 1)
     elif placeholder:
         p.setPen(QColor(t['dim']))
         f = p.font()
