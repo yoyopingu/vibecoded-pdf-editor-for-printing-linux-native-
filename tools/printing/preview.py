@@ -203,6 +203,24 @@ class _PrintPreview(QWidget):
             self._current += 1
             self._render_page()
 
+    def wheelEvent(self, e):
+        """The wheel flips pages, the way the arrows do.
+
+        The preview is the part of the dialog the operator watches while a
+        job is set up, so scrolling it should walk the sheets — source
+        pages in Size, output sheets in the imposed modes — instead of
+        leaving the gesture dead. At the ends the arrows are disabled and
+        the wheel simply does nothing there.
+        """
+        dy = e.angleDelta().y()
+        if dy == 0:
+            dy = e.pixelDelta().y()   # some touchpads send pixels only
+        if dy < 0:
+            self._next_page()
+        elif dy > 0:
+            self._prev_page()
+        e.accept()
+
     def _sheets(self):
         from tools.printing.spool import paper_size_pt
         # Receiving a source bitmap must not rebuild every tile in a large

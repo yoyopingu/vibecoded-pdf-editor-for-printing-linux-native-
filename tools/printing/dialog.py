@@ -121,6 +121,21 @@ _PRINTER_LIST_CACHE = None   # (names:list[str], default:str) — last enumerati
                              # re-enumerates and replaces it if it has changed.
 
 
+class _SettingsScroll(QScrollArea):
+    """The dialog's settings pane, minus the mouse wheel.
+
+    Scrolling the pane slid the controls out from under the cursor while
+    the operator was reaching for the preview, where the wheel now walks
+    the pages instead. The scrollbars stay: on a short screen the pane's
+    content is taller than the viewport, and the last row is reached by
+    dragging one — which is what _content_height() keeps possible by
+    raising the pane's minimum to its size hint.
+    """
+
+    def wheelEvent(self, e):
+        e.accept()   # handled by doing nothing: the pane stays put
+
+
 class PrintDialog(QDialog):
     """
     Vollstaendiger Druckdialog mit allen gaengigen Optionen.
@@ -472,8 +487,8 @@ class PrintDialog(QDialog):
             f"QFrame{{background:{_TV['border']};border:none;}}")
         root.addWidget(div)
 
-        # Right: scrollable settings
-        scroll = QScrollArea()
+        # Right: scrollable settings (scrollbars only — see _SettingsScroll)
+        scroll = _SettingsScroll()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         # AsNeeded, not always off. The settings row is wider than a small
