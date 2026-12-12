@@ -12,7 +12,7 @@ from tools.panels.colour_profile import ColourProfilePanel
 from tools.panels.grayscale import GrayscalePanel, _grey_vector
 from tools.panels.preflight import PreflightPanel
 from tools.panels._colour import _hist_stats
-from tests.support import FX, _TMP, _app, _brightest, _open, _spin, _sync_async
+from tests.support import FX, _TMP, _app, _brightest, _dispose, _open, _spin, _sync_async
 
 
 def _page_has_colour(path, i):
@@ -1019,7 +1019,7 @@ def test_each_detection_mode_keeps_its_own_threshold():
         p.mode_single.setChecked(True); _app.processEvents()
         assert p.thr.value() == 7, f"the single threshold was lost: {p.thr.value()}"
     finally:
-        p.deleteLater(); _app.processEvents()
+        _dispose(p)
     return "55 for ratio, 7 for single, neither disturbs the other"
 
 
@@ -1103,7 +1103,7 @@ def test_the_greyscale_sidebar_opens_the_width_it_asks_for():
         assert p._tool_splitter.sizes()[0] == _SIDEBAR_W, \
             "the sidebar grew with the window instead of the preview"
     finally:
-        p.deleteLater(); nup.deleteLater(); _app.processEvents()
+        _dispose(p, nup)
     return f"opens at {_SIDEBAR_W} px like its siblings, and stays there"
 
 
@@ -1126,4 +1126,4 @@ def test_greyscale_cards_match_page_manager_and_fit_a_narrow_pane():
         assert grey._preview_columns() == 1, \
             "wide cards must fall back to one column in a narrow tool pane"
     finally:
-        grey.deleteLater(); grid.deleteLater(); _app.processEvents()
+        _dispose(grey, grid)

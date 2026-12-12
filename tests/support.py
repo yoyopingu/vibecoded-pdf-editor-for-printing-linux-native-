@@ -20,6 +20,7 @@ os.environ.setdefault("COPYSHOP_LOG_DIR",
                       os.path.join(tempfile.gettempdir(), "copyshop_test_logs"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from PyQt6.QtCore import QCoreApplication, QEvent
 from PyQt6.QtWidgets import QApplication
 _app = QApplication.instance() or QApplication(sys.argv)
 
@@ -29,7 +30,7 @@ from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 from PIL import Image
 
-from tools.jobs import null_progress
+from tools.jobs import null_progress, cancel_owner
 from tools.app_state import AppState
 from tools.render.document_cache import PDFIUM_LOCK
 from tools.viewer.model import PageModel
@@ -168,6 +169,26 @@ def _sync_async(panel):
             return
         on_done(result)
     panel.run_async = run
+
+
+def _dispose(*widgets):
+    """Destroy widgets for real, so nothing of theirs outlives the test.
+
+    deleteLater() only queues a deferred delete, and the queue is run by an
+    idle event loop — the tests pump processEvents(), which does not run it.
+    A widget cleaned up with deleteLater() alone therefore survives: still
+    visible, still connected to AppState.pdf_changed. The next test's
+    open_file() then makes it react to the new document — the greyscale panel
+    rescans it, and that opens the file behind the next test's back. This is
+    how a page-geometry test used to make an unrelated colour-space test
+    fail. Owned jobs are cancelled first, so their results have nowhere to
+    land, and the deferred-delete queue is flushed by hand.
+    """
+    for w in widgets:
+        cancel_owner(w)
+        w.close()
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def _ink_margins(path, i=0, scale=4):
