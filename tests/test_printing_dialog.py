@@ -82,8 +82,10 @@ def test_original_size_takes_a_percentage_that_reaches_the_file():
 def test_the_page_range_starts_from_what_is_selected_in_the_page_manager():
     """The range field starts as the pages picked in "Seiten verwalten", written
     the way that window writes them — _positions_to_str is shared, so the two
-    read identically rather than merely similarly. Nothing picked there means an
-    empty field here."""
+    read identically rather than merely similarly. A pick there also opens the
+    dialog on "Bereich" with those pages: selecting pages and then printing the
+    whole file is the surprise this replaces. Nothing picked there means an
+    empty field here, and "Alle" stays chosen."""
     from tools.printing.dialog import PrintDialog
     from tools.viewer.tab import PdfTab
 
@@ -98,15 +100,24 @@ def test_the_page_range_starts_from_what_is_selected_in_the_page_manager():
                 assert dlg.range_edit.text() == expected, (
                     f"pages {picked} in the page manager gave "
                     f"{dlg.range_edit.text()!r}, expected {expected!r}")
-                # The radio is left alone: the pages are ready if wanted, not
-                # chosen on the operator's behalf.
-                assert dlg.radio_all.isChecked(), \
-                    "filling the field must not change what gets printed"
+                if picked:
+                    assert dlg.radio_range.isChecked(), \
+                        f"pages {picked} selected, but the dialog opened on " \
+                        + ("Alle" if dlg.radio_all.isChecked() else "something else")
+                    assert dlg.range_edit.isEnabled(), \
+                        "the range field is disabled while Bereich is chosen"
+                    # The preview walks the selection, not the whole file.
+                    assert dlg._preview._pages == picked, \
+                        f"preview walks {dlg._preview._pages}, expected {picked}"
+                else:
+                    assert dlg.radio_all.isChecked(), \
+                        "nothing selected must not pick a range on the operator's behalf"
+                    assert not dlg.range_edit.isEnabled()
             finally:
                 dlg.close(); _app.processEvents()
     finally:
         tab.deleteLater(); _app.processEvents()
-    return "empty, single page, and a mixed run all match the page manager"
+    return "empty stays on Alle; a pick opens on Bereich, enabled and previewed"
 
 
 def test_the_preview_only_warns_when_something_will_actually_be_clipped():

@@ -627,11 +627,21 @@ class PrintDialog(QDialog):
         self.range_edit.setEnabled(False)
         # Start from whatever is picked in "Seiten verwalten", written the same
         # way its own selection field writes it — _positions_to_str is shared,
-        # so the two read identically rather than merely similarly. Nothing
-        # selected there means nothing here, and the radio is left alone: the
-        # pages are ready if you want them, not chosen on your behalf.
-        self.range_edit.setText(self._selected_pages_text())
+        # so the two read identically rather than merely similarly. A pick here
+        # is also what gets printed: the dialog opens on "Bereich" with those
+        # pages, because selecting pages in the manager and then silently
+        # printing the whole file is the surprise this replaces. Nothing
+        # selected there means nothing here, and the radio stays on "Alle":
+        # the field is ready if you want a range, not chosen on your behalf.
+        picked_pages = self._selected_pages_text()
+        self.range_edit.setText(picked_pages)
         self.radio_range.toggled.connect(self.range_edit.setEnabled)
+        if picked_pages:
+            # Checked after the connection above, so the field enables with it.
+            # _sync_preview_pages is not connected yet at this point — the
+            # explicit call at the end of _setup() picks the selection up for
+            # the preview as well.
+            self.radio_range.setChecked(True)
         pages_row.addWidget(self.range_edit)
         self.reverse_check = QCheckBox(tr("Umgekehrt"))
         pages_row.addWidget(self.reverse_check)
