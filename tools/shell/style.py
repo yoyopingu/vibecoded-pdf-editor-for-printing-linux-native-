@@ -376,6 +376,10 @@ QTabBar::tab {{
     border-right: 1px solid {_LINE};
     min-width: 90px; font-size: 12px;
 }}
+QTabBar#documentTabBar::tab {{
+    min-width: 115px; max-width: 115px;
+    padding: 5px 10px;
+}}
 QTabBar::tab:selected {{
     background: {_TAB_P}; color: {_TEXT};
     font-weight: bold;

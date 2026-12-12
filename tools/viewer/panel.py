@@ -329,14 +329,19 @@ class PageViewerPanel(QWidget):
         self.tabs.setTabPosition(QTabWidget.TabPosition.North)
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
+        bar = self.tabs.tabBar()
+        bar.setObjectName("documentTabBar")
+        bar.setExpanding(False)
+        bar.setElideMode(Qt.TextElideMode.ElideMiddle)
+        bar.setUsesScrollButtons(True)
         self.tabs.tabCloseRequested.connect(self._close_tab)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         # Cards already drag for reordering. The bar is a second, explicit drop
         # target: dropping there creates a tab instead of reordering the grid.
         # QTabBar only occupies the width of its tabs; its empty continuation
         # belongs to QTabWidget itself, so both widgets must accept the drag.
-        self.tabs.tabBar().setAcceptDrops(True)
-        self.tabs.tabBar().installEventFilter(self)
+        bar.setAcceptDrops(True)
+        bar.installEventFilter(self)
         self.tabs.setAcceptDrops(True)
         self.tabs.installEventFilter(self)
 
@@ -557,8 +562,8 @@ class PageViewerPanel(QWidget):
                 tr('{p0}\n\n{p1}').format(p0=os.path.basename(path), p1=e))
             return
         name = os.path.basename(path)
-        disp = name if len(name) <= 22 else name[:19] + "..."
-        idx  = self.tabs.addTab(tab, f"  {disp}  ")
+        idx = self.tabs.addTab(tab, name)
+        self.tabs.setTabToolTip(idx, name)
         self.tabs.setCurrentIndex(idx)
         AppState.get().open_pdf(path)
         self.focus_page_view()
@@ -613,8 +618,8 @@ class PageViewerPanel(QWidget):
                 self, tr("Ergebnis konnte nicht geoeffnet werden"),
                 tr('{p0}\n\n{p1}').format(p0=os.path.basename(path), p1=e))
             return
-        disp = title if len(title) <= 22 else title[:19] + "..."
-        idx  = self.tabs.addTab(tab, f"  {disp}  ")
+        idx = self.tabs.addTab(tab, title)
+        self.tabs.setTabToolTip(idx, title)
         self.tabs.setCurrentIndex(idx)
         self.tab_opened.emit()
         self.tabs_changed.emit()
@@ -1009,9 +1014,9 @@ class PageViewerPanel(QWidget):
             tab._manage_panel.grid._rebuild()
         idx  = self.tabs.indexOf(tab)
         name = os.path.basename(path)
-        disp = name if len(name) <= 22 else name[:19] + "..."
         if idx >= 0:
-            self.tabs.setTabText(idx, f"  {disp}  ")
+            self.tabs.setTabText(idx, name)
+            self.tabs.setTabToolTip(idx, name)
 
     def _on_tab_changed(self, idx):
         # ── Always clean up manage layout when switching file tabs ────────────
