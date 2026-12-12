@@ -136,6 +136,20 @@ class _SettingsScroll(QScrollArea):
         e.accept()   # handled by doing nothing: the pane stays put
 
 
+class _HandlingTabs(QTabBar):
+    """The Größe / Poster / Mehrere / Broschüre strip, minus the wheel.
+
+    QTabBar changes the current tab on a wheel event on its own, so the
+    gesture switched handling modes while the operator was reaching for
+    the preview — the pane's own _SettingsScroll never even saw the
+    event, because the tab bar consumed it first. The tabs stay clickable;
+    only the wheel is taken away.
+    """
+
+    def wheelEvent(self, e):
+        e.accept()   # handled by doing nothing: the tab stays selected
+
+
 class PrintDialog(QDialog):
     """
     Vollstaendiger Druckdialog mit allen gaengigen Optionen.
@@ -632,7 +646,7 @@ class PrintDialog(QDialog):
         hl.setSpacing(10)
 
         self.handling = "size"
-        self._handling_bar = QTabBar()
+        self._handling_bar = _HandlingTabs()
         self._handling_bar.setObjectName("printHTabs")
         self._handling_bar.setExpanding(True)
         self._handling_bar.setDrawBase(False)

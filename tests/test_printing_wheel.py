@@ -6,7 +6,10 @@ controls out from under the cursor while the operator was reaching for
 the preview — and the preview ignored the wheel entirely, even though
 it was the part of the dialog watched while a job was set up. The pane
 is a plain QScrollArea subclass that swallows the gesture; the preview
-flips pages on it, the way its arrows already do.
+flips pages on it, the way its arrows already do. The Größe/Poster/
+Mehrere/Broschüre tab strip is a third consumer: QTabBar switches the
+current tab on the wheel by itself, so it gets a subclass that swallows
+the gesture too — the tabs stay clickable.
 """
 from PyQt6.QtCore import Qt, QPoint, QPointF
 from PyQt6.QtGui import QWheelEvent
@@ -89,6 +92,38 @@ def test_the_settings_pane_does_not_scroll_on_the_wheel():
     assert pb.value() == pb.maximum()
     _dispose(pane, control)
     return "the pane stays put on the wheel; the control scrolls; the bar works"
+
+
+def test_the_handling_tabs_do_not_switch_on_the_wheel():
+    from tools.printing.dialog import _HandlingTabs
+    from tests.printing_support import _print_dialog
+
+    # A plain QTabBar switches the current tab on the wheel by itself —
+    # verified in this Qt version — so the gesture used to jump the
+    # dialog between Größe / Poster / Mehrere / Broschüre while the
+    # operator was reaching for the preview. The bar now swallows it;
+    # clicking a tab still switches.
+    tab, dlg = _print_dialog(2, "tabs_wheel.pdf")
+    try:
+        bar = dlg._handling_bar
+        assert isinstance(bar, _HandlingTabs), type(bar)
+        assert bar.count() == 4
+        before = bar.currentIndex()
+        for _ in range(3):
+            _wheel(bar, -120)          # wheel down would go to the next tab
+        assert bar.currentIndex() == before, \
+            f"wheel switched the tab: {before} -> {bar.currentIndex()}"
+        for _ in range(3):
+            _wheel(bar, 120)
+        assert bar.currentIndex() == before, \
+            f"wheel switched the tab: {before} -> {bar.currentIndex()}"
+        # The tabs are still tabs: clicking one switches the mode.
+        bar.setCurrentIndex(3)
+        _app.processEvents()
+        assert bar.currentIndex() == 3
+    finally:
+        dlg.close(); tab.deleteLater(); _app.processEvents()
+    return "the handling tabs stay put on the wheel; clicking still switches"
 
 
 def test_the_dialog_wires_the_settings_pane_to_the_wheel_safe_scroll():
