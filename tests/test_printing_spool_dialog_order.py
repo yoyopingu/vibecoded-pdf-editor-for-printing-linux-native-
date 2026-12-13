@@ -6,6 +6,7 @@ from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
 from tools.jobs import null_progress
 from tools.panels._colour import _colour_histogram, _hist_stats
+from tools.i18n import tr
 from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
 from tests.printing_support import _print_dialog, _lp_options, _stub_queue
 
@@ -54,6 +55,10 @@ def test_reverse_prints_pages_back_to_front():
         dlg.by_page_size_check.setChecked(True)
         assert dlg.selected_paper() == "A4"
         assert dlg._job_paper() == ""
+        # The label says what the box does: it used to promise a tray picked
+        # per PDF page size, which no job here has ever done — one lp job
+        # carries one media name, and the box only ever meant "send none".
+        assert dlg.by_page_size_check.text() == tr("Papier dem Drucker überlassen")
     finally:
         dlg.close(); tab.deleteLater(); _app.processEvents()
     return "reverse, orientation buttons, handling tabs, by-page-size"

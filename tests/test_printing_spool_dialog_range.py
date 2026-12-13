@@ -26,3 +26,23 @@ def test_print_preview_and_job_agree_on_a_bad_range():
     finally:
         dlg.close(); tab.deleteLater(); _app.processEvents()
 
+
+def test_an_empty_range_is_refused_not_expanded_to_the_whole_file():
+    """"Bereich" with an empty field used to print every page — the range
+    request was silently replaced by the "all" request, and the operator got
+    the whole document for a field they meant to fill in. The job and the
+    preview both ask for the range instead."""
+    tab, dlg = _print_dialog()
+    try:
+        dlg.radio_range.setChecked(True)
+        dlg.range_edit.setText("")
+        assert dlg._get_pages() is None, "an empty range printed the whole file"
+        assert dlg.status_lbl.text(), \
+            "the refusal left no word on the status line"
+        assert not dlg._preview_pages(), \
+            "the preview promised pages the job will not print"
+        dlg.range_edit.setText("2")
+        assert dlg._get_pages() == [1]
+    finally:
+        dlg.close(); tab.deleteLater(); _app.processEvents()
+

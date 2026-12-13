@@ -150,6 +150,28 @@ class _HandlingTabs(QTabBar):
         e.accept()   # handled by doing nothing: the tab stays selected
 
 
+class _ProgressPopup(QDialog):
+    """The print-progress popup, with Esc wired to the job's cancellation.
+
+    A plain QDialog answers Esc by hiding itself — and the Abbrechen button
+    lives inside this popup, so that gesture would remove the only way to
+    stop the job and leave the disabled dialog behind with no way out. Esc
+    therefore cancels, the same as the button, and the same as Esc on the
+    main dialog, whose done() cancels the owned job.
+    """
+
+    def __init__(self, parent, on_cancel):
+        super().__init__(parent)
+        self._on_cancel = on_cancel
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            event.accept()
+            self._on_cancel()
+            return
+        super().keyPressEvent(event)
+
+
 class PrintDialog(QDialog):
     """
     Vollstaendiger Druckdialog mit allen gaengigen Optionen.
@@ -192,7 +214,9 @@ class PrintDialog(QDialog):
     # (A background thread has no event loop, so QTimer.singleShot never fires
     # there — signals are auto-queued to the GUI thread instead.)
     _print_status   = pyqtSignal(object)
-    _print_finished = pyqtSignal(object, int, object)   # pages, copies, skipped
+    # pages, copies, skipped (dropped from the sent file), dropped (pages an
+    # imposed job could never include — they are not in the page count)
+    _print_finished = pyqtSignal(object, int, object, object)
     _print_failed   = pyqtSignal(str)
     _print_qt_send  = pyqtSignal(object)                # packed args tuple
 
@@ -203,6 +227,8 @@ class PrintDialog(QDialog):
         self.pdf_path = pdf_path
         self.model    = model
         self._progress = None       # transfer-progress popup while a job spools
+        self._print_cancelled = False  # Abbrechen was pressed on the job
+        self._print_job = None        # the running job, for the popup's Abbrechen
         name = os.path.basename(pdf_path) if pdf_path else ""
         self.setWindowTitle(
             tr("Drucken") if not name else tr("Drucken") + " — " + name)
@@ -423,8 +449,8 @@ class PrintDialog(QDialog):
         }
 
     def _job_paper(self):
-        """Media name sent with the job. Empty when the operator asked the
-        queue to pick by PDF page size, or left the paper on the printer."""
+        """Media name sent with the job. Empty when the checkbox hands the
+        paper to the printer, overriding whatever the combo has selected."""
         if self.by_page_size_check.isChecked():
             return ""
         return self.selected_paper()
@@ -714,7 +740,11 @@ class PrintDialog(QDialog):
         # Not a fourth scale mode — its own row, with air above it, so the
         # tick box is not crushed against "Verkleinern".
         size_col.addSpacing(6)
-        self.by_page_size_check = QCheckBox(tr("Papierfach nach PDF-Seitengröße"))
+        # Was "Papierfach nach PDF-Seitengröße" — it promised a tray picked
+        # per PDF page size, which no job here has ever done: one lp job
+        # carries one media name, and the box has only ever meant "send no
+        # media name at all". The label now says what the box does.
+        self.by_page_size_check = QCheckBox(tr("Papier dem Drucker überlassen"))
         self.by_page_size_check.setMinimumHeight(24)
         size_col.addWidget(self.by_page_size_check)
 
@@ -1121,7 +1151,9 @@ class PrintDialog(QDialog):
         if self.radio_range.isChecked():
             text = self.range_edit.text().strip()
             if not text:
-                return self._ordered_pages(list(range(n)))
+                # Same as _get_pages(): no range given, nothing to preview —
+                # the caller leaves the previous preview in place.
+                return None
             # Same rules as _get_pages(), deliberately: this used to silently
             # clamp, so "5-99" on a ten-page file previewed pages 5–10 and then
             # printing rejected it. The preview must not show a job that will
@@ -1306,9 +1338,18 @@ class PrintDialog(QDialog):
 
         def _bg(job):
             names, differs = [], False
+            check_path = self.pdf_path
             try:
                 from tools.panels._prepress import unembedded_fonts
-                names = sorted(unembedded_fonts(self.pdf_path))
+                from tools._base import ensure_view_snapshot
+                # The warning compares the print with the preview — and the
+                # preview shows the page-manager view (order, rotations,
+                # inserted pages), not the file on disk. Check that view:
+                # an unedited model returns the base path untouched, an
+                # edited one is flattened first, so the comparison runs
+                # against the document the operator is looking at.
+                check_path = ensure_view_snapshot(self.pdf_path)
+                names = sorted(unembedded_fonts(check_path))
             except Exception:
                 logging.debug("could not check the fonts of %s",
                               self.pdf_path, exc_info=True)
@@ -1318,7 +1359,7 @@ class PrintDialog(QDialog):
                 from tools.printing.spool import print_path_redraws_the_page
                 # None means it could not be checked — no Ghostscript, an
                 # unreadable page. Not knowing is not the same as a problem.
-                differs = bool(print_path_redraws_the_page(self.pdf_path))
+                differs = bool(print_path_redraws_the_page(check_path))
             except Exception:
                 logging.debug("could not compare the print path with the "
                               "preview for %s", self.pdf_path, exc_info=True)
@@ -1376,13 +1417,24 @@ class PrintDialog(QDialog):
             self._apply_queue_info(printer_name, cached)
             return
         from tools.jobs import submit
+        import weakref
+        self_ref = weakref.ref(self)
 
         def _ask(job):
             return {"sources": paper_sources(printer_name),
                     "defaults": queue_defaults(printer_name)}
 
-        submit(_ask, owner=self, name="queue-info",
-               on_done=lambda info, p=printer_name: self._apply_queue_info(p, info))
+        def _done(info, p=printer_name):
+            # A plain callable connected to the job's signal is not tied to
+            # the dialog's lifetime: lpoptions can answer after the dialog is
+            # gone, and touching a deleted dialog does not raise, it takes
+            # the process down. Every other worker result here checks like
+            # this one does now.
+            obj = self_ref()
+            if obj is not None and not _is_gone(obj):
+                obj._apply_queue_info(p, info)
+
+        submit(_ask, owner=self, name="queue-info", on_done=_done)
 
     def _apply_queue_info(self, printer_name, info):
         _QUEUE_INFO_CACHE[printer_name] = info
@@ -1453,7 +1505,6 @@ class PrintDialog(QDialog):
             "orientation":  self.orient_idx,
             "color":        self.color_combo.currentData(),
             "scale":        self._scale_index(),
-            "scale_pct":    self.scale_pct.value(),
             "collate":      self.collate,
             "duplex":       self.duplex_check.isChecked(),
             "duplex_edge":  self.duplex_edge_combo.currentData(),
@@ -1938,7 +1989,12 @@ class PrintDialog(QDialog):
         else:
             text = self.range_edit.text().strip()
             if not text:
-                return self._ordered_pages(list(range(n)))
+                # The operator chose "range" and gave none. Printing the whole
+                # file from there is the surprise this replaces: ask for the
+                # range, the way an unresolvable "Aktuelle" is refused above.
+                self.status_lbl.setText(tr(
+                    "Bitte einen Seitenbereich eingeben (z. B. 1-3, 5)."))
+                return None
             pages = []
             try:
                 for part in text.split(","):
@@ -2015,6 +2071,21 @@ class PrintDialog(QDialog):
         if printer_name == "none":
             self.status_lbl.setText(tr("Kein Drucker verfügbar."))
             return
+
+        # Before the save dialog: an encrypted file is refused whatever the
+        # target, and making the operator pick a destination for a job that
+        # cannot run is a dialog for nothing.
+        try:
+            from tools.pdf_access import is_locked
+            if is_locked(self.pdf_path):
+                self.status_lbl.setText(
+                    tr("Fehler: PDF ist passwortgeschützt — "
+                       "bitte zuerst entsperren."))
+                return
+        except Exception:
+            logging.debug("could not check whether the PDF is encrypted; "
+                          "letting the print attempt report it", exc_info=True)
+
         save_pdf = None
         if printer_name == PDF_PRINTER:
             # Asked here, on the GUI thread, before any of the job starts.
@@ -2036,17 +2107,6 @@ class PrintDialog(QDialog):
         paper_key  = self._job_paper()
         orient_idx = self.orient_idx
 
-        try:
-            from tools.pdf_access import is_locked
-            if is_locked(self.pdf_path):
-                self.status_lbl.setText(
-                    tr("Fehler: PDF ist passwortgeschützt — "
-                       "bitte zuerst entsperren."))
-                return
-        except Exception:
-            logging.debug("could not check whether the PDF is encrypted; "
-                          "letting the print attempt report it", exc_info=True)
-
         n = len(pages_to_print)
         self.status_lbl.setText(
             tr("Sende {n} Seite(n) an »{name}«…").format(
@@ -2054,7 +2114,7 @@ class PrintDialog(QDialog):
         self._set_printing(True)
 
         # Keep job progress visible while the second bar follows the current page.
-        self._progress = QDialog(self)
+        self._progress = _ProgressPopup(self, self._cancel_print_job)
         self._progress.setWindowTitle(tr("Drucken"))
         self._progress.setWindowModality(Qt.WindowModality.WindowModal)
         self._progress.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
@@ -2072,6 +2132,18 @@ class PrintDialog(QDialog):
         self._page_progress.setAccessibleName(tr("Fortschritt der aktuellen Seite"))
         self._page_progress.setFormat(tr("Aktuelle Seite: %v/%m Schritte"))
         progress_layout.addWidget(self._page_progress)
+        # A job used to be uncancellable once it had started: the popup is
+        # window-modal without a close button, and the disabled dialog stayed
+        # until the job ended on its own — minutes on a large Ghostscript job.
+        # Abbrechen stops the job and clears the busy state, and the popup's
+        # Esc does the same (see _ProgressPopup); a cancelled job delivers no
+        # result, so nothing else would.
+        progress_buttons = QHBoxLayout()
+        progress_buttons.addStretch()
+        self._progress_cancel = QPushButton(tr("Abbrechen"))
+        self._progress_cancel.clicked.connect(self._cancel_print_job)
+        progress_buttons.addWidget(self._progress_cancel)
+        progress_layout.addLayout(progress_buttons)
         self._progress.setMinimumWidth(420)
         self._progress.show()
 
@@ -2104,21 +2176,34 @@ class PrintDialog(QDialog):
         self_ref = weakref.ref(self)
 
         imposed_pages = False
-
-        def _report_page(update):
-            _report(replace(update, sheet=imposed_pages))
-
-        def _report(msg):
-            obj = self_ref()
-            if obj is not None and not _is_gone(obj):
-                try:
-                    obj._print_status.emit(msg)   # queued to the GUI thread
-                except RuntimeError:
-                    pass
+        self._print_cancelled = False   # a new job; the last cancel is spent
 
         def _bg(job):
             nonlocal imposed_pages
+
+            def _report(msg):
+                # A stopped job says nothing more: the Abbrechen handler has
+                # already put "abgebrochen" on the status line, and a late
+                # Ghostscript report must not overwrite it. The check is per
+                # job, not on the dialog, so a cancel spent on an old job can
+                # neither silence nor un-silence the next one.
+                if job.cancelled:
+                    return
+                obj = self_ref()
+                if obj is not None and not _is_gone(obj):
+                    try:
+                        obj._print_status.emit(msg)   # queued to the GUI thread
+                    except RuntimeError:
+                        pass
+
+            def _report_page(update):
+                _report(replace(update, sheet=imposed_pages))
+
             errors = []
+            # Pages the subset step could not read. For an imposed job they
+            # never reach the sheet — the sheet count of the result cannot
+            # carry them — so they travel alongside the result instead.
+            imposed_skipped = []
             print_path = self.pdf_path
             print_model = self.model
             print_pages = pages_to_print
@@ -2143,13 +2228,20 @@ class PrintDialog(QDialog):
                     from tools.printing.spool import write_subset_pdf
                     from tools.viewer.model import PageModel
 
+                    if job.cancelled:
+                        return      # stopped before any temp file existed
                     fd, sub = tempfile.mkstemp(suffix="_psub.pdf"); os.close(fd)
                     fd, prep = tempfile.mkstemp(suffix="_pprep.pdf"); os.close(fd)
                     fd, imposed = tempfile.mkstemp(suffix="_imposed.pdf"); os.close(fd)
                     work.extend((sub, prep, imposed))
-                    write_subset_pdf(
+                    # The subset's unreadable pages never reach the sheet;
+                    # the result's own page count cannot carry them (it
+                    # counts sheets), so they ride along as imposed_skipped.
+                    imposed_skipped = write_subset_pdf(
                         self.pdf_path, self.model, pages_to_print, sub,
                         page_progress=_report_page)
+                    if job.cancelled:
+                        return      # the finally below unlinks the temp files
                     try:
                         prepare_print_pdf(sub, prep, comments_forms)
                         tile_src = prep
@@ -2210,6 +2302,9 @@ class PrintDialog(QDialog):
                 elif paper_size_pt(paper_key) is None:
                     print_orient = 0
 
+                if job.cancelled:
+                    return          # the finally below unlinks the temp files
+
                 # ── Print to PDF (Acrobat's Adobe PDF) ───────────────────────────
                 # The file is the job. No lp, no queue scaling afterwards, so
                 # Fit and Shrink are baked in by build_print_pdf. One copy:
@@ -2239,7 +2334,8 @@ class PrintDialog(QDialog):
                                 page_progress=_report_page)
                         obj = self_ref()
                         if obj is not None and not job.cancelled and not _is_gone(obj):
-                            obj._print_finished.emit(print_pages, copies, skipped)
+                            obj._print_finished.emit(print_pages, copies, skipped,
+                                                     imposed_skipped)
                     except Exception as e:
                         logging.exception("print to pdf failed")
                         obj = self_ref()
@@ -2254,6 +2350,8 @@ class PrintDialog(QDialog):
                 # this option exists to avoid. Going through it and rasterising
                 # afterwards would print the substitution, not the preview.
                 if shutil.which("lp") and not as_bitmap:
+                    if job.cancelled:
+                        return      # the finally below unlinks the temp files
                     try:
                         skipped = print_via_gs(print_path, print_model,
                             print_pages, copies, color_mode, collate, duplex,
@@ -2264,7 +2362,8 @@ class PrintDialog(QDialog):
                             page_progress=_report_page)
                         obj = self_ref()
                         if obj is not None and not job.cancelled and not _is_gone(obj):
-                            obj._print_finished.emit(print_pages, copies, skipped)
+                            obj._print_finished.emit(print_pages, copies, skipped,
+                                                     imposed_skipped)
                         return
                     except Exception as e:
                         errors.append(f"GS/lp: {e}")
@@ -2272,6 +2371,8 @@ class PrintDialog(QDialog):
 
                 # ── Fallback: Qt rasteriser ───────────────────────────────────────
                 # Pre-render pages in background (pdfium, no QPrinter); draw on GUI thread.
+                if job.cancelled:
+                    return          # the finally below unlinks the temp files
                 try:
                     rendered, skipped = prerender_for_qt(print_path, print_model,
                         print_pages, color_mode, print_scale, print_orient,
@@ -2292,7 +2393,7 @@ class PrintDialog(QDialog):
                     obj._print_qt_send.emit((
                         rendered, skipped, print_pages, copies, color_mode,
                         collate, duplex, duplex_edge, printer_name, print_paper,
-                        print_orient, qt_dpi))
+                        print_orient, qt_dpi, imposed_skipped))
             except Exception as e:
                 logging.exception("print preparation failed")
                 obj = self_ref()
@@ -2306,6 +2407,9 @@ class PrintDialog(QDialog):
         self._print_job = submit(_bg, owner=self, name="print-job")
 
     def _on_print_status(self, update):
+        if self._print_cancelled:
+            return          # a cancelled job's late progress must not
+                            # overwrite the "abgebrochen" status line
         if isinstance(update, PageProgress):
             title = tr("Bogen {page} ({position}/{total})") if update.sheet else tr(
                 "Seite {page} ({position}/{total})")
@@ -2343,12 +2447,43 @@ class PrintDialog(QDialog):
             self._progress.deleteLater()
             self._progress = None
 
+    def _cancel_print_job(self):
+        """Stop the running job and hand the dialog back to the operator.
+
+        A running job used to be inescapable: the popup had no way out and
+        the dialog stayed disabled until the job ended on its own. This
+        cancels the job, closes the popup and re-enables the controls — a
+        cancelled job delivers no result (tools.jobs suppresses done and
+        error for cancelled jobs), so restoring the UI is this handler's
+        job, and the guards in _finish, _qt_send_to_printer, _on_print_failed
+        and _on_print_status drop what a cancelled job leaves too late.
+
+        A Ghostscript child already inside print_via_gs still runs to
+        completion — the same cooperative stop as closing the dialog — but
+        its result finds the job cancelled and goes no further.
+        """
+        self._print_cancelled = True
+        if self._print_job is not None:
+            self._print_job.cancel()
+        self._close_progress()
+        self._set_printing(False)
+        self.status_lbl.setText(tr("Druckauftrag abgebrochen."))
+
     def _on_print_failed(self, msg):
+        if self._print_cancelled:
+            return          # the cancel handler owns the dialog now
         self._close_progress()
         self.status_lbl.setText(msg)
         self._set_printing(False)   # keep the dialog open so the user can retry
 
-    def _finish(self, pages, copies, skipped):
+    def _finish(self, pages, copies, skipped, dropped=None):
+        # A cancelled job delivers no result; this guard is for the race
+        # where the result was queued before the cancel landed. The cancel
+        # handler has already restored the dialog — a late finish must not
+        # overwrite its status line or close the dialog the operator wants
+        # to retry from.
+        if self._print_cancelled:
+            return
         # Remember how this was printed, so the next document opens on it.
         # Here rather than at the moment of sending: settings that ended in an
         # error are not the ones to come back to.
@@ -2374,6 +2509,14 @@ class PrintDialog(QDialog):
                          pages=sent, copies=copies, total=total)
         if skipped:
             msg += tr("  (Übersprungen: S. {skipped})").format(skipped=skipped)
+        if dropped:
+            # An imposed job cannot carry its unreadable pages in the sheet
+            # count: they never reached the sheet, and `skipped` counts
+            # against the pages this result is about — sheets, for an imposed
+            # job — so folding source positions into it would corrupt the
+            # count above. They travel beside it and are named beside it.
+            msg += tr("  (Nicht lesbar, nicht gedruckt: S. {dropped})").format(
+                dropped=dropped)
         self.status_lbl.setText(msg)
         if self._progress is not None:
             self._progress_label.setText(
@@ -2393,8 +2536,12 @@ class PrintDialog(QDialog):
 
     def _qt_send_to_printer(self, rendered, skipped, pages, copies, color_mode,
                              collate, duplex, duplex_edge, printer_name,
-                             paper_key, orient_idx, render_dpi=None):
+                             paper_key, orient_idx, render_dpi=None,
+                             dropped=None):
         """Draw pre-rendered images to QPrinter.  MUST run on the GUI thread."""
+        if self._print_cancelled:
+            return          # the operator stopped this job; sending now would
+                            # put on paper what Abbrechen just took back
         from PyQt6.QtPrintSupport import QPrinter, QPrinterInfo
         from PyQt6.QtGui import QPageSize        # QPainter is a module import
 
@@ -2490,7 +2637,7 @@ class PrintDialog(QDialog):
             finally:
                 painter.end()
 
-            self._finish(pages, copies, skipped)
+            self._finish(pages, copies, skipped, dropped)
 
         except Exception as e:
             self._on_print_failed(tr("Qt-Druckfehler: {e}").format(e=e))

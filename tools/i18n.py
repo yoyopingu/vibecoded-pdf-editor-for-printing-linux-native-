@@ -391,12 +391,7 @@ _EN: dict[str, str] = {
     "Poster": "Poster",
     "Mehrere": "Multiple",
     "Broschüre": "Booklet",
-    "Papierfach nach PDF-Seitengröße": "Choose paper source by PDF page size",
-    "Kein festes Format senden — die Warteschlange wählt das Fach "
-    "nach der PDF-Seitengröße (Acrobat: Choose paper source by PDF "
-    "page size).":
-        "Do not send a fixed size — the queue picks the tray from the "
-        "PDF page size (Acrobat: Choose paper source by PDF page size).",
+    "Papier dem Drucker überlassen": "Let the printer choose the paper",
     "Fach: Standard": "Tray: Default",
     "Beidseitig": "Two-sided",
     "Kachel-Skalierung": "Tile scale",
@@ -544,6 +539,8 @@ _EN: dict[str, str] = {
         "Invalid page range — please enter numbers between 1 and {n}.",
     "Kein gültiger Seitenbereich für {n}-seitige Datei.":
         "No valid page range for a {n}-page file.",
+    "Bitte einen Seitenbereich eingeben (z. B. 1-3, 5).":
+        "Please enter a page range (e.g. 1-3, 5).",
     "Keine Seiten ausgewählt.": "No pages selected.",
     "Kein Drucker verfügbar.": "No printer available.",
     "Fehler: PDF ist passwortgeschützt — bitte zuerst entsperren.":
@@ -553,6 +550,7 @@ _EN: dict[str, str] = {
     "Mehrere: {n} Bogen…": "Multiple: {n} sheet(s)…",
     "Broschüre: {n} Bogen…": "Booklet: {n} sheet(s)…",
     "Druckauftrag wird vorbereitet…": "Preparing print job…",
+    "Druckauftrag abgebrochen.": "Print job cancelled.",
     "Fortschritt der aktuellen Seite": "Current page progress",
     "Fortschritt des Druckauftrags": "Print job progress",
     "Druckauftrag: %p%": "Print job: %p%",
@@ -584,6 +582,8 @@ _EN: dict[str, str] = {
     "Druckauftrag gesendet: {pages} Seite(n) × {copies} Kopie(n) = {total} Blatt.":
         "Print job sent: {pages} page(s) × {copies} copy/copies = {total} sheet(s).",
     "  (Übersprungen: S. {skipped})": "  (Skipped: p. {skipped})",
+    "  (Nicht lesbar, nicht gedruckt: S. {dropped})":
+        "  (Unreadable — not printed: p. {dropped})",
     "Fertig — an Drucker gesendet.": "Done — sent to printer.",
 
     # ── Manage panel / save & split dialogs / main buttons ──────────────────────

@@ -1,0 +1,127 @@
+"""Printing: cancelling a running job."""
+import os, threading
+from unittest import mock
+from PyQt6.QtCore import Qt, QEvent
+from PyQt6.QtGui import QKeyEvent
+from tests.support import _TMP, _app, _wait_for
+from tests.printing_support import _print_dialog
+from tools.i18n import tr
+
+
+def test_cancel_stops_the_job_and_hands_the_dialog_back():
+    """A running job used to be inescapable: the popup had no way out and
+    the dialog stayed disabled until the job ended on its own. Abbrechen
+    cancels the job, closes the popup and re-enables the controls — and a
+    result that lands after the cancel is dropped, not shown."""
+    from tools.jobs import submit
+    tab, dlg = _print_dialog()
+    gate = threading.Event()
+    try:
+        # Stand-in for a long spool: a job blocked until released.
+        job = submit(lambda j: gate.wait(30), owner=dlg, name="stall")
+        dlg._print_job = job
+        dlg._set_printing(True)
+        dlg._cancel_print_job()
+
+        assert dlg._print_cancelled
+        assert job.cancelled
+        assert dlg.status_lbl.text() == tr("Druckauftrag abgebrochen.")
+        # The controls are live again, not greyed out behind a closed popup.
+        # radio_all, not copies_spin: a PDF target keeps copies disabled by
+        # design (see _apply_pdf_target_limits), and which printer the dialog
+        # happens to sit on is the environment's business, not this test's.
+        assert dlg.radio_all.isEnabled()
+
+        # A late result finds the cancel and goes no further.
+        dlg._after_print_close = lambda: None
+        dlg._finish(list(range(3)), 1, [])
+        assert dlg.status_lbl.text() == tr("Druckauftrag abgebrochen."), \
+            "a late finish overwrote the cancelled job's status"
+        gate.set()
+        assert _wait_for(lambda: job.is_finished, timeout=10)
+    finally:
+        gate.set()
+        dlg.close()
+        tab.deleteLater()
+        _app.processEvents()
+
+
+def test_the_popup_cancel_button_stops_the_job():
+    """The popup used to be a dead end: window-modal, no close button, and
+    the dialog disabled until the job ended on its own. Its Abbrechen button
+    now stops the job and hands the dialog back — and the stalled job's late
+    outcome is dropped."""
+    import tools.printing.spool as spool
+    from tools.printing.dialog import PDF_PRINTER
+    tab, dlg = _print_dialog()
+    gate = threading.Event()
+    entered = threading.Event()
+    completed, failed = [], []
+    dlg._print_finished.disconnect()
+    dlg._print_failed.disconnect()
+    dlg._print_finished.connect(lambda *args: completed.append(args))
+    dlg._print_failed.connect(failed.append)
+
+    def stalled(*a, **k):
+        """The spool step, stalled: it says so, then waits for the release.
+        The patch has to outlive the click — the worker binds the name when
+        it gets there, which may be after this test body is done. A cancelled
+        job drops the result either way, so what the patch bound does not
+        matter."""
+        entered.set()
+        return gate.wait(30)
+
+    patcher = mock.patch.object(spool, "build_print_pdf", stalled)
+    patcher.start()
+    try:
+        assert _wait_for(lambda: dlg.printer_combo.findData("none") < 0)
+        dlg.printer_combo.setCurrentIndex(
+            dlg.printer_combo.findData(PDF_PRINTER))
+        out = os.path.join(_TMP, "cancel_target.pdf")
+        dlg._ask_print_pdf_path = lambda: out
+        dlg._do_print()
+        assert dlg._progress is not None, "the job started without a popup"
+        assert dlg._progress_cancel.text() == tr("Abbrechen")
+        # Cancel while the job is provably inside the spool step, so what
+        # the cancel has to swallow is a real in-flight result.
+        assert _wait_for(entered.is_set, timeout=10), \
+            "the job never reached the spool step"
+        dlg._progress_cancel.click()
+        assert dlg._print_cancelled
+        assert dlg._progress is None, "the popup stayed open after cancelling"
+        # The busy state is lifted; the PDF target's own limits stay —
+        # _set_printing re-applies them after a job, and a cancelled one is
+        # the same as a finished one as far as the PDF target is concerned.
+        assert dlg.radio_all.isEnabled()
+        assert not dlg.copies_spin.isEnabled()
+        assert dlg.status_lbl.text() == tr("Druckauftrag abgebrochen.")
+        gate.set()
+        _app.processEvents()
+        assert not completed and not failed, \
+            f"a cancelled job delivered a result: {completed} {failed}"
+    finally:
+        gate.set()
+        patcher.stop()
+        dlg.close()
+        tab.deleteLater()
+        _app.processEvents()
+
+
+def test_the_popup_escape_cancels_like_the_button():
+    """Esc on the popup used to hide it — and the Abbrechen button lives
+    inside the popup, so the gesture removed the only way out. Esc now
+    cancels, like the button and like Esc on the main dialog."""
+    from tools.printing.dialog import _ProgressPopup
+    calls = []
+    popup = _ProgressPopup(None, lambda: calls.append("cancel"))
+    try:
+        popup.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress,
+                                      Qt.Key.Key_Escape,
+                                      Qt.KeyboardModifier.NoModifier))
+        assert calls == ["cancel"]
+        popup.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress,
+                                      Qt.Key.Key_F1,
+                                      Qt.KeyboardModifier.NoModifier))
+        assert calls == ["cancel"], "a key that is not Esc was swallowed"
+    finally:
+        popup.deleteLater()
