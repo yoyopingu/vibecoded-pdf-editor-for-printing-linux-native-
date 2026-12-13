@@ -196,29 +196,30 @@ def test_queue_defaults_come_from_cups_not_qt():
     reliable — the note on the duplex control already recorded
     defaultDuplexMode() reporting DuplexNone for printers that plainly duplex.
     The starred choice in `lpoptions -l` is what the queue is actually set to,
-    and it is what the desktop writes when the user sets one there."""
+    and it is what the desktop writes when the user sets one there.
+
+    The queue's paper size stays out of it: applying the queue's default named
+    a size on the job — the SRA3 bug — so queue_defaults does not answer for
+    paper at all, whatever the queue says about it."""
     from tools.printing.spool import queue_defaults
 
     with _stub_queue("PageSize/Media Size: *A4 Letter Legal\n"
                      "Duplex/2-Sided Printing: *None DuplexNoTumble DuplexTumble\n"):
-        assert queue_defaults("q") == {"paper": "A4", "duplex": False,
-                                       "duplex_edge": "long"}
+        assert queue_defaults("q") == {"duplex": False, "duplex_edge": "long"}
 
     with _stub_queue("PageSize/Media Size: A4 *Letter\n"
                      "Duplex/2-Sided Printing: None DuplexNoTumble *DuplexTumble\n"):
-        assert queue_defaults("q") == {"paper": "Letter", "duplex": True,
-                                       "duplex_edge": "short"}
+        assert queue_defaults("q") == {"duplex": True, "duplex_edge": "short"}
 
     # A driverless queue says the same things in PWG/IPP vocabulary.
     with _stub_queue("media/Media Size: *iso_a4_210x297mm na_letter_8.5x11in\n"
                      "sides/2-Sided Printing: *one-sided two-sided-long-edge\n"):
-        assert queue_defaults("q") == {"paper": "A4", "duplex": False,
-                                       "duplex_edge": "long"}
+        assert queue_defaults("q") == {"duplex": False, "duplex_edge": "long"}
 
-    # A PPD variant is still that size, and a queue that says nothing is not
-    # guessed at.
+    # A queue that only talks about paper size answers with nothing, rather
+    # than a size the dialog would have to carry onto the job.
     with _stub_queue("PageSize/Media Size: *A4.Borderless A4\n"):
-        assert queue_defaults("q") == {"paper": "A4"}
+        assert queue_defaults("q") == {}
     with _stub_queue("ColorModel/Color Mode: *RGB Gray\n"):
         assert queue_defaults("q") == {"color_mode": "color"}
 
