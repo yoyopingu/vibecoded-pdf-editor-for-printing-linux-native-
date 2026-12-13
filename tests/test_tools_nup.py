@@ -5,6 +5,7 @@ import os, hashlib, time, math
 from unittest.mock import patch
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
 from tools.jobs import null_progress
 from tools.app_state import AppState
 import pypdfium2 as pdfium
@@ -64,6 +65,56 @@ def test_nup_source_modes():
     assert sheets(0) == 2, "sequential 5p 2x2 should be 2 sheets"
     assert sheets(1) == 5, "repeat-each-page should be 5 sheets"
     assert sheets(2) == 2, "cut-and-stack 5p 2x2 should be 2 sheets"
+
+
+def test_nup_switches_source_modes_on_a_long_document():
+    """A mode change must affect both the visible slots and the exported PDF."""
+    source = os.path.join(_TMP, "long-nup-source.pdf")
+    doc = canvas.Canvas(source, pagesize=(200, 200))
+    for page in range(1, 514):
+        doc.drawString(40, 80, str(page))
+        doc.showPage()
+    doc.save()
+    _open(source)
+    panel = NUpPanel()
+    try:
+        panel.cols.setValue(2)
+        panel.rows.setValue(2)
+        panel._page_image = lambda *_: None
+        out = os.path.join(_TMP, "long-nup-output.pdf")
+        panel.save_pdf = lambda *_: out
+        panel.open_result = lambda *_: None
+        _sync_async(panel)
+        shown = []
+        with patch("tools.panels.nup.paint_page_number",
+                   side_effect=lambda _p, _r, page: shown.append(page + 1)):
+            for mode, sheets, first, last in (
+                (1, 513, [1, 1, 1, 1], [513, 513, 513, 513]),
+                (0, 129, [1, 2, 3, 4], [513]),
+                (2, 129, [1, 130, 259, 388], [129, 258, 387]),
+            ):
+                panel._sheet_bar.setValue(0)
+                panel.src_combo.setCurrentIndex(mode)
+                shown.clear()
+                panel._render_preview(400, 400, 1.0)
+                assert shown == first, (mode, shown)
+                assert panel._sheet_total == sheets
+
+                shown.clear()
+                panel._sheet_bar.setValue(sheets - 1)
+                panel._render_preview(400, 400, 1.0)
+                assert shown == last, (mode, shown)
+
+                panel._run_action()
+                with PdfReader(out) as reader:
+                    assert len(reader.pages) == sheets
+                    for sheet, expected in ((0, first), (sheets - 1, last)):
+                        assert reader.pages[sheet].extract_text().split() == [
+                            str(page) for page in expected]
+    finally:
+        panel.close()
+        panel.deleteLater()
+        _app.processEvents()
 
 
 def test_nup_cut_stack_pile_order():
