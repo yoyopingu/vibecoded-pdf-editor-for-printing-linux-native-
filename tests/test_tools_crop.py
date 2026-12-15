@@ -14,35 +14,6 @@ from tests.support import (FX, MM, _TMP, _ink_margins, _nup,
                            _dispose, _open, _open_single_view, _sync_async, _wait_for)
 
 
-def test_sheet_percentage_follows_each_page_and_manual_edits_override_it():
-    _open(FX["mixed"])
-    panel = CropResizePanel()
-    try:
-        panel.apply_all.setChecked(True)
-        panel.scale_pct.setValue(80)
-        originals = PdfReader(FX["mixed"]).pages
-        for index in (0, 1):
-            panel._preview_index = index
-            image, _ = panel._render_preview(320, 420, 1)
-            assert image is not None
-            assert abs(panel.cl2.value() - float(originals[index].mediabox.width) / MM / 10) < .01
-            assert panel.scale_pct.value() == 80
-        out = os.path.join(_TMP, "scale_mixed.pdf")
-        panel.save_pdf = lambda *_: out
-        panel.open_result = lambda *_: None
-        _sync_async(panel)
-        panel._run_action()
-        pages = PdfReader(out).pages
-        assert len(pages) == len(originals)
-        for page, source in zip(pages, originals):
-            assert abs(float(page.cropbox.width) - float(source.cropbox.width) * .8) < .01
-            assert abs(float(page.cropbox.height) - float(source.cropbox.height) * .8) < .01
-        panel.cl2.setValue(7)
-        assert panel._effective_margins_pt(100, 200)[2] == 7 * MM
-    finally:
-        _dispose(panel)
-
-
 def test_finished_size_with_bleed_and_safe_margin_on_custom_stock():
     from tools.i18n import tr
     from tests.support import _app
@@ -133,8 +104,7 @@ def test_layout_inspector_switches_between_custom_axes_and_simple_crop():
         assert panel._placement.currentData() == "actual"
         assert not panel._press_settings().has_boxes
         assert panel._press_settings().factors == (1, 1)
-        assert _wait_for(lambda: panel.scale_pct.isVisible()
-                         and panel._scale_row.rect().contains(panel.scale_pct.geometry()))
+        assert _wait_for(lambda: panel._sheet_format.isVisible())
     finally:
         _dispose(panel)
 
@@ -589,40 +559,6 @@ def test_querformat_is_off_for_entries_that_are_not_a_sheet():
     assert n.out_fmt.landscape.isEnabled()
 
 
-def test_a_scale_percentage_actually_scales():
-    """There was no way to say "make this 80%".
-
-    The tool could only scale as a side effect of changing the page size — pick
-    a Format, or type millimetres into the four margin boxes — so the one
-    control with "skalieren" in its name did nothing whatever on its own: the
-    page came out the size it went in, the preview did not move, and the run
-    wrote a copy of the original into a new tab.
-    """
-    from pypdf import PdfReader
-    _open(FX["normal"])
-    src_w = float(PdfReader(FX["normal"]).pages[0].mediabox.width)
-    src_h = float(PdfReader(FX["normal"]).pages[0].mediabox.height)
-
-    for pct in (50.0, 80.0, 200.0):
-        p = CropResizePanel(); p.apply_all.setChecked(True)
-        p.log.log = lambda *a, **k: None
-        p.scale_pct.setValue(pct)
-        out = os.path.join(_TMP, f"scale_{int(pct)}.pdf")
-        p.save_pdf = lambda *a, **k: out
-        p.open_result = lambda *a, **k: None
-        _sync_async(p)
-        p._run_action()
-        page = PdfReader(out).pages[0]
-        got_w = float(page.mediabox.width); got_h = float(page.mediabox.height)
-        assert abs(got_w - src_w * pct / 100) < 0.5, f"{pct}%: width {got_w}"
-        assert abs(got_h - src_h * pct / 100) < 0.5, f"{pct}%: height {got_h}"
-        # The content has to come with it, and stay text rather than be
-        # rasterised into place.
-        assert "PAGE 1" in (page.extract_text() or ""), f"{pct}%: text lost"
-        assert _ink_box(out, 0) is not None, f"{pct}%: the page came out blank"
-    return "50%, 80% and 200% all land on the page size they name"
-
-
 def test_a_format_is_effective_while_its_geometry_read_is_pending():
     """An immediate export must honour an edit even on a slow source page."""
     src = os.path.join(_TMP, "crop_pending_format.pdf")
@@ -656,78 +592,6 @@ def test_a_format_is_effective_while_its_geometry_read_is_pending():
         panel.deleteLater()
 
 
-def test_scale_pct_tracks_format_and_can_override_it():
-    """The Skalierung box used to be a fully independent multiplier: it kept
-    showing whatever number it was last set to no matter what Format or
-    margins did to the page, so a page already cropped to A5 still showed
-    "100 %" — a live lie about the size the tool was actually producing.
-
-    It should instead be a readout of the real combined size (auto-updating
-    whenever Format/margins change) that is still directly editable: typing a
-    new value overrides the Format/margins with a centred resize to that
-    percentage of the original page, exactly the way picking a Format
-    overrides hand-typed margins.
-    """
-    from tools.i18n import tr
-    _open(FX["normal"])            # A4: 210x297mm
-    p = CropResizePanel()
-
-    p._sheet_format.set_format("A5  (148x210mm)")
-    pm, _info = p._render_preview(500, 650, 1.0)
-    assert pm is not None
-    expected = 100.0 * ((148 * 210) / (210 * 297)) ** 0.5
-    assert abs(p.scale_pct.value() - expected) < 0.5, \
-        f"Skalierung did not track the A5 format: {p.scale_pct.value()}"
-
-    # Typing a new percentage overrides the format with a centred resize of
-    # the *original* page, not a further shrink of the A5 crop.
-    p.scale_pct.setValue(50.0)
-    assert p._sheet_format.current_text() == tr("Wie Vorlage"), \
-        "a hand-typed percentage should drop the stale Format selection"
-    p.apply_all.setChecked(True)
-    out = os.path.join(_TMP, "scale_pct_override.pdf")
-    p.save_pdf = lambda *a, **k: out
-    p.open_result = lambda *a, **k: None
-    _sync_async(p)
-    p._run_action()
-    mb = PdfReader(out).pages[0].mediabox
-    w_mm = float(mb.width) / MM; h_mm = float(mb.height) / MM
-    assert abs(w_mm - 105) <= 1, w_mm      # 50% of 210mm
-    assert abs(h_mm - 148.5) <= 1, h_mm    # 50% of 297mm
-
-
-def _ink_box(path, i):
-    import pypdfium2 as pdfium
-    from PIL import ImageOps
-    d = pdfium.PdfDocument(path)
-    im = d[i].render(scale=1, fill_color=(255, 255, 255, 255)).to_pil().convert("L")
-    d.close()
-    return ImageOps.invert(im).getbbox()
-
-
-def test_scaling_moves_the_ink_by_the_same_factor():
-    """The page size alone proves nothing — a page half the size with the
-    content left where it was is a crop, not a scale."""
-    _open(FX["normal"])
-    boxes = {}
-    for pct in (100.0, 50.0):
-        p = CropResizePanel(); p.apply_all.setChecked(True)
-        p.log.log = lambda *a, **k: None
-        p.scale_pct.setValue(pct)
-        out = os.path.join(_TMP, f"scale_ink_{int(pct)}.pdf")
-        p.save_pdf = lambda *a, **k: out
-        p.open_result = lambda *a, **k: None
-        _sync_async(p)
-        p._run_action()
-        boxes[pct] = _ink_box(out, 0)
-    full, half = boxes[100.0], boxes[50.0]
-    assert full and half, boxes
-    wide_full = full[2] - full[0]; wide_half = half[2] - half[0]
-    assert abs(wide_half / wide_full - 0.5) < 0.06, \
-        f"ink is {wide_half}px wide at 50%, {wide_full}px at 100%"
-    return f"ink {wide_full}px -> {wide_half}px"
-
-
 def test_the_preview_fits_the_pane_it_is_drawn_for():
     """The preview drew the ghost of the original page beside the new one but
     scaled only the new one to fit, so anything cropped away produced a pixmap
@@ -748,12 +612,9 @@ def test_the_preview_fits_the_pane_it_is_drawn_for():
         "unchanged":  lambda: None,
         "cropped":    lambda: (p.ct.setValue(40.0), p.cl2.setValue(30.0)),
         "extended":   lambda: [w.setValue(-20.0) for w in (p.ct, p.cb2, p.cl2, p.cr)],
-        "scaled 50%": lambda: p.scale_pct.setValue(50.0),
-        "scaled 200%": lambda: p.scale_pct.setValue(200.0),
     }
     for name, setup in cases.items():
         for w in (p.ct, p.cb2, p.cl2, p.cr): w.setValue(0.0)
-        p.scale_pct.setValue(100.0)
         setup()
         pm, _info = p._render_preview(avail_w, avail_h, 1.0)
         assert pm is not None, f"{name}: no preview at all"

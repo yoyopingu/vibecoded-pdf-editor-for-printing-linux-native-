@@ -14,10 +14,9 @@ from tools.panels._cropmarks import _crop_mark_stream
 
 def sheet_margins(pw, ph, target, manual):
     """Resolve the same sheet instruction independently on every input page."""
-    kind, value = target
-    if value is None:
+    if target is None:
         return manual
-    width, height = (pw * value, ph * value) if kind == "percent" else value
+    width, height = target
     vertical, horizontal = (ph - height) / 2, (pw - width) / 2
     return vertical, vertical, horizontal, horizontal
 

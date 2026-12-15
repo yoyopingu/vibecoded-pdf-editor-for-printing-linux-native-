@@ -66,7 +66,7 @@ class CropResizePanel(BasePanel):
     RUN_LABEL     = "Ausfuehren"
 
     def __init__(self, parent=None):
-        self._sheet_target = ("size", None)
+        self._sheet_target = None
         self._pending_target = None
         self._crop_geometry = None
         self._crop_drag = None
@@ -237,7 +237,6 @@ class CropResizePanel(BasePanel):
         self._scope.addWidget(self._sel_info)
 
         self._sheet_format.changed.connect(self._apply_format)
-        self.scale_pct.valueChanged.connect(self._on_pct_edited)
         self._crop_edges.changed.connect(self._manual_margin_edited)
         self.draw_crop.toggled.connect(self._toggle_draw_crop)
         self.sheet.button.toggled.connect(self._sheet_toggled)
@@ -257,19 +256,6 @@ class CropResizePanel(BasePanel):
     def _build_sheet_controls(self):
         self._sheet_format = PaperFormatSelector(before=[tr("Wie Vorlage")])
         self.sheet.form.addWidget(self._sheet_format)
-        self.scale_pct = measurement(tr("Seitengröße"), 5, 400)
-        self.scale_pct.setDecimals(1)
-        self.scale_pct.setSuffix(" %")
-        self.scale_pct.setValue(100)
-        self.scale_pct.setSingleStep(5)
-        self.scale_pct.setFixedWidth(106)
-        self._scale_row = QWidget()
-        scale = QHBoxLayout(self._scale_row)
-        scale.setContentsMargins(0, 0, 0, 0)
-        scale.addWidget(QLabel(tr("Seitengröße")))
-        scale.addWidget(self.scale_pct)
-        self.sheet.form.addWidget(self._scale_row)
-        self.scale_pct.setToolTip(tr("Eingabe skaliert jede Seite relativ zu ihrer Ausgangsgröße."))
         self._crop_edges = Insets(tr("Ränder"), signed=True)
         self.cl2, self.ct, self.cr, self.cb2 = self._crop_edges.fields
         self.sync_cb = self._crop_edges.link
@@ -421,7 +407,7 @@ class CropResizePanel(BasePanel):
 
     def _update_crop_drag(self, position):
         start, rect, pw, ph, *_ = self._crop_drag
-        end = self._crop_point(position, rect)
+        end = self._crop_point(position)
         chosen = QRectF(start, end).normalized()
         self._crop_band.setGeometry(chosen.toAlignedRect())
         # Only arithmetic on cached geometry: no PDF reads, renders or preview
@@ -477,9 +463,12 @@ class CropResizePanel(BasePanel):
         painter.drawRect(kept)
         painter.end()
 
-    def _crop_point(self, position, rect):
-        return QPointF(max(rect.left(), min(rect.right(), position.x())),
-                       max(rect.top(), min(rect.bottom(), position.y())))
+    def _crop_point(self, position):
+        # A drag may begin outside the displayed page; points beyond it become
+        # negative margins and extend the sheet. Keep the rectangle inside the
+        # preview widget, where the rubber band can be seen.
+        return QPointF(max(0.0, min(self._preview.width(), position.x())),
+                       max(0.0, min(self._preview.height(), position.y())))
 
     def eventFilter(self, obj, event):
         if obj is getattr(self, "stop_btn", None) and event.type() in (
@@ -500,13 +489,12 @@ class CropResizePanel(BasePanel):
                         pm = self._preview.pixmap()
                         rect = rect.translated((self._preview.width() - pm.width()) // 2,
                                                (self._preview.height() - pm.height()) // 2)
-                        if rect.contains(event.position()):
-                            start = self._crop_point(event.position(), rect)
-                            self._crop_drag = (start, rect, pw, ph, source, page)
-                            self._preview.setFocus()
-                            self._crop_status_before = self._preview_info.text()
-                            self._update_crop_drag(start)
-                            self._crop_band.show()
+                        start = self._crop_point(event.position())
+                        self._crop_drag = (start, rect, pw, ph, source, page)
+                        self._preview.setFocus()
+                        self._crop_status_before = self._preview_info.text()
+                        self._update_crop_drag(start)
+                        self._crop_band.show()
                     return True
                 if kind == QEvent.Type.MouseMove and self._crop_drag is not None:
                     self._update_crop_drag(event.position())
@@ -519,7 +507,7 @@ class CropResizePanel(BasePanel):
                         # A page turn, reorder or rotation during the drag must
                         # never apply the old page's rectangle to the new one.
                         if (source, page) == self._crop_geometry[3:]:
-                            end = self._crop_point(event.position(), rect)
+                            end = self._crop_point(event.position())
                             chosen = QRectF(start, end).normalized()
                             if (chosen.width() >= 4 and chosen.height() >= 4
                                     and chosen.width() * pw / rect.width() >= 1
@@ -532,14 +520,16 @@ class CropResizePanel(BasePanel):
         # Coordinates are on the visible, rotated source page, exactly like
         # manual margins. Reuse the export transform so CropBox offsets and
         # unsaved page-manager rotations follow the same path as typed crops.
+        # A rectangle reaching outside the page gives negative margins, the
+        # same extension the margin fields accept.
         margins = ((chosen.top() - rect.top()) * ph / rect.height(),
                    (rect.bottom() - chosen.bottom()) * ph / rect.height(),
                    (chosen.left() - rect.left()) * pw / rect.width(),
                    (rect.right() - chosen.right()) * pw / rect.width())
         before = self._crop_settings()
-        after = dict(before, margins=tuple(round(max(0.0, p / MM_TO_PT), 2) for p in margins),
-                     equal=False, format=0, action=0,
-                     target=("size", None))
+        after = dict(before, margins=tuple(round(p / MM_TO_PT, 2) for p in margins),
+                     equal=False, format=0,
+                     target=None)
         after["placement"] = self._placement.findData("actual")
         if before != after:
             self._crop_undo.push(_CropSettingsCommand(self, before, after))
@@ -549,7 +539,6 @@ class CropResizePanel(BasePanel):
     def _crop_settings(self):
         return dict(margins=self._margins_mm(), equal=self.sync_cb.isChecked(),
                     format=self._sheet_format.combo.currentIndex(),
-                    percent=self.scale_pct.value(),
                     placement=self._placement.currentIndex(),
                     target=self._sheet_target)
 
@@ -558,7 +547,7 @@ class CropResizePanel(BasePanel):
         # without equal margins or a late format read overwriting the rectangle.
         self._cancel_geometry_read()
         controls = [self.ct, self.cb2, self.cl2, self.cr, self.sync_cb,
-                    self._sheet_format.combo, self.scale_pct,
+                    self._sheet_format.combo,
                     self._placement]
         blocked = [control.blockSignals(True) for control in controls]
         try:
@@ -567,7 +556,6 @@ class CropResizePanel(BasePanel):
                 field.setValue(mm)
             self.sync_cb.setChecked(state['equal'])
             self._sheet_format.combo.setCurrentIndex(state['format'])
-            self.scale_pct.setValue(state['percent'])
             self._placement.setCurrentIndex(state['placement'])
             self._sheet_target = state['target']
         finally:
@@ -646,7 +634,7 @@ class CropResizePanel(BasePanel):
 
     def _reset_values(self):
         self._cancel_geometry_read()
-        self._sheet_target = ("size", None)
+        self._sheet_target = None
         self._crop_undo.clear()
         self.draw_crop.setChecked(False)
         for selector in (self._sheet_format, self._trim_format):
@@ -683,7 +671,7 @@ class CropResizePanel(BasePanel):
         self._sheet_format.landscape.setVisible(size is not None)
         self.sync_cb.setChecked(False)
         if size is None:
-            self._sheet_target = ("size", None)
+            self._sheet_target = None
             self._cancel_geometry_read()
             for field in self._crop_edges.fields:
                 with QSignalBlocker(field):
@@ -696,7 +684,7 @@ class CropResizePanel(BasePanel):
         """Set the four crop margins so the page is cropped/extended to (tw, th)."""
         # Run and preview must already see the chosen output size if the
         # operator presses Ausführen before the background geometry read lands.
-        self._sheet_target = ("size", (tw, th))
+        self._sheet_target = (tw, th)
         # Preview geometry comes from the model's source mapping, including
         # rotation and foreign pages. Building a flattened PDF for two numbers
         # would parse a complex document on the GUI thread at every edit.
@@ -715,8 +703,8 @@ class CropResizePanel(BasePanel):
         self._with_page_dimensions(source, apply)
 
     def _display_margins(self, edges):
-        # A preset or a percentage is authoritative. The rounded millimetres
-        # only become the requested margins once the operator edits an edge.
+        # A preset is authoritative. The rounded millimetres only become the
+        # requested margins once the operator edits an edge.
         for field, pts in zip((self.ct, self.cb2, self.cl2, self.cr), edges):
             with QSignalBlocker(field):
                 field.setValue(pts / MM_TO_PT)
@@ -724,8 +712,8 @@ class CropResizePanel(BasePanel):
     def _with_page_dimensions(self, source, callback):
         """Read a cold page's geometry off the GUI thread before changing fields.
 
-        A format or percentage edit once opened and loaded the page synchronously.
-        On a complex page that can hold the entire tool UI for seconds, even
+        A format edit once opened and loaded the page synchronously. On a
+        complex page that can hold the entire tool UI for seconds, even
         though the required answer is only two numbers in the page tree.
         """
         self._cancel_geometry_read()
@@ -770,43 +758,13 @@ class CropResizePanel(BasePanel):
             owner=self, name='crop-preview-dimensions',
             on_done=ready, on_error=failed)
 
-    def _on_pct_edited(self, val):
-        """The user typed or spun a new Skalierung value: resize the previewed
-        page, centred, to `val`% of its own original size — the same way
-        picking a Format overwrites hand-typed margins. Programmatic updates
-        that only refresh the *display* (see _sync_pct_display) come with
-        signals blocked, so they never reach this handler; only a genuine
-        user edit does.
-        """
-        self._cancel_geometry_read()
-        self._sheet_target = ("percent", val / 100)
-        self._sheet_format.reset()
-        self._sheet_format.landscape.hide()
-        self.sync_cb.setChecked(False)
-        self._placement.setCurrentIndex(self._placement.findData("fit"))
-        self._update_preview()
-
-    def _sync_pct_display(self, new_w, new_h, pw, ph):
-        """Keep the Skalierung box showing the truth: how big the page (Format
-        and/or margins) currently comes out, as a single percentage — the
-        geometric mean of the width and height ratios, since an asymmetric
-        crop has no single exact percentage. Runs after every preview render,
-        signals blocked so it never re-triggers _on_pct_edited.
-        """
-        if pw <= 0 or ph <= 0:
-            return
-        pct = 100.0 * ((new_w * new_h) / (pw * ph)) ** 0.5
-        blocked = self.scale_pct.blockSignals(True)
-        self.scale_pct.setValue(pct)
-        self.scale_pct.blockSignals(blocked)
-
     def _margins_mm(self):
         return (self.ct.value(), self.cb2.value(), self.cl2.value(), self.cr.value())
 
     def _manual_margin_edited(self, *_):
-        # An explicit margin edit supersedes an in-flight format/percentage
-        # read. Its callback must not overwrite what the operator just typed.
-        self._sheet_target = ("size", None)
+        # An explicit margin edit supersedes an in-flight format read. Its
+        # callback must not overwrite what the operator just typed.
+        self._sheet_target = None
         self._cancel_geometry_read()
         self._sheet_format.reset()
         self._sheet_format.landscape.hide()
@@ -1009,8 +967,7 @@ class CropResizePanel(BasePanel):
             return None, tr("Ränder zu groß — von der Seite bleibt nichts übrig.")
         press = None
         if not drawing:
-            self._sync_pct_display(new_w, new_h, pw, ph)
-            if self._sheet_target[1] is not None:
+            if self._sheet_target is not None:
                 self._display_margins((t_pt, b_pt, l_pt, r_pt))
             self.sheet.set_size(new_w, new_h)
             try:

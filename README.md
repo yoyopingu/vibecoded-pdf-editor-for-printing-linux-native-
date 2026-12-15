@@ -320,8 +320,7 @@ the three section headers match the outlines on the preview. Only selected
 cut marks print. The coloured guides stay on screen.
 
 1. In **Paper size**, choose the stock or enter custom dimensions. This sets
-   the MediaBox and CropBox. Typing a percentage resizes each page relative
-   to its own original dimensions.
+   the MediaBox and CropBox.
 2. In **Artwork and bleed**, choose how the artwork fits. Use **Fit inside
    trim with a safe margin** for edge-to-edge text. This can leave white
    space. **Fill BleedBox and crop** covers the bleed area and may cut away
@@ -341,7 +340,9 @@ processed pages.
 In **Crop / Scale**, click **Draw crop rectangle** and drag over the preview.
 The full source page is shown while drawing, with live output width and height
 in the status bar; releasing the mouse sets the four
-crop margins and previews the result. Drag in either direction, press **Esc**
+crop margins and previews the result. A rectangle may start outside the page
+image; the area it reaches beyond the page extends the paper, as negative
+margins do. Drag in either direction, press **Esc**
 to cancel, or adjust the margin fields for precision. **Ctrl+Z** undoes a drawn
 rectangle; **Ctrl+Shift+Z** or **Ctrl+Y** redoes it. Click **Run** to save the
 cropped PDF. The existing page selection and **All PDF pages** option determine

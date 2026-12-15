@@ -44,8 +44,6 @@ _EN: dict[str, str] = {
     "Motiv und Anschnitt": "Artwork and bleed",
     "Endformat": "Finished size",
     "Wie Vorlage": "Original size",
-    "Eingabe skaliert jede Seite relativ zu ihrer Ausgangsgröße.": "Enter a percentage to resize each page relative to its original size.",
-    "Seitengröße": "Page size",
     "Ränder": "Margins",
     "+ schneidet ab, − erweitert das Papier.": "+ crops, − extends the paper.",
     "In die BleedBox einpassen": "Fit proportionally to BleedBox",

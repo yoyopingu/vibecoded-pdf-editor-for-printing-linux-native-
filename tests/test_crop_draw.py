@@ -4,7 +4,7 @@ import os
 import pikepdf
 from pypdf import PdfReader
 from reportlab.pdfgen import canvas
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt
 from PyQt6.QtTest import QTest
 
 from tests.support import FX, _TMP, _app, _open, _sync_async, _wait_for
@@ -89,7 +89,7 @@ def test_draw_crop_matches_rotated_offset_page_and_exported_content():
             panel.close(); panel.deleteLater(); _app.processEvents()
 
 
-def test_draw_crop_clamps_to_page_and_escape_or_click_preserves_fields():
+def test_draw_crop_clamps_to_preview_and_escape_or_click_preserves_fields():
     for theme in ('light', 'dark'):
         apply_theme_globally(theme)
         _open(FX['normal'])
@@ -110,14 +110,53 @@ def test_draw_crop_clamps_to_page_and_escape_or_click_preserves_fields():
             assert panel._margins_mm() == values
             panel.draw_crop.setChecked(True)
             rect, pw, ph = _ready(panel)
-            _drag(panel, _point(rect, .25, .25), _point(rect, 1.2, 1.2))
+            start = _point(rect, .25, .25)
+            raw_end = _point(rect, 1.2, 1.2)
+            _drag(panel, start, raw_end)
+            end = panel._crop_point(raw_end)
+            chosen = QRectF(QPointF(start), end).normalized()
             top, bottom, left, right = panel._margins_mm()
-            assert bottom == right == 0
-            assert abs(left * 2.8346456693 - pw * .25) < 1
-            assert abs(top * 2.8346456693 - ph * .25) < 1
+            factor = 72 / 25.4
+            assert abs(left * factor - (chosen.left() - rect.left()) * pw / rect.width()) < 1
+            assert abs(top * factor - (chosen.top() - rect.top()) * ph / rect.height()) < 1
         finally:
             panel.close(); panel.deleteLater(); _app.processEvents()
     apply_theme_globally('dark')
+
+
+def test_draw_crop_can_start_outside_the_page_and_extend_the_sheet():
+    _open(FX['normal'])
+    source = PdfReader(FX['normal']).pages[0].mediabox
+    panel = CropResizePanel(); panel.resize(1100, 800); panel.show()
+    try:
+        panel.draw_crop.setChecked(True)
+        rect, pw, ph = _ready(panel)
+        # Fit leaves room around the page in the preview. Start in that space
+        # and finish outside the opposite corner: the rectangle covers more
+        # paper than the source, which are negative margins like the fields.
+        assert rect.left() > 2 and rect.top() > 2, 'fixture has no space around the page'
+        start = QPoint(4, 4)
+        end = QPoint(panel._preview.width() - 4, panel._preview.height() - 4)
+        assert start.x() < rect.left() and end.x() > rect.right()
+        assert start.y() < rect.top() and end.y() > rect.bottom()
+        _drag(panel, start, end)
+        top, bottom, left, right = panel._margins_mm()
+        assert top < 0 and bottom < 0 and left < 0 and right < 0
+        factor = 72 / 25.4
+        assert abs(-top * factor - (rect.top() - start.y()) * ph / rect.height()) < 2
+        assert abs(-left * factor - (rect.left() - start.x()) * pw / rect.width()) < 2
+        assert abs(-bottom * factor - (end.y() - rect.bottom()) * ph / rect.height()) < 2
+        assert abs(-right * factor - (end.x() - rect.right()) * pw / rect.width()) < 2
+        out = os.path.join(_TMP, 'mouse-crop-extended.pdf')
+        panel.save_pdf = lambda *a, **k: out
+        panel.open_result = lambda *a, **k: None
+        _sync_async(panel)
+        panel._run_action()
+        mb = PdfReader(out).pages[0].mediabox
+        assert float(mb.width) > float(source.width)
+        assert float(mb.height) > float(source.height)
+    finally:
+        panel.close(); panel.deleteLater(); _app.processEvents()
 
 
 def test_page_change_during_drag_cannot_crop_the_new_page():
@@ -167,8 +206,6 @@ def test_crop_rectangles_undo_redo_as_whole_operations():
     panel = CropResizePanel(); panel.resize(1100, 800); panel.show()
     panel.activateWindow()
     try:
-        # The percentage is a derived readout; establish page geometry before
-        # taking the initial settings snapshot, rather than capturing 100% cold.
         panel.draw_crop.setChecked(True)
         _ready(panel)
         panel.draw_crop.setChecked(False)
@@ -286,7 +323,7 @@ def test_crop_drag_reports_live_output_size_without_pdf_work():
                                     Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
                                     Qt.KeyboardModifier.NoModifier)
                 _app.sendEvent(panel._preview, event)
-                clipped = panel._crop_point(QPointF(end), rect)
+                clipped = panel._crop_point(QPointF(end))
                 width = abs(start.x() - clipped.x()) * pw / rect.width() / MM_TO_PT
                 height = abs(start.y() - clipped.y()) * ph / rect.height() / MM_TO_PT
                 assert panel._preview_info.text() == tr('Ausgabe: {p0:.1f} × {p1:.1f} mm').format(
