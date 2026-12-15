@@ -11,7 +11,7 @@ Verwendung:
     state.open_pdf(path)           # neue PDF öffnen
     state.open_result(path, title) # Ergebnis in neuem Tab öffnen
 """
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, QSettings, pyqtSignal
 from tools.i18n import tr
 
 # The live palette a tool panel asks for by name, through theme_color(). Filled
@@ -34,6 +34,7 @@ class AppState(QObject):
     status_message      = pyqtSignal(str)           # Statuszeile aktualisieren
     current_page_changed = pyqtSignal(int)          # aktuell angezeigte Seite gewechselt (0-basiert)
     preview_overlay_changed = pyqtSignal(object)    # tool preview drawn over the current page
+    page_boxes_changed = pyqtSignal(bool)
 
     _instance = None
 
@@ -57,6 +58,15 @@ class AppState(QObject):
             if self.preview_overlay is not None:
                 self.preview_overlay = None
                 self.preview_overlay_changed.emit(None)
+
+    def show_page_boxes(self):
+        return QSettings("CopyShop", "PDFSuite").value(
+            "appearance/page_boxes", False, type=bool)
+
+    def set_show_page_boxes(self, enabled):
+        if enabled != self.show_page_boxes():
+            QSettings("CopyShop", "PDFSuite").setValue("appearance/page_boxes", enabled)
+            self.page_boxes_changed.emit(enabled)
 
     @classmethod
     def get(cls) -> "AppState":

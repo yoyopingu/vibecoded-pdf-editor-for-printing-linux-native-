@@ -11,7 +11,165 @@ from tools.panels.crop_resize import CropResizePanel
 import tools.panels.crop_resize as crop_resize
 from tools.panels._cropmarks import _crop_mark_segments
 from tests.support import (FX, MM, _TMP, _brightest, _ink_margins, _nup,
-                           _open, _sync_async, _wait_for)
+                           _dispose, _open, _open_single_view, _sync_async, _wait_for)
+
+
+def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
+    import pikepdf
+    from tools.pagebox import read_display_boxes
+    from tools.panels._prepress import page_bleed
+
+    state = _open(FX["mixed"])
+    state.page_model.selected = {state.page_model.order[0]}
+    state.page_model.rotations[state.page_model.order[0]] = 90
+    panel = CropResizePanel()
+    try:
+        panel.press_mode.setChecked(True)
+        panel.fmt.set_format("A5")
+        for field, inset in zip(panel._bleed_edges, (10, 8, 15, 12)):
+            field.setValue(inset)
+        panel._trim_edges[0].setValue(5)
+        panel._offset_fields[0].setValue(4)
+        panel._placement.setCurrentIndex(panel._placement.findData("fill"))
+        panel._press_marks.setChecked(True)
+        preview, status = panel._render_preview(445, 630, 1)
+        assert preview is not None
+        assert all(name in status for name in ("CropBox", "BleedBox", "TrimBox"))
+        assert abs(preview.width() / preview.height() - 148 / 210) < 0.01
+
+        def close_rect(actual, expected_mm):
+            assert all(abs(float(a) / MM - b) < 0.02 for a, b in zip(actual, expected_mm))
+
+        out = os.path.join(_TMP, "press_layout.pdf")
+        panel.save_pdf = lambda *_: out
+        panel.open_result = lambda *_: None
+        _sync_async(panel)
+        panel._run_action()
+        with pikepdf.open(out) as output, pikepdf.open(FX["mixed"]) as original:
+            page = output.pages[0]
+            close_rect(page.cropbox, (0, 0, 148, 210))
+            close_rect(page.bleedbox, (10, 12, 133, 202))
+            close_rect(page.trimbox, (15, 15, 130, 199))
+            assert int(page.obj.Rotate) == 0
+            assert list(output.pages[1].cropbox) == list(original.pages[1].cropbox)
+            assert "/TrimBox" not in output.pages[1].obj
+            marks = [line.split() for line in page.obj.Contents[-1].read_bytes().splitlines()
+                     if line.endswith(b" l S")]
+            assert len(marks) == 8
+            bx0, by0, bx1, by1 = map(float, page.bleedbox)
+            tx0, ty0, tx1, ty1 = map(float, page.trimbox)
+            for ax, ay, _, bx, by, *_ in marks:
+                ax, ay, bx, by = map(float, (ax, ay, bx, by))
+                assert 0 < min(ax, bx) <= max(ax, bx) < 148 * MM
+                assert 0 < min(ay, by) <= max(ay, by) < 210 * MM
+                if ay == by:
+                    assert min(abs(ay - ty0), abs(ay - ty1)) < .01
+                    assert max(ax, bx) < bx0 or min(ax, bx) > bx1
+                else:
+                    assert min(abs(ax - tx0), abs(ax - tx1)) < .01
+                    assert max(ay, by) < by0 or min(ay, by) > by1
+
+        assert abs(page_bleed(out)[1][0] - 3) < 0.02
+        width, height, boxes = read_display_boxes(out, 0, 90)
+        close_rect((0, 0, width, height), (0, 0, 210, 148))
+        close_rect(boxes["TrimBox"], (15, 18, 199, 133))
+    finally:
+        _dispose(panel)
+
+
+def test_press_layout_validates_stock_and_can_position_artwork_off_center():
+    from tools.panels._press_boxes import PressBoxes
+
+    for mode, scales in (("fit", (0.8, 0.8)), ("fill", (1.3, 1.3)),
+                         ("stretch", (0.8, 1.3)), ("actual", (1, 1))):
+        boxes = PressBoxes((10, 15, 10, 5), (3, 3, 3, 3), mode, (9, -6), False)
+        bleed, _, placement, marks = boxes.layout(100, 150, 100, 100)
+        sx, _, _, sy, dx, dy = placement
+        assert (sx, sy) == scales and not marks
+        assert abs(dx + 50 * sx - (bleed[0] + bleed[2]) / 2 - 9) < 0.001
+        assert abs(dy + 50 * sy - (bleed[1] + bleed[3]) / 2 - 6) < 0.001
+
+    fixed_trim = PressBoxes((10, 15, 10, 5), (0, 0, 0, 0), "actual",
+                            (0, 0), False, (60, 100))
+    _, trim, placement, _ = fixed_trim.layout(100, 150, 140, 180, (20, 10, 30, 10))
+    assert trim == (20, 20, 80, 120)
+    assert placement[4:] == (-30, -15)
+
+    panel = CropResizePanel()
+    try:
+        _open(FX["normal"])
+        panel.press_mode.setChecked(True)
+        panel._press_marks.setChecked(True)
+        panel._bleed_edges[0].setValue(0)
+        preview, message = panel._render_preview(400, 500, 1)
+        assert preview is None and "BleedBox" in message
+        out = os.path.join(_TMP, "press_layout_rejected.pdf")
+        with open(out, "wb") as file:
+            file.write(b"previous output")
+        panel.save_pdf = lambda *_: out
+        _sync_async(panel)
+        try:
+            panel._run_action()
+        except ValueError as exc:
+            assert str(exc) == message
+        else:
+            raise AssertionError("export accepted cut marks without room on the sheet")
+        with open(out, "rb") as file:
+            assert file.read() == b"previous output"
+    finally:
+        _dispose(panel)
+
+
+def test_press_layout_moves_printed_form_values_without_flattening_other_pages():
+    from reportlab.pdfgen import canvas
+    import pikepdf
+
+    source = os.path.join(_TMP, "press_layout_form.pdf")
+    form = canvas.Canvas(source)
+    for name in ("first", "second"):
+        form.acroForm.textfield(name=name, value=name, x=70, y=100)
+        form.showPage()
+    form.save()
+    _open(source)
+    panel = CropResizePanel()
+    try:
+        panel.press_mode.setChecked(True)
+        out = os.path.join(_TMP, "press_layout_form_output.pdf")
+        panel.save_pdf = lambda *_: out
+        panel.open_result = lambda *_: None
+        _sync_async(panel)
+        panel._run_action()
+        assert "first" in PdfReader(out).pages[0].extract_text()
+        with pikepdf.open(out) as pdf:
+            assert not pdf.pages[0].obj.get("/Annots")
+            fields = pdf.Root.AcroForm.Fields
+            assert [str(field.T) for field in fields] == ["second"]
+            assert fields[0].objgen == pdf.pages[1].obj.Annots[0].objgen
+    finally:
+        _dispose(panel)
+
+
+def test_page_box_setting_refreshes_the_open_document_preview():
+    from tools.app_state import AppState
+    from tools.shell.settings import AppearanceDialog
+
+    state = AppState.get()
+    before = state.show_page_boxes()
+    state.set_show_page_boxes(False)
+    viewer, single = _open_single_view(FX["normal"])
+    dialog = AppearanceDialog()
+    try:
+        assert single._view._page_boxes is None
+        dialog._page_boxes.setChecked(True)
+        dialog._save()
+        assert state.show_page_boxes()
+        assert _wait_for(lambda: single._view._page_boxes is not None)
+        assert "CropBox" in single._view._page_boxes[2]
+        state.set_show_page_boxes(False)
+        assert single._view._page_boxes is None
+    finally:
+        _dispose(dialog, viewer)
+        state.set_show_page_boxes(before)
 
 
 def test_crop_preview_navigates_pages_it_will_change():

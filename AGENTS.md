@@ -209,8 +209,8 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   owns fit and physical-size zoom for those sheets. Do not add a conflict.
 - Crop/Scale's mouse rectangle is measured on the full visible source page,
   including CropBox and model rotation. It writes the existing margin fields,
-  cancels pending format reads and disables content fitting; export stays on
-  the manual crop path. Never measure the cropped output as if it were the
+  cancels pending format reads and uses actual-size artwork placement. Never
+  measure the cropped output as if it were the
   source. Cancel an active drag when its page or zoom coordinate map changes.
   Rectangles use Qt `QUndoStack` / `QUndoCommand`, one command per rectangle,
   restoring any format/fit settings they replaced. Scope actions to the tool,
@@ -218,6 +218,11 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   history on document changes. Do not add a second manual history stack.
   Live drag dimensions use cached page geometry and label updates only; never
   read a PDF or refresh/render the preview on mouse movement.
+- Scale/Crop's print layout writes the outside sheet as MediaBox/CropBox,
+  nests BleedBox inside it and TrimBox inside BleedBox. Preview and export share
+  the box, placement and cut-mark geometry. Cut marks align with TrimBox and
+  begin outside BleedBox. Preflight measures declared bleed from BleedBox,
+  excluding the slug used for marks. Document box overlays are screen-only.
 - Paper sizes come from `tools/paper.py`. No local size table.
 - N-Up crop marks follow each occupied page's placed visible rectangle after
   fitting/centering, using `_nup_page_rect` in preview and export. Grid cells

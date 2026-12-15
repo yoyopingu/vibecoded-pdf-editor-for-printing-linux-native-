@@ -23,13 +23,16 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
                              QSizePolicy)
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QRect, QEvent
 from PyQt6.QtGui import QPixmap
+from PyQt6 import sip
 from tools.colorspace import (cached_page_colorspaces, describe,
                               document_revision, page_colorspaces,
                               scan_document)
 from tools.i18n import tr
 from tools.app_state import AppState
+from tools.jobs import submit
+from tools.pagebox import read_display_boxes
 from tools.page_numbering import number_label
-from tools.render.caches import _FullPageCache, _ThumbnailCache
+from tools.render.caches import _FullPageCache, _ThumbnailCache, _revision
 from tools.render.images import MAX_RENDER_PX, _SCALE_EPS, _good_enough
 from tools.render.queue import _PageRenderTask, _PageSignals, _RegionRenderTask, _RegionSignals, prerender_enabled, _render_queue, _target_scale
 from tools.render.region import cached_page_size_pt, covers, page_px_size, region_for_viewport, snap_scale
@@ -111,6 +114,9 @@ class SinglePageView(QWidget):
         self._cs_pending  = None
         self._cs_job      = None
         self._cs_scan_job = None
+        self._box_job = None
+        self._box_key = None
+        self._show_page_boxes = AppState.get().show_page_boxes()
         self._cs_scanned: set = set()
         # Which page and rotation _page_w_pt/_page_h_pt currently describe
         self._dims_key = None
@@ -126,6 +132,7 @@ class SinglePageView(QWidget):
         self._guides: dict = {}
         self._rulers_on = False
         self._setup()
+        AppState.get().page_boxes_changed.connect(self._set_page_boxes_visible)
         _register_themed(self)
 
     def _setup(self):
@@ -1029,6 +1036,7 @@ class SinglePageView(QWidget):
         self._zoom_lbl.setText(f"{int(self._zoom * 100)}%")
 
     def load(self, pdf_path, model):
+        self._clear_page_boxes()
         # Cancel any in-flight pre-render tasks from previous file
         for t in self._prerender_tasks:
             t.cancel()
@@ -1070,6 +1078,7 @@ class SinglePageView(QWidget):
         """Cancel every render this view has outstanding and stop it asking for
         more. Called when the tab closes; safe to call twice."""
         self._unwatch_screen()
+        self._clear_page_boxes()
         for timer in (self._zoom_timer, self._size_retry_timer,
                       self._prerender_timer):
             try: timer.stop()
@@ -1169,6 +1178,8 @@ class SinglePageView(QWidget):
         uid      = self.model.order[self._current]
         src_path, orig = self.model.page_source(uid, self.pdf_path)
         rot      = self.model.get_rotation(uid)
+        if self._show_page_boxes:
+            self._request_page_boxes(src_path, orig, rot)
 
         avail_w = self._view.width()
         avail_h = self._view.height()
@@ -1228,6 +1239,38 @@ class SinglePageView(QWidget):
                 QTimer.singleShot(0, self._render)
             return
         self._start_page_render(src_path, orig, rot, avail_w, avail_h)
+
+    def _set_page_boxes_visible(self, enabled):
+        self._show_page_boxes = enabled
+        if not enabled:
+            self._clear_page_boxes()
+        elif self.isVisible() and not self._manager_active:
+            source = self._current_page_key()
+            if source is not None:
+                self._request_page_boxes(*source)
+
+    def _clear_page_boxes(self):
+        if self._box_job is not None:
+            self._box_job.cancel()
+            self._box_job = None
+        self._box_key = None
+        if not sip.isdeleted(self._view):
+            self._view.set_page_boxes(None)
+
+    def _request_page_boxes(self, path, index, rotation):
+        key = (path, _revision(path), index, rotation)
+        if key == self._box_key:
+            return
+        self._clear_page_boxes()
+        self._box_key = key
+
+        def loaded(boxes):
+            if not sip.isdeleted(self) and self._box_key == key:
+                self._box_job = None
+                self._view.set_page_boxes(boxes)
+
+        self._box_job = submit(lambda _job: read_display_boxes(path, index, rotation),
+                               owner=self, name="read-page-boxes", on_done=loaded)
 
     def _show_cached_page(self, src_path, orig, rot, avail_w, avail_h):
         """Put an already-rendered page on screen, if there is one good enough.
@@ -1495,7 +1538,6 @@ class SinglePageView(QWidget):
         self._cancel_colour_job()
         self._cs_pending = want
         self._color_lbl.setText(tr("Farbprofil: …"))
-        from tools.jobs import submit
         job = submit(lambda job: page_colorspaces(src_path, orig),
                      owner=self, name="colorspace",
                      on_done=lambda names: self._apply_color_label(want, names))
@@ -1540,8 +1582,6 @@ class SinglePageView(QWidget):
         revision = document_revision(src_path)
         if revision in self._cs_scanned or self._cs_scan_job is not None:
             return
-        from tools.jobs import submit
-
         def scan(job):
             return scan_document(src_path, should_stop=lambda: job.cancelled)
 

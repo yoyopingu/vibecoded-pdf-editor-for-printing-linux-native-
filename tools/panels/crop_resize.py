@@ -7,18 +7,21 @@ import weakref
 from tools.render.caches import _FullPageCache, cached_screen_page
 from tools.render.queue import _ThumbSignals, _ThumbTask, _render_queue, _thumb_render_width
 from tools.theme import INK, PAPER, _TV, _register_themed
-from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QDoubleSpinBox, QComboBox, QGroupBox, QCheckBox, QSplitter, QRubberBand
+from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QPushButton, QDoubleSpinBox, QComboBox, QGroupBox, QCheckBox, QSplitter, QRubberBand
 from PyQt6.QtCore import Qt, QEvent, QRectF, QPointF
 from PyQt6.QtGui import QPixmap, QPainter, QPen, QColor, QBrush, QUndoCommand, QUndoStack, QKeySequence
 from PyQt6 import sip
 from tools.app_state import AppState
 from tools._base import BasePanel
 from tools.i18n import tr
+from tools.pagebox import apply_visible_transform, transform_rect
 from tools.panels._shared import MM_TO_PT, PaperFormatSelector, _inherited_rotate, _visible_box, _visible_size, _mat_mul, _display_matrix, PreviewPane, PreviewPageBar
 from tools.panels._cropmarks import _crop_mark_segments, _crop_marks_content_stream
+from tools.panels._press_boxes import PressBoxes, write_press_boxes
 from tools.render.placeholder import paint_page_number
 from tools.render.region import cached_page_size_pt, page_size_pt
 from tools.jobs import submit
+from tools.viewer.box_overlay import paint_boxes
 
 
 class _CropSettingsCommand(QUndoCommand):
@@ -192,6 +195,8 @@ class CropResizePanel(BasePanel):
 
     def build_ui(self, layout):
         self._syncing = False
+        self.press_mode = QCheckBox(tr("Drucklayout mit BleedBox und TrimBox"))
+        layout.addWidget(self.press_mode)
 
         def mm():
             s = QDoubleSpinBox()
@@ -206,7 +211,7 @@ class CropResizePanel(BasePanel):
         self.cl2 = mm(); self.cr  = mm()
 
         # ── DIN-Format Schnellauswahl ────────────────────────────────
-        fmt_grp = QGroupBox(tr("Format"))
+        fmt_grp = QGroupBox(tr("CropBox – Papierformat"))
         fg = QVBoxLayout(fmt_grp); fg.setSpacing(4); fg.setContentsMargins(6,8,6,6)
         # Paper size, with the custom width x height row it brings with it.
         # Shared with N-Up so the two offer the same formats — see
@@ -294,6 +299,51 @@ class CropResizePanel(BasePanel):
         sg.addWidget(self.keep_ratio)
         layout.addWidget(scale_grp)
 
+        self._press_bleed = QGroupBox(tr("BleedBox – Motiv und Beschnitt"))
+        bleed_form = QFormLayout(self._press_bleed)
+        bleed_form.addRow(QLabel(tr("Abstände zur CropBox")))
+        self._bleed_edges = self._edge_fields(bleed_form, 8)
+        self._placement = QComboBox()
+        for label, key in (
+            (tr("Proportional einpassen"), "fit"),
+            (tr("Proportional füllen und zuschneiden"), "fill"),
+            (tr("Breite und Höhe getrennt skalieren"), "stretch"),
+            (tr("Originalgröße, auf BleedBox zuschneiden"), "actual"),
+        ):
+            self._placement.addItem(label, key)
+        bleed_form.addRow(tr("Motiv"), self._placement)
+        self._offset_fields = (
+            self._press_field(bleed_form, tr("Versatz rechts"), 0, -2000),
+            self._press_field(bleed_form, tr("Versatz unten"), 0, -2000),
+        )
+        self._press_trim = QGroupBox(tr("TrimBox – Endformat"))
+        trim_form = QFormLayout(self._press_trim)
+        self._trim_format = PaperFormatSelector(before=[tr("Abstände zur BleedBox")])
+        trim_form.addRow(self._trim_format)
+        self._trim_edges = self._edge_fields(trim_form, 3)
+        self._press_marks = QCheckBox(tr("Schnittmarken außerhalb der BleedBox"))
+        trim_form.addRow(self._press_marks)
+        layout.addWidget(self._press_bleed)
+        layout.addWidget(self._press_trim)
+
+        def mode_changed():
+            active = self.press_mode.isChecked()
+            self.fmt_action.setVisible(not active)
+            scale_grp.setVisible(not active)
+            self._press_bleed.setVisible(active)
+            self._press_trim.setVisible(active)
+            if self.fmt_action.currentIndex() == 1:
+                self._apply_format()
+            else:
+                self._update_preview()
+
+        self._press_bleed.hide()
+        self._press_trim.hide()
+        self.press_mode.toggled.connect(mode_changed)
+        self._placement.currentIndexChanged.connect(self._update_preview)
+        self._press_marks.toggled.connect(self._update_preview)
+        self._trim_format.changed.connect(self._trim_format_changed)
+
         self.apply_all = QCheckBox(tr("Alle PDF-Seiten"))
         self.apply_all.setChecked(False)
         self.apply_all.toggled.connect(self._update_preview)
@@ -302,6 +352,37 @@ class CropResizePanel(BasePanel):
         self._sel_info.setObjectName("dimLabel")
         self._sel_info.setWordWrap(True)
         layout.addWidget(self._sel_info)
+
+    def _press_field(self, layout, label, value, minimum=0):
+        field = QDoubleSpinBox()
+        field.setRange(minimum, 2000)
+        field.setSuffix(" mm")
+        field.setValue(value)
+        field.setKeyboardTracking(False)
+        layout.addRow(label, field)
+        field.valueChanged.connect(self._update_preview)
+        return field
+
+    def _edge_fields(self, layout, default):
+        return tuple(self._press_field(layout, tr(label), default)
+                     for label in ("Links", "Oben", "Rechts", "Unten"))
+
+    def _trim_format_changed(self):
+        manual = self._trim_format.target_size_pt() is None
+        for field in self._trim_edges:
+            field.setEnabled(manual)
+        self._update_preview()
+
+    def _press_settings(self):
+        if not self.press_mode.isChecked() or self.draw_crop.isChecked():
+            return None
+
+        def points(fields):
+            return tuple(field.value() * MM_TO_PT for field in fields)
+
+        return PressBoxes(points(self._bleed_edges), points(self._trim_edges),
+                          self._placement.currentData(), points(self._offset_fields),
+                          self._press_marks.isChecked(), self._trim_format.target_size_pt())
 
     def _cancel_crop_drag(self):
         if self._crop_status_before is not None:
@@ -411,6 +492,8 @@ class CropResizePanel(BasePanel):
         after = dict(before, margins=tuple(round(max(0.0, p / MM_TO_PT), 2) for p in margins),
                      equal=False, fit=False, format=0, action=0,
                      format_margins=None, pending=None)
+        if self.press_mode.isChecked():
+            after["placement"] = self._placement.findData("actual")
         if before != after:
             self._crop_undo.push(_CropSettingsCommand(self, before, after))
         else:
@@ -420,6 +503,7 @@ class CropResizePanel(BasePanel):
         return dict(margins=self._margins_mm(), equal=self.sync_cb.isChecked(),
                     fit=self.scale_check.isChecked(), format=self.fmt.combo.currentIndex(),
                     action=self.fmt_action.currentIndex(), percent=self.scale_pct.value(),
+                    placement=self._placement.currentIndex(),
                     format_margins=getattr(self, '_fmt_margins', None),
                     pending=getattr(self, '_pending_target', None))
 
@@ -428,7 +512,8 @@ class CropResizePanel(BasePanel):
         # without equal margins or a late format read overwriting the rectangle.
         self._cancel_geometry_read()
         controls = [self.ct, self.cb2, self.cl2, self.cr, self.sync_cb,
-                    self.scale_check, self.fmt_action, self.fmt.combo, self.scale_pct]
+                    self.scale_check, self.fmt_action, self.fmt.combo, self.scale_pct,
+                    self._placement]
         blocked = [control.blockSignals(True) for control in controls]
         try:
             for field, mm in zip(controls[:4], state['margins']):
@@ -439,6 +524,7 @@ class CropResizePanel(BasePanel):
             self.fmt_action.setCurrentIndex(state['action'])
             self.fmt.combo.setCurrentIndex(state['format'])
             self.scale_pct.setValue(state['percent'])
+            self._placement.setCurrentIndex(state['placement'])
             self._fmt_margins = state['format_margins']
             self._pending_target = state['pending']
         finally:
@@ -519,7 +605,7 @@ class CropResizePanel(BasePanel):
 
     def _marks_only(self):
         """True when the Format should only add cut marks, not resize the page."""
-        return self.fmt_action.currentIndex() == 1
+        return not self.press_mode.isChecked() and self.fmt_action.currentIndex() == 1
 
     def _target_size_pt(self):
         """Chosen target size (w_pt, h_pt), or None for '— Kein —'."""
@@ -842,7 +928,7 @@ class CropResizePanel(BasePanel):
         self._pane.refresh()
 
     def _pending_preview(self, avail_w, avail_h, zoom, source_index, size=None,
-                         source=None, page_idx=None):
+                         source=None, page_idx=None, press=None):
         if size is not None and size[0] > 0 and size[1] > 0:
             pw, ph = size
             t, b, l, r = ((0, 0, 0, 0) if self.draw_crop.isChecked()
@@ -856,6 +942,10 @@ class CropResizePanel(BasePanel):
         pm.fill(QColor(PAPER))
         painter = QPainter(pm)
         paint_page_number(painter, pm.rect(), source_index)
+        if press is not None:
+            bleed, trim, _, _ = press
+            paint_boxes(painter, QRectF(pm.rect()), pw, ph, {
+                "CropBox": (0, 0, pw, ph), "BleedBox": bleed, "TrimBox": trim}, labels=True)
         painter.end()
         if self.draw_crop.isChecked() and source is not None and size is not None:
             # Cropping needs page-tree geometry, not decoded page content.
@@ -928,6 +1018,13 @@ class CropResizePanel(BasePanel):
         if not drawing:
             self._sync_pct_display(new_w, new_h, pw, ph)
         do_scale = not drawing and self._scales_content()
+        settings = self._press_settings()
+        press = None
+        if settings is not None:
+            try:
+                press = settings.layout(new_w, new_h, pw, ph, (t_pt, b_pt, l_pt, r_pt))
+            except ValueError as exc:
+                return None, str(exc)
 
         # Fit everything that gets drawn, not only the page that comes out.
         # Alongside the new page this draws a ghost of the one it came from,
@@ -939,7 +1036,8 @@ class CropResizePanel(BasePanel):
         # back round with more room to overflow. See PreviewPane.)
         ext_w = max(1.0, max(new_w, pw - l_pt) - min(0.0, -l_pt))
         ext_h = max(1.0, max(new_h, ph - t_pt) - min(0.0, -t_pt))
-        fit = min(avail_w / ext_w, avail_h / ext_h)
+        fit = (min(avail_w / new_w, avail_h / new_h) if press is not None
+               else min(avail_w / ext_w, avail_h / ext_h))
         cs = self._pane.page_scale(fit, zoom)
         cw_px = max(1, int(new_w * cs))
         ch_px = max(1, int(new_h * cs))
@@ -949,7 +1047,8 @@ class CropResizePanel(BasePanel):
         # source image this tool needs. Use either immediately. Only a display
         # size wider than every cached image calls for a new shared thumbnail.
         source_w = ph if source[2] % 180 == 90 else pw
-        render_scale = min(cs, 1400.0 / max(pw, ph))
+        artwork_scale = max(press[2][0], press[2][3]) if press is not None else 1.0
+        render_scale = min(cs * artwork_scale, 1400.0 / max(pw, ph))
         wanted_w = max(1, int(pw * render_scale))
         render_w = _thumb_render_width(max(1, int(source_w * render_scale)),
                                        cap=1536)
@@ -969,7 +1068,10 @@ class CropResizePanel(BasePanel):
             self._preview_task_key = None
         if image is None:
             return self._pending_preview(avail_w, avail_h, zoom, source[1], size,
-                                         source, page_idx)
+                                         source, page_idx, press)
+        if press is not None:
+            return self._render_press_sheet(image, pw, ph, new_w, new_h, cw_px, ch_px,
+                                            press, sharp)
         pm = QPixmap.fromImage(image)
         if pm.width() != target_w or pm.height() != target_h:
             pm = pm.scaled(target_w, target_h,
@@ -1071,9 +1173,40 @@ class CropResizePanel(BasePanel):
         return result, self._crop_preview_info(
             info if sharp else f"{info}  ·  {tr('rendert …')}")
 
+    def _render_press_sheet(self, image, pw, ph, width, height, px_w, px_h, press, sharp):
+        bleed, trim, placement, marks = press
+        result = QPixmap(px_w, px_h)
+        result.fill(QColor(PAPER))
+        painter = QPainter(result)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        sx, sy = px_w / width, px_h / height
+
+        def screen(box):
+            x0, y0, x1, y1 = box
+            return QRectF(x0 * sx, (height - y1) * sy, (x1 - x0) * sx, (y1 - y0) * sy)
+
+        sheet = (0, 0, width, height)
+        painter.setClipRect(screen(bleed))
+        painter.drawImage(screen(transform_rect((0, 0, pw, ph), placement)), image)
+        painter.setClipping(False)
+        painter.setPen(QPen(QColor(INK), max(1.0, 0.5 * sx)))
+        for x0, y0, x1, y1 in marks:
+            painter.drawLine(QPointF(x0 * sx, (height - y0) * sy),
+                             QPointF(x1 * sx, (height - y1) * sy))
+        paint_boxes(painter, screen(sheet), width, height,
+                    {"CropBox": sheet, "BleedBox": bleed, "TrimBox": trim}, labels=True)
+        painter.end()
+        info = "  ·  ".join(
+            f"{name} {(box[2] - box[0])/MM_TO_PT:.1f} × "
+            f"{(box[3] - box[1])/MM_TO_PT:.1f} mm"
+            for name, box in (("CropBox", sheet), ("BleedBox", bleed), ("TrimBox", trim)))
+        return result, info if sharp else f"{info}  ·  {tr('rendert …')}"
+
     def _run_action(self):
         import pikepdf
         src_path = self.require_pdf()
+        if self.press_mode.isChecked():
+            return self._run_press_layout(src_path)
         if self._marks_only() and self._target_size_pt() is None:
             # Same guard as the preview, checked before the save dialog rather
             # than after: asking where to save an operation that is about to
@@ -1120,30 +1253,6 @@ class CropResizePanel(BasePanel):
         pdf = pikepdf.open(src_path)
         n_changed = 0
 
-        def _apply_ctm(pg, m, clip):
-            """Move the page, and drop whatever sat outside the page on screen.
-
-            Acrobat's crop only sets the CropBox. The rest of the old page is
-            still drawn, just hidden. A plain matrix then moves that drawing
-            with everything else, so growing the sheet — a format larger than
-            the crop, an added margin, a scale that does not fill the page —
-            puts the hidden part back where the new paper is. The rectangle
-            is in the content's own coordinates and inside the same q/Q as the
-            matrix, so the clip travels with the drawing instead of staying
-            at the old page position.
-            """
-            contents = pg.get("/Contents")
-            if contents is None: return
-            old = (b" ".join(bytes(s.read_bytes()) for s in contents)
-                   if isinstance(contents, pikepdf.Array)
-                   else bytes(contents.read_bytes()))
-            x0, y0, x1, y1 = clip
-            hdr = b"q\n"
-            if m != (1.0, 0.0, 0.0, 1.0, 0.0, 0.0):
-                hdr += ("%.6f %.6f %.6f %.6f %.4f %.4f cm\n" % m).encode()
-            hdr += ("%.4f %.4f %.4f %.4f re W n\n" % (x0, y0, x1 - x0, y1 - y0)).encode()
-            pg["/Contents"] = pikepdf.Stream(pdf, hdr + old + b"\nQ")
-
         for i, page in enumerate(pdf.pages):
             if i not in target_origs: continue
             # Measure the page the way the preview draws it: the visible box
@@ -1178,22 +1287,31 @@ class CropResizePanel(BasePanel):
             else:
                 # Nur Rahmen verschieben, Inhalt bleibt
                 C = (1.0, 0.0, 0.0, 1.0, -l_pt, -b_pt)
-            _apply_ctm(page, _mat_mul(R, C), box)
-
-            page.mediabox = pikepdf.Array([pikepdf.Real(0),pikepdf.Real(0),
-                                         pikepdf.Real(new_w),pikepdf.Real(new_h)])
-            # The rotation and the old boxes are now baked into the content —
-            # leaving them behind used to hand every later tool (N-Up above all)
-            # a page whose declared boxes no longer matched its content, which is
-            # what pushed the content off-centre there. /CropBox and /Rotate are
-            # inheritable, so they must be overwritten rather than deleted.
-            page.obj["/CropBox"] = pikepdf.Array([pikepdf.Real(0), pikepdf.Real(0),
-                                               pikepdf.Real(new_w), pikepdf.Real(new_h)])
-            page.obj["/Rotate"]  = 0
-            for key in ("/TrimBox", "/BleedBox", "/ArtBox"):
-                if key in page.obj: del page.obj[key]
+            apply_visible_transform(page, pdf, _mat_mul(R, C), box, new_w, new_h)
             n_changed += 1
 
         pdf.save(out)
         self.open_result(out, os.path.basename(out))
         return tr('{p0} Seite(n) bearbeitet.').format(p0=n_changed)
+
+    def _run_press_layout(self, src_path):
+        settings = self._press_settings()
+        if settings is None:
+            raise ValueError(tr("Zuerst das Beschnittrechteck abschließen."))
+        positions = None if self.apply_all.isChecked() else frozenset(
+            pos for pos, _ in self._get_target_pages())
+        if positions == frozenset():
+            raise ValueError(tr("Keine Seiten ausgewaehlt."))
+        margins = tuple(mm * MM_TO_PT for mm in self._margins_mm())
+        pending = getattr(self, "_pending_target", None)
+        target = pending or ("size", self._format_margins())
+        out = self.save_pdf("PDF speichern als")
+        if not out:
+            raise ValueError(tr("Kein Ausgabepfad."))
+
+        def done(count):
+            self.open_result(out, os.path.basename(out))
+            self.log.log(tr('{p0} Seite(n) bearbeitet.').format(p0=count))
+
+        self.run_async(lambda report: write_press_boxes(
+            src_path, out, positions, margins, target, settings, report), done)

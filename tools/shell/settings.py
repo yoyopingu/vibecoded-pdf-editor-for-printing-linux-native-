@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
                              QSpinBox, QFormLayout, QLineEdit, QListWidget,
                              QListWidgetItem)
 from PyQt6.QtCore import QSettings, Qt, pyqtSignal
+from tools.app_state import AppState
 from tools.i18n import tr
 
 
@@ -211,6 +212,9 @@ class AppearanceDialog(QDialog):
         theme_row.addWidget(self._light_rb)
         theme_row.addStretch()
         outer.addLayout(theme_row)
+        self._page_boxes = QCheckBox(tr("PDF-Seitenrahmen in der Dokumentansicht anzeigen"))
+        self._page_boxes.setChecked(AppState.get().show_page_boxes())
+        outer.addWidget(self._page_boxes)
 
         outer.addStretch()
         cancel = _dlg_buttons(outer, self._save)
@@ -221,6 +225,7 @@ class AppearanceDialog(QDialog):
         new_theme = "light" if self._light_rb.isChecked() else "dark"
         changed = (new_theme != s.theme())
         s.set_theme(new_theme)
+        AppState.get().set_show_page_boxes(self._page_boxes.isChecked())
         if changed:
             self.theme_changed.emit(new_theme)
         self.accept()

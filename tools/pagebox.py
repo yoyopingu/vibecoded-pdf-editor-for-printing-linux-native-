@@ -124,6 +124,39 @@ def _display_matrix(box, rot):
     return (1.0, 0.0, 0.0, 1.0, -x0, -y0)
 
 
+def transform_rect(rect, matrix):
+    """Bounds of a rectangle after a PDF affine transform."""
+    x0, y0, x1, y1 = rect
+    a, b, c, d, e, f = matrix
+    points = [(a*x + c*y + e, b*x + d*y + f)
+              for x, y in ((x0, y0), (x0, y1), (x1, y0), (x1, y1))]
+    xs, ys = zip(*points)
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+PAGE_BOX_NAMES = ("MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox")
+
+
+def read_display_boxes(path, index, extra_rotation=0):
+    """Read declared boxes in visible page coordinates without rendering."""
+    import pikepdf
+    with pikepdf.open(path) as pdf:
+        page = pdf.pages[index]
+        visible = _visible_box(page)
+        matrix = _display_matrix(visible, _inherited_rotate(page) + extra_rotation)
+        boxes = {"MediaBox": _box_rect(page.mediabox), "CropBox": visible}
+        for name in PAGE_BOX_NAMES[2:]:
+            value = page.obj.get("/" + name)
+            try:
+                if value is not None and len(value) == 4:
+                    boxes[name] = _box_rect(value)
+            except (TypeError, ValueError):
+                continue
+        x0, y0, x1, y1 = transform_rect(visible, matrix)
+        return x1 - x0, y1 - y0, {
+            name: transform_rect(rect, matrix) for name, rect in boxes.items()}
+
+
 def add_turned_page(writer, page, rotation):
     """Add `page` to a pypdf writer, turned by `rotation` degrees clockwise.
 

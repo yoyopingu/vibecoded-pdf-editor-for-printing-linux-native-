@@ -40,8 +40,12 @@ def _crop_marks_content_stream(rects, length=7.0, gap=2.0):
     """Build a PDF content stream (bytes) that strokes crop marks for `rects`
     as thin black lines. Appended to a page via `page.contents_add(Stream(...))`.
     Used by both N-Up and the Crop tool so the marks are identical everywhere."""
+    return _crop_mark_stream(_crop_mark_segments(rects, length, gap))
+
+
+def _crop_mark_stream(segments):
     ops = ["q", "0 0 0 RG", "0.5 w"]
-    for (a, b, c, d) in _crop_mark_segments(rects, length, gap):
+    for (a, b, c, d) in segments:
         ops.append(f"{a:.2f} {b:.2f} m {c:.2f} {d:.2f} l S")
     ops.append("Q")
     return ("\n".join(ops)).encode("latin-1")

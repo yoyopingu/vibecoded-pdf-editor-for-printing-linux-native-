@@ -1,0 +1,177 @@
+"""Shared geometry for the Scale/Crop press sheet preview and writer."""
+from dataclasses import dataclass
+import os
+import tempfile
+
+import pikepdf
+
+from tools.i18n import tr
+from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_inv, _mat_mul,
+                           _visible_box, _visible_size, apply_visible_transform,
+                           transform_rect)
+from tools.panels._cropmarks import _crop_mark_stream
+
+
+@dataclass(frozen=True)
+class PressBoxes:
+    bleed: tuple
+    trim: tuple
+    placement: str
+    offset: tuple
+    marks: bool
+    trim_size: tuple = None
+
+    def layout(self, width, height, source_width, source_height, margins=(0, 0, 0, 0)):
+        sheet = (0, 0, width, height)
+        bleed = _inset(sheet, self.bleed)
+        trim = _inset(bleed, self.trim)
+        if min(bleed[2] - bleed[0], bleed[3] - bleed[1]) < 1:
+            raise ValueError(tr("Die BleedBox passt nicht in die CropBox."))
+        if self.trim_size is not None:
+            tw, th = self.trim_size
+            x = (bleed[0] + bleed[2] - tw) / 2
+            y = (bleed[1] + bleed[3] - th) / 2
+            trim = (x, y, x + tw, y + th)
+        if (min(trim[2] - trim[0], trim[3] - trim[1]) < 1
+                or any(delta < -0.001 for delta in (
+                    trim[0] - bleed[0], trim[1] - bleed[1],
+                    bleed[2] - trim[2], bleed[3] - trim[3]))):
+            raise ValueError(tr("Die TrimBox passt nicht in die BleedBox."))
+
+        sx = (bleed[2] - bleed[0]) / source_width
+        sy = (bleed[3] - bleed[1]) / source_height
+        if self.placement == "fit":
+            sx = sy = min(sx, sy)
+        elif self.placement == "fill":
+            sx = sy = max(sx, sy)
+        elif self.placement == "actual":
+            sx = sy = 1.0
+        dx = (bleed[0] + bleed[2] - source_width * sx) / 2 + self.offset[0]
+        dy = (bleed[1] + bleed[3] - source_height * sy) / 2 - self.offset[1]
+        if self.placement == "actual":
+            # At 100% a hand-drawn CropBox must keep its source position.
+            # The symmetric part of the margins only changes sheet size.
+            top, bottom, left, right = margins
+            dx += (right - left) / 2
+            dy += (top - bottom) / 2
+        matrix = (sx, 0, 0, sy, dx, dy)
+
+        segments = []
+        if self.marks:
+            # Align to trim but put the entire stroke in the slug, outside
+            # bleed. Shorten it on tight stock and retain a stroke-width inset.
+            for tx, bx, sign in ((trim[0], bleed[0], -1), (trim[2], bleed[2], 1)):
+                for ty, by, vertical in ((trim[1], bleed[1], -1), (trim[3], bleed[3], 1)):
+                    x = _mark_span(bx, width, sign)
+                    y = _mark_span(by, height, vertical)
+                    segments.extend(((x[0], ty, x[1], ty), (tx, y[0], tx, y[1])))
+        return bleed, trim, matrix, segments
+
+
+def _inset(box, edges):
+    left, top, right, bottom = edges
+    return box[0] + left, box[1] + bottom, box[2] - right, box[3] - top
+
+
+def _mark_span(edge, extent, direction):
+    start = edge + direction * 2
+    limit = 0.3 if direction < 0 else extent - 0.3
+    length = min(7, (limit - start) * direction)
+    if length < 1:
+        raise ValueError(tr("Für Schnittmarken ist auf allen Seiten Platz außerhalb der BleedBox nötig."))
+    return start, start + direction * length
+
+
+def _bake_print_appearances(pdf, selected):
+    """Put printable stamps/form values through the same transform as ink.
+
+    QPDF flattens at document scope. Temporarily detach unselected pages'
+    annotations and restore their original form catalog so they stay editable.
+    """
+    untouched = []
+    has_target_annotations = False
+    for index, page in enumerate(pdf.pages):
+        annots = page.obj.get("/Annots")
+        if not annots:
+            continue
+        if selected is None or index in selected:
+            has_target_annotations = True
+        else:
+            untouched.append((page, annots))
+    if not has_target_annotations:
+        return
+    acroform = pdf.Root.get("/AcroForm")
+    if acroform is not None:
+        pdf.generate_appearance_streams()
+    for page, _ in untouched:
+        del page.obj["/Annots"]
+    pdf.flatten_annotations("print")
+    for page, annots in untouched:
+        page.obj["/Annots"] = annots
+    if untouched and acroform is not None:
+        # A field may have widgets on multiple pages. Keep the parent if it
+        # still has a widget, and drop baked widget entries from its kids.
+        widgets = {a.objgen for _, annots in untouched for a in annots
+                   if str(a.get("/Subtype")) == "/Widget"}
+
+        def remaining(field):
+            kids = field.get("/Kids")
+            if kids is not None:
+                children = [kid for kid in kids if remaining(kid)]
+                field["/Kids"] = pikepdf.Array(children)
+                return bool(children)
+            return field.objgen in widgets
+
+        acroform["/Fields"] = pikepdf.Array(
+            [field for field in acroform.get("/Fields", []) if remaining(field)])
+        pdf.Root["/AcroForm"] = acroform
+
+
+def write_press_boxes(src, out, positions, margins, target, settings, report):
+    changed = 0
+    directory = os.path.dirname(os.path.abspath(out))
+    with tempfile.TemporaryDirectory(prefix=".copyshop-boxes-", dir=directory) as stage:
+        staged = os.path.join(stage, "layout.pdf")
+        with pikepdf.open(src) as pdf:
+            report.check()
+            _bake_print_appearances(pdf, positions)
+            for index, page in enumerate(pdf.pages):
+                report.check()
+                if positions is not None and index not in positions:
+                    continue
+                pw, ph = _visible_size(page)
+                top, bottom, left, right = margins
+                kind, value = target
+                if kind == "percent":
+                    width, height = pw * value, ph * value
+                else:
+                    width, height = value or (pw - left - right, ph - top - bottom)
+                if width < 1 or height < 1:
+                    raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
+                centered = kind == "percent" or value is not None
+                bleed, trim, placement, marks = settings.layout(
+                    width, height, pw, ph, (0, 0, 0, 0) if centered else margins)
+                visible = _visible_box(page)
+                display = _display_matrix(visible, _inherited_rotate(page))
+                matrix = _mat_mul(display, placement)
+                source_bleed = transform_rect(bleed, _mat_inv(matrix))
+                # Clip in original page coordinates, before the move/scale,
+                # to both the source CropBox and the new BleedBox.
+                clip = (max(visible[0], source_bleed[0]), max(visible[1], source_bleed[1]),
+                        min(visible[2], source_bleed[2]), min(visible[3], source_bleed[3]))
+                clip = (clip[0], clip[1], max(clip[0], clip[2]), max(clip[1], clip[3]))
+                apply_visible_transform(page, pdf, matrix, clip, width, height)
+                # The new sheet is measured in points, regardless of the
+                # original page's user-space unit.
+                if "/UserUnit" in page.obj:
+                    del page.obj["/UserUnit"]
+                page.obj["/BleedBox"] = pikepdf.Array(bleed)
+                page.obj["/TrimBox"] = pikepdf.Array(trim)
+                if marks:
+                    page.contents_add(pdf.make_stream(_crop_mark_stream(marks)))
+                changed += 1
+            report.check()
+            pdf.save(staged)
+        report.check()
+        os.replace(staged, out)
+    return changed

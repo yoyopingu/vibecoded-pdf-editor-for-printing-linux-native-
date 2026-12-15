@@ -39,6 +39,26 @@ def tr(text: str) -> str:
 
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
+    "PDF-Seitenrahmen in der Dokumentansicht anzeigen": "Show PDF page boxes in the document view",
+    "Drucklayout mit BleedBox und TrimBox": "Print layout with BleedBox and TrimBox",
+    "CropBox – Papierformat": "CropBox – Paper size",
+    "BleedBox – Motiv und Beschnitt": "BleedBox – Artwork and bleed",
+    "TrimBox – Endformat": "TrimBox – Finished size",
+    "Proportional einpassen": "Fit proportionally",
+    "Proportional füllen und zuschneiden": "Fill and crop proportionally",
+    "Breite und Höhe getrennt skalieren": "Scale width and height independently",
+    "Originalgröße, auf BleedBox zuschneiden": "Actual size, crop to BleedBox",
+    "Motiv": "Artwork",
+    "Versatz rechts": "Offset right",
+    "Versatz unten": "Offset down",
+    "Schnittmarken außerhalb der BleedBox": "Cut marks outside the BleedBox",
+    "Die BleedBox passt nicht in die CropBox.": "The BleedBox does not fit inside the CropBox.",
+    "Die TrimBox passt nicht in die BleedBox.": "The TrimBox does not fit inside the BleedBox.",
+    "Für Schnittmarken ist auf allen Seiten Platz außerhalb der BleedBox nötig.":
+        "Cut marks need space on every side of the BleedBox.",
+    "Zuerst das Beschnittrechteck abschließen.": "Finish drawing the crop rectangle first.",
+    "Abstände zur CropBox": "Insets from CropBox",
+    "Abstände zur BleedBox": "Insets from BleedBox",
     "Datei exportieren": "Export File",
     "Exportieren…": "Export…",
     "Ausgabeformat": "Output format",

@@ -63,11 +63,9 @@ MIN_PRESS_DPI = 300
 def page_bleed(path):
     """(pages measured, bleed in mm per page, pages with no TrimBox).
 
-    The bleed is the smallest gap between the TrimBox and the edge of the
-    visible page — the amount of image that runs past the cut. Measured off
-    the visible box rather than the raw MediaBox for the same reason the crop
-    and N-Up tools do: a CropBox or a /Rotate otherwise takes the millimetres
-    off the wrong edges.
+    Measure from the TrimBox to the declared BleedBox, clipped to the
+    visible sheet. The slug outside BleedBox can carry marks, so counting it
+    as bleed would pass a job whose artwork stops right at the cut.
     """
     import pikepdf
     bleeds, untrimmed, measured = [], [], 0
@@ -82,6 +80,10 @@ def page_bleed(path):
             x0, y0, x1, y1 = _visible_box(page)
             try:
                 t = [float(v) for v in page.obj["/TrimBox"]]
+                if "/BleedBox" in page.obj:
+                    bx0, by0, bx1, by1 = map(float, page.obj["/BleedBox"])
+                    x0, y0 = max(x0, min(bx0, bx1)), max(y0, min(by0, by1))
+                    x1, y1 = min(x1, max(bx0, bx1)), min(y1, max(by0, by1))
             except (TypeError, ValueError):
                 logging.debug("unreadable TrimBox on page %d of %s", i + 1, path)
                 untrimmed.append(i + 1)

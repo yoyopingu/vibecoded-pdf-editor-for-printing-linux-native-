@@ -160,7 +160,7 @@ def test_a_profile_path_cannot_break_out_of_the_postscript_prologue():
 
 
 def _bleed_fixture():
-    """A page with 3 mm of bleed: TrimBox inset 8.5 pt inside the MediaBox.
+    """A page with 3 mm of bleed and a distinct 2 pt slug outside BleedBox.
 
     What an InDesign print export looks like, and the geometry the guillotine
     is set from.
@@ -171,8 +171,8 @@ def _bleed_fixture():
     with pikepdf.open(FX["color"]) as pdf:
         for page in pdf.pages:
             m = [float(x) for x in page.obj["/MediaBox"]]
-            page.obj["/TrimBox"] = Array([m[0] + 8.5, m[1] + 8.5,
-                                          m[2] - 8.5, m[3] - 8.5])
+            page.obj["/TrimBox"] = Array([m[0] + 10.5, m[1] + 10.5,
+                                          m[2] - 10.5, m[3] - 10.5])
             page.obj["/BleedBox"] = Array([m[0] + 2.0, m[1] + 2.0,
                                            m[2] - 2.0, m[3] - 2.0])
         pdf.save(path)

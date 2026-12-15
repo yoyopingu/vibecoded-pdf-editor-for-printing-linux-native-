@@ -6,12 +6,13 @@ boxes that come back with a render, the drag that picks a range out of them, and
 the copy.
 """
 from PyQt6.QtWidgets import QWidget, QApplication, QMenu, QSizePolicy
-from PyQt6.QtCore import Qt, QRect, QPointF, pyqtSignal
+from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen, QKeySequence, QBrush, QCursor, QFont, QFontMetricsF
 from tools.i18n import tr
 from tools.page_numbering import number_label, number_position
 from tools.theme import PAPER, _TV
 from tools.render.placeholder import paint_page_number
+from tools.viewer.box_overlay import paint_boxes
 from tools.viewer.rulers import GUIDE_COLOUR
 
 
@@ -36,6 +37,7 @@ class PdfPageCanvas(QWidget):
         self._offset_x   = 0
         self._offset_y   = 0
         self._page_rect  = None   # sheet outline when the pixmap is a region
+        self._page_boxes = None
         self._placeholder_page = None
         self._number_overlay = None
         # Guides, in this widget's pixels. The view owns them in page
@@ -140,6 +142,27 @@ class PdfPageCanvas(QWidget):
         self._chars  = []
         self._sel_start = self._sel_end = -1
         self.update()
+
+    def set_page_boxes(self, boxes):
+        if boxes != self._page_boxes:
+            self._page_boxes = boxes
+            self.update()
+
+    def _paint_page_boxes(self, painter):
+        if self._page_boxes is None:
+            return
+        rect = self._page_rect
+        if rect is None and self._pixmap is not None:
+            rect = (self._offset_x, self._offset_y, self._pixmap.width(), self._pixmap.height())
+        if rect is not None:
+            width, height, boxes = self._page_boxes
+            # The viewer displays the CropBox. Outlines outside it cannot be
+            # seen here. Scale/Crop can create a larger sheet to expose them.
+            sheet = QRectF(*rect)
+            painter.save()
+            painter.setClipRect(sheet)
+            paint_boxes(painter, sheet, width, height, boxes, labels=True)
+            painter.restore()
 
     def set_number_overlay(self, spec, page_index, total, page_size):
         """Preview a stamp over the source pixels without rerendering the PDF."""
@@ -304,6 +327,7 @@ class PdfPageCanvas(QWidget):
                 paint_page_number(p, QRect(int(rx), int(ry), int(rw), int(rh)),
                                   self._placeholder_page)
             self._paint_number_overlay(p)
+            self._paint_page_boxes(p)
             self._paint_guides(p)
             p.end()
             return
@@ -324,6 +348,7 @@ class PdfPageCanvas(QWidget):
                        self._pixmap.width() - 1, self._pixmap.height() - 1)
 
         self._paint_number_overlay(p)
+        self._paint_page_boxes(p)
 
         # Auswahl-Highlights
         if self._sel_start >= 0 and self._sel_end >= 0 and self._chars:
