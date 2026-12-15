@@ -334,7 +334,7 @@ cut marks print. The coloured guides stay on screen.
 
 You can also set each box by entering individual edge distances. In print
 layouts, printable form values and stamps become part of the artwork on
-processed pages. **Only add crop marks** keeps the original page dimensions.
+processed pages.
 
 ### Crop with the mouse
 

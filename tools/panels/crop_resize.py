@@ -19,7 +19,6 @@ from tools.i18n import tr
 from tools.pagebox import is_quarter_turned, transform_rect
 from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, PreviewPageBar
 from tools.panels._crop_controls import BoxSection, Insets, field_pair, measurement
-from tools.panels._cropmarks import _crop_mark_segments
 from tools.panels._press_boxes import PressBoxes, sheet_margins, write_press_boxes
 from tools.render.placeholder import paint_page_number
 from tools.render.region import cached_page_size_pt, page_size_pt
@@ -206,11 +205,6 @@ class CropResizePanel(BasePanel):
                                              self._preview_index + direction)))
 
     def build_ui(self, layout):
-        self.fmt_action = QComboBox()
-        self.fmt_action.addItems([tr("Seitenlayout"), tr("Nur Schnittmarken setzen")])
-        self.fmt_action.setAccessibleName(tr("Vorgang"))
-        layout.addWidget(self.fmt_action)
-
         self.sheet = BoxSection(tr("Papierformat"), "CropBox")
         self.bleed = BoxSection(tr("Motiv und Anschnitt"), "BleedBox")
         self.trim = BoxSection(tr("Endformat"), "TrimBox")
@@ -224,7 +218,7 @@ class CropResizePanel(BasePanel):
         self._build_sheet_controls()
         self._build_artwork_controls()
         self._build_trim_controls()
-        for selector in (self._sheet_format, self._marks_format, self._trim_format):
+        for selector in (self._sheet_format, self._trim_format):
             selector.landscape.hide()
             # Leave room for four-digit stock sizes and the unit at 340 px.
             for field in (selector.width_mm, selector.height_mm):
@@ -242,9 +236,7 @@ class CropResizePanel(BasePanel):
         self._scope.addStretch()
         self._scope.addWidget(self._sel_info)
 
-        self.fmt_action.currentIndexChanged.connect(self._action_changed)
         self._sheet_format.changed.connect(self._apply_format)
-        self._marks_format.changed.connect(self._apply_format)
         self.scale_pct.valueChanged.connect(self._on_pct_edited)
         self._crop_edges.changed.connect(self._manual_margin_edited)
         self.draw_crop.toggled.connect(self._toggle_draw_crop)
@@ -264,10 +256,7 @@ class CropResizePanel(BasePanel):
 
     def _build_sheet_controls(self):
         self._sheet_format = PaperFormatSelector(before=[tr("Wie Vorlage")])
-        self._marks_format = PaperFormatSelector(before=[tr("Format wählen …")])
         self.sheet.form.addWidget(self._sheet_format)
-        self.sheet.form.addWidget(self._marks_format)
-        self._marks_format.hide()
         self.scale_pct = measurement(tr("Seitengröße"), 5, 400)
         self.scale_pct.setDecimals(1)
         self.scale_pct.setSuffix(" %")
@@ -373,33 +362,6 @@ class CropResizePanel(BasePanel):
     def _sheet_toggled(self, expanded):
         if not expanded:
             self.draw_crop.setChecked(False)
-
-    def _action_changed(self):
-        marks_only = self._marks_only()
-        title = tr("Endformat") if marks_only else tr("Papierformat")
-        self.sheet.caption.setText(title)
-        self.sheet.tag.setText(tr("Schnittmarken") if marks_only else "CropBox")
-        self.sheet.button.setAccessibleName(f"{title} · {self.sheet.tag.text()}")
-        self.sheet.button.setChecked(True)
-        self._marks_format.setVisible(marks_only)
-        for widget in (self._sheet_format, self.bleed, self.trim, self._scale_row,
-                       self._crop_edges, self._crop_hint, self.draw_crop):
-            widget.setVisible(not marks_only)
-        self.draw_crop.setChecked(False)
-        if marks_only:
-            self._cancel_geometry_read()
-            # Preserve the shortcut of choosing a format first, then switching
-            # to marks only. Keep subsequent changes local to each operation.
-            source = self._sheet_format
-            if (self._marks_format.target_size_pt() is None
-                    and source.target_size_pt() is not None):
-                with QSignalBlocker(self._marks_format):
-                    self._marks_format.set_custom_size(
-                        source.width_mm.value(), source.height_mm.value())
-                    self._marks_format.landscape.setChecked(source.landscape.isChecked())
-                    self._marks_format.combo.setCurrentIndex(source.combo.currentIndex())
-                self._marks_format.landscape.show()
-        self._update_preview()
 
     def _placement_changed(self):
         mode = self._placement.currentData()
@@ -586,8 +548,8 @@ class CropResizePanel(BasePanel):
 
     def _crop_settings(self):
         return dict(margins=self._margins_mm(), equal=self.sync_cb.isChecked(),
-                    format=self.fmt.combo.currentIndex(),
-                    action=self.fmt_action.currentIndex(), percent=self.scale_pct.value(),
+                    format=self._sheet_format.combo.currentIndex(),
+                    percent=self.scale_pct.value(),
                     placement=self._placement.currentIndex(),
                     target=self._sheet_target)
 
@@ -595,9 +557,8 @@ class CropResizePanel(BasePanel):
         # Block all related signals: undo must restore a single coherent state,
         # without equal margins or a late format read overwriting the rectangle.
         self._cancel_geometry_read()
-        self.fmt_action.setCurrentIndex(state['action'])
         controls = [self.ct, self.cb2, self.cl2, self.cr, self.sync_cb,
-                    self.fmt.combo, self.scale_pct,
+                    self._sheet_format.combo, self.scale_pct,
                     self._placement]
         blocked = [control.blockSignals(True) for control in controls]
         try:
@@ -605,7 +566,7 @@ class CropResizePanel(BasePanel):
                 field.setMaximum(max(field.maximum(), mm))
                 field.setValue(mm)
             self.sync_cb.setChecked(state['equal'])
-            self.fmt.combo.setCurrentIndex(state['format'])
+            self._sheet_format.combo.setCurrentIndex(state['format'])
             self.scale_pct.setValue(state['percent'])
             self._placement.setCurrentIndex(state['placement'])
             self._sheet_target = state['target']
@@ -613,8 +574,8 @@ class CropResizePanel(BasePanel):
             for control, was_blocked in zip(controls, blocked):
                 control.blockSignals(was_blocked)
         self._crop_edges.sync_fields()
-        self.fmt._sync_custom_row()
-        self.fmt.landscape.setVisible(self._target_size_pt() is not None)
+        self._sheet_format._sync_custom_row()
+        self._sheet_format.landscape.setVisible(self._target_size_pt() is not None)
         self._placement_changed()
         self._cancel_crop_drag()
         self.draw_crop.setChecked(False)
@@ -688,8 +649,7 @@ class CropResizePanel(BasePanel):
         self._sheet_target = ("size", None)
         self._crop_undo.clear()
         self.draw_crop.setChecked(False)
-        self.fmt_action.setCurrentIndex(0)
-        for selector in (self._sheet_format, self._marks_format, self._trim_format):
+        for selector in (self._sheet_format, self._trim_format):
             with QSignalBlocker(selector):
                 selector.reset()
                 selector.landscape.setChecked(False)
@@ -713,24 +673,14 @@ class CropResizePanel(BasePanel):
         self._apply_format()
         self.log.clear_log()
 
-    def _marks_only(self):
-        return self.fmt_action.currentIndex() == 1
-
-    @property
-    def fmt(self):
-        return self._marks_format if self._marks_only() else self._sheet_format
-
     def _target_size_pt(self):
         """Chosen target size (w_pt, h_pt), or None for the source size."""
-        return self.fmt.target_size_pt()
+        return self._sheet_format.target_size_pt()
 
     def _apply_format(self):
-        """React to Format / custom-size / action changes."""
+        """React to Format / custom-size changes."""
         size = self._target_size_pt()
-        self.fmt.landscape.setVisible(size is not None)
-        if self._marks_only():
-            self._update_preview()
-            return
+        self._sheet_format.landscape.setVisible(size is not None)
         self.sync_cb.setChecked(False)
         if size is None:
             self._sheet_target = ("size", None)
@@ -828,12 +778,10 @@ class CropResizePanel(BasePanel):
         signals blocked, so they never reach this handler; only a genuine
         user edit does.
         """
-        if self._marks_only():
-            return
         self._cancel_geometry_read()
         self._sheet_target = ("percent", val / 100)
-        self.fmt.reset()
-        self.fmt.landscape.hide()
+        self._sheet_format.reset()
+        self._sheet_format.landscape.hide()
         self.sync_cb.setChecked(False)
         self._placement.setCurrentIndex(self._placement.findData("fit"))
         self._update_preview()
@@ -845,7 +793,7 @@ class CropResizePanel(BasePanel):
         crop has no single exact percentage. Runs after every preview render,
         signals blocked so it never re-triggers _on_pct_edited.
         """
-        if self._marks_only() or pw <= 0 or ph <= 0:
+        if pw <= 0 or ph <= 0:
             return
         pct = 100.0 * ((new_w * new_h) / (pw * ph)) ** 0.5
         blocked = self.scale_pct.blockSignals(True)
@@ -860,8 +808,8 @@ class CropResizePanel(BasePanel):
         # read. Its callback must not overwrite what the operator just typed.
         self._sheet_target = ("size", None)
         self._cancel_geometry_read()
-        self.fmt.reset()
-        self.fmt.landscape.hide()
+        self._sheet_format.reset()
+        self._sheet_format.landscape.hide()
         self._update_preview()
 
     def _cancel_geometry_read(self):
@@ -873,8 +821,6 @@ class CropResizePanel(BasePanel):
         self._geometry_job = None
 
     def _effective_margins_pt(self, pw, ph):
-        if self._marks_only():
-            return (0, 0, 0, 0)
         return sheet_margins(pw, ph, self._sheet_target,
                              tuple(mm * MM_TO_PT for mm in self._margins_mm()))
 
@@ -1036,16 +982,6 @@ class CropResizePanel(BasePanel):
         else:
             self._sel_info.setText(f"{tr('Seite')} {page_idx + 1}")
 
-        if not drawing and self._marks_only() and self._target_size_pt() is None:
-            # "Nur Schnittmarken setzen" needs a size to centre the marks on —
-            # picking the mode is not enough on its own. Silently falling
-            # through to source size (no format, zero margins) used to run the
-            # ordinary crop branch instead, at zero margins, and report
-            # success on a file that was really just copied unchanged: no
-            # marks, no error, nothing to say something was still needed.
-            self.sheet.size_label.setText("—")
-            return None, tr("Bitte zuerst ein Format waehlen.")
-
         source = self._preview_source(pdf_path, page_idx)
         size = self._known_preview_size(source)
         if size[0] <= 0 or size[1] <= 0:
@@ -1071,10 +1007,9 @@ class CropResizePanel(BasePanel):
             for section in self.sections:
                 section.size_label.setText("—")
             return None, tr("Ränder zu groß — von der Seite bleibt nichts übrig.")
+        press = None
         if not drawing:
             self._sync_pct_display(new_w, new_h, pw, ph)
-        press = None
-        if not drawing and not self._marks_only():
             if self._sheet_target[1] is not None:
                 self._display_margins((t_pt, b_pt, l_pt, r_pt))
             self.sheet.set_size(new_w, new_h)
@@ -1087,8 +1022,6 @@ class CropResizePanel(BasePanel):
                 return None, str(exc)
             for section, box in zip((self.bleed, self.trim), press[:2]):
                 section.set_size(box[2] - box[0], box[3] - box[1])
-        elif not drawing:
-            self.sheet.set_size(*self._target_size_pt())
         fit = min(avail_w / new_w, avail_h / new_h)
         cs = self._pane.page_scale(fit, zoom)
         cw_px = max(1, int(new_w * cs))
@@ -1131,15 +1064,7 @@ class CropResizePanel(BasePanel):
 
     def _render_sheet(self, image, pw, ph, width, height, px_w, px_h, press, sharp):
         sheet = (0, 0, width, height)
-        if press is None:
-            # Marks-only jobs stamp a centered target on the original sheet.
-            tw, th = self._target_size_pt()
-            x, y = (width - tw) / 2, (height - th) / 2
-            marks = _crop_mark_segments([(x, y, x + tw, y + th)])
-            bleed, trim = sheet, sheet
-            placement = (1, 0, 0, 1, 0, 0)
-        else:
-            bleed, trim, placement, marks = press
+        bleed, trim, placement, marks = press
         result = QPixmap(px_w, px_h)
         result.fill(QColor(PAPER))
         painter = QPainter(result)
@@ -1157,22 +1082,19 @@ class CropResizePanel(BasePanel):
         for x0, y0, x1, y1 in marks:
             painter.drawLine(QPointF(x0 * sx, (height - y0) * sy),
                              QPointF(x1 * sx, (height - y1) * sy))
-        if press is None:
-            info = f"✂ {tw / MM_TO_PT:.1f} × {th / MM_TO_PT:.1f} mm"
+        boxes = {"CropBox": sheet, "BleedBox": bleed, "TrimBox": trim}
+        if sheet == bleed == trim:
+            painter.setPen(QPen(QColor(_TV['acc']), 2))
+            painter.drawRect(screen(sheet).adjusted(1, 1, -1, -1))
+            info = f"{width / MM_TO_PT:.1f} × {height / MM_TO_PT:.1f} mm"
+            if abs(width - pw) > .01 or abs(height - ph) > .01:
+                info = f"{pw / MM_TO_PT:.1f} × {ph / MM_TO_PT:.1f} mm  →  {info}"
         else:
-            boxes = {"CropBox": sheet, "BleedBox": bleed, "TrimBox": trim}
-            if sheet == bleed == trim:
-                painter.setPen(QPen(QColor(_TV['acc']), 2))
-                painter.drawRect(screen(sheet).adjusted(1, 1, -1, -1))
-                info = f"{width / MM_TO_PT:.1f} × {height / MM_TO_PT:.1f} mm"
-                if abs(width - pw) > .01 or abs(height - ph) > .01:
-                    info = f"{pw / MM_TO_PT:.1f} × {ph / MM_TO_PT:.1f} mm  →  {info}"
-            else:
-                paint_boxes(painter, screen(sheet), width, height, boxes)
-                info = "  ·  ".join(
-                    f"{name} {(box[2] - box[0])/MM_TO_PT:.1f} × "
-                    f"{(box[3] - box[1])/MM_TO_PT:.1f} mm"
-                    for name, box in boxes.items())
+            paint_boxes(painter, screen(sheet), width, height, boxes)
+            info = "  ·  ".join(
+                f"{name} {(box[2] - box[0])/MM_TO_PT:.1f} × "
+                f"{(box[3] - box[1])/MM_TO_PT:.1f} mm"
+                for name, box in boxes.items())
         painter.end()
         return result, info if sharp else f"{info}  ·  {tr('rendert …')}"
 
@@ -1180,32 +1102,20 @@ class CropResizePanel(BasePanel):
         src_path = self.require_pdf()
         if self.draw_crop.isChecked():
             raise ValueError(tr("Zuerst das Beschnittrechteck abschließen."))
-        if self._marks_only() and self._target_size_pt() is None:
-            raise ValueError(tr(
-                "Bitte zuerst ein Format waehlen, um Schnittmarken zu setzen."))
         positions = None if self.apply_all.isChecked() else frozenset(
             pos for pos, _ in self._get_target_pages())
         if positions is not None and not positions:
             raise ValueError(tr("Keine Seiten ausgewaehlt."))
         margins = tuple(mm * MM_TO_PT for mm in self._margins_mm())
-        if self._marks_only():
-            settings = None
-            target = ("size", self._target_size_pt())
-        else:
-            settings = self._press_settings()
-            target = self._sheet_target
+        settings = self._press_settings()
+        target = self._sheet_target
         out = self.save_pdf("PDF speichern als")
         if not out:
             raise ValueError(tr("Kein Ausgabepfad."))
 
         def done(count):
             self.open_result(out, os.path.basename(out))
-            if settings is None:
-                width, height = target[1]
-                self.log.log(tr("Schnittmarken auf {p0} Seite(n) gesetzt ({p1:.0f}×{p2:.0f} mm).")
-                             .format(p0=count, p1=width / MM_TO_PT, p2=height / MM_TO_PT))
-            else:
-                self.log.log(tr('{p0} Seite(n) bearbeitet.').format(p0=count))
+            self.log.log(tr('{p0} Seite(n) bearbeitet.').format(p0=count))
 
         self.run_async(lambda report: write_press_boxes(
             src_path, out, positions, margins, target, settings, report), done)

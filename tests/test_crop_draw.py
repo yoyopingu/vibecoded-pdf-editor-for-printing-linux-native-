@@ -213,7 +213,7 @@ def test_crop_undo_restores_format_fitting_and_clears_on_document_change():
         panel.draw_crop.setChecked(True)
         _ready(panel)
         panel.draw_crop.setChecked(False)
-        panel.fmt.set_format('A5  (148x210mm)')
+        panel._sheet_format.set_format('A5  (148x210mm)')
         panel._placement.setCurrentIndex(panel._placement.findData("fit"))
         assert _wait_for(lambda: panel._pending_target is None)
         before = panel._crop_settings()

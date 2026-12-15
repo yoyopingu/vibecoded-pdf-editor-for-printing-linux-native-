@@ -40,13 +40,10 @@ def tr(text: str) -> str:
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
     "PDF-Seitenrahmen in der Dokumentansicht anzeigen": "Show PDF page boxes in the document view",
-    "Seitenlayout": "Page layout",
-    "Vorgang": "Operation",
     "Papierformat": "Paper size",
     "Motiv und Anschnitt": "Artwork and bleed",
     "Endformat": "Finished size",
     "Wie Vorlage": "Original size",
-    "Format wählen …": "Choose a size…",
     "Eingabe skaliert jede Seite relativ zu ihrer Ausgangsgröße.": "Enter a percentage to resize each page relative to its original size.",
     "Seitengröße": "Page size",
     "Ränder": "Margins",
@@ -672,7 +669,6 @@ _EN: dict[str, str] = {
     "B": "W",
     "H": "H",
     "Auf Format zuschneiden / skalieren": "Crop / scale to format",
-    "Nur Schnittmarken setzen": "Only add crop marks",
     "  Felder laden": "  Load fields",
     "CMYK-Profil:": "CMYK profile:",
     "Benannte Profile nutzen die passende .icc-Datei aus ~/.local/share/copyshop_pdf_suite/icc/ — fehlt sie, wird generisch konvertiert.":
@@ -698,9 +694,6 @@ _EN: dict[str, str] = {
     "Abstände zu groß — kein Platz für Inhalt.": "Gaps too large — no room for content.",
     "Ränder zu groß — von der Seite bleibt nichts übrig.":
         "Margins too large — nothing left of the page.",
-    "Bitte zuerst ein Format waehlen.": "Please choose a format first.",
-    "Bitte zuerst ein Format waehlen, um Schnittmarken zu setzen.":
-        "Please choose a format first, to set crop marks.",
 
     # ── Static UI strings: menus, buttons, dialogs, merge/plugin panels ─────────
     "CopyShop PDF Suite": "CopyShop PDF Suite",
@@ -1294,7 +1287,6 @@ _EN: dict[str, str] = {
     "PDF aus {p0} Bildern erstellt": "PDF created from {p0} images",
     "{p0} Bilder exportiert": "{p0} images exported",
     "Seitenzahlen auf {p0} Seiten hinzugefuegt": "Page numbers added to {p0} pages",
-    "Schnittmarken auf {p0} Seite(n) gesetzt ({p1:.0f}×{p2:.0f} mm).": "Crop marks added to {p0} page(s) ({p1:.0f}×{p2:.0f} mm).",
     "Broschüre: {p0} Seiten auf {p1} Blattseiten.": "Booklet: {p0} pages on {p1} sheet sides.",
     "{p0}×{p1}-up: {p2} Seiten auf {p3} Bögen.": "{p0}×{p1}-up: {p2} pages on {p3} sheets.",
     "Fertig. {p0} Seiten auf {p1} Blatt ({p2}×{p3}).": "Done. {p0} pages on {p1} sheets ({p2}×{p3}).",

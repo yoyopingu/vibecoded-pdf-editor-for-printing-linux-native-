@@ -225,8 +225,7 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   excluding the slug used for marks. Document box overlays are screen-only.
   Keep sheet size, artwork placement and finished size in one layout. Resolve
   percentages per source page. A fixed trim with added bleed derives BleedBox
-  outwards, so hidden sheet insets must not also shrink it. Marks-only keeps
-  its own size and stamps the original visible page without resizing it.
+  outwards, so hidden sheet insets must not also shrink it.
 - Paper sizes come from `tools/paper.py`. No local size table.
 - N-Up crop marks follow each occupied page's placed visible rectangle after
   fitting/centering, using `_nup_page_rect` in preview and export. Grid cells
