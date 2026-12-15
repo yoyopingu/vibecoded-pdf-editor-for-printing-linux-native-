@@ -117,6 +117,21 @@ class ManagePanel(QWidget):
         self._interval_row.hide()
 
         self._section(options, tr("OPERATIONEN"))
+        rotation = QHBoxLayout()
+        self._rotate_buttons = []
+        for caption, description, degrees in (
+            ("↺ 90°", tr("Auswahl 90° gegen den Uhrzeigersinn drehen"), 270),
+            ("180°", tr("Auswahl um 180° drehen"), 180),
+            ("↻ 90°", tr("Auswahl 90° im Uhrzeigersinn drehen"), 90),
+        ):
+            button = self._button(
+                caption, lambda checked=False, deg=degrees: self.grid.rotate_selected(deg))
+            button.setToolTip(description)
+            button.setAccessibleName(description)
+            rotation.addWidget(button, 1)
+            self._rotate_buttons.append(button)
+        options.addLayout(rotation)
+
         edit = self._menu(tr("Bearbeiten"))
         menu = edit.menu()
         menu.aboutToShow.connect(
@@ -128,12 +143,6 @@ class ManagePanel(QWidget):
         menu.addSeparator()
         menu.addAction(tr("Leere Seite einfuegen"), self._insert_blank)
         menu.addAction(tr("Aus Datei(en) einfuegen..."), self._insert_from_file)
-        menu.addSeparator()
-        rotate = menu.addMenu(tr("Drehen"))
-        rotate.addAction(tr("90° gegen den Uhrzeigersinn"),
-                         lambda: self.grid.rotate_selected(270))
-        rotate.addAction(tr("90° im Uhrzeigersinn"),
-                         lambda: self.grid.rotate_selected(90))
         options.addWidget(edit)
 
         history = QHBoxLayout()
@@ -264,6 +273,8 @@ class ManagePanel(QWidget):
         for action in (self._clear_action, self._copy_action, self._cut_action, self._delete_action,
                        self._export_action, self._open_tab_action):
             action.setEnabled(bool(selected))
+        for button in self._rotate_buttons:
+            button.setEnabled(bool(selected))
         self._paste_action.setEnabled(bool(ManagePanel._shared_clipboard))
         self._undo_button.setEnabled(bool(self._history))
         self._redo_button.setEnabled(bool(self._redo_stack))

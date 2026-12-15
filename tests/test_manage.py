@@ -327,6 +327,47 @@ def test_page_actions_follow_selection_and_apply_undoable_edits():
         _app.processEvents()
 
 
+def test_sidebar_rotation_applies_to_the_selection_in_one_undo_step():
+    tab, panel = _manage(4, "manager_sidebar_rotation.pdf")
+    tab.resize(1000, 620)
+    tab.show()
+    tab._enter_manage()
+    try:
+        left, half_turn, right = panel._rotate_buttons
+        assert all(button.isVisible() for button in panel._rotate_buttons)
+        assert not any(button.isEnabled() for button in panel._rotate_buttons)
+        panel.grid.rotate_selected(90)
+        assert not tab.model.rotations and not panel._undo_button.isEnabled()
+
+        def rotations():
+            return [tab.model.get_rotation(uid) for uid in tab.model.order]
+
+        panel.sel_edit.setText("1, 3")
+        panel.sel_edit.returnPressed.emit()
+        assert all(button.isEnabled() for button in panel._rotate_buttons)
+        right.click()
+        assert rotations() == [90, 0, 90, 0]
+        left.click()
+        assert rotations() == [0, 0, 0, 0]
+        half_turn.click()
+        assert rotations() == [180, 0, 180, 0]
+        panel._undo_button.click()
+        assert rotations() == [0, 0, 0, 0]
+        panel._redo_button.click()
+        assert rotations() == [180, 0, 180, 0]
+
+        panel.grid.select_all()
+        right.click()
+        assert rotations() == [270, 90, 270, 90]
+        panel.grid.deselect_all()
+        assert not any(button.isEnabled() for button in panel._rotate_buttons)
+    finally:
+        tab.cancel_render_work()
+        tab.close()
+        tab.deleteLater()
+        _app.processEvents()
+
+
 def test_manager_selection_menu_uses_display_order_and_visible_orientation():
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest

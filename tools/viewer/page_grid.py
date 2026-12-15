@@ -730,7 +730,9 @@ class PageGrid(QWidget):
 
     # Public
     def rotate_selected(self, deg):
-        if not self.model.order or deg % 360 == 0:
+        # The model treats an empty selection as the entire document. Require
+        # an explicit selection for page manager rotation controls.
+        if not self.model.selected or deg % 360 == 0:
             return
         self.order_about_to_change.emit()
         self.model.rotate_selected(deg); self._rebuild(); self.order_changed.emit()
