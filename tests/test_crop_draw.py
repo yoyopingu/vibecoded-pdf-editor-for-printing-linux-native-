@@ -7,7 +7,7 @@ from reportlab.pdfgen import canvas
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 
-from tests.support import FX, _TMP, _app, _open, _wait_for
+from tests.support import FX, _TMP, _app, _open, _sync_async, _wait_for
 from tools.panels.crop_resize import CropResizePanel
 from tools.render.images import _render_image
 from tools.shell.style import apply_theme_globally
@@ -55,7 +55,7 @@ def test_draw_crop_matches_rotated_offset_page_and_exported_content():
         panel = CropResizePanel(); panel.resize(1100, 800); panel.show()
         try:
             # A drawn rectangle supersedes format fitting and equal margins.
-            panel.scale_check.setChecked(True)
+            panel._placement.setCurrentIndex(panel._placement.findData("fit"))
             panel.sync_cb.setChecked(True)
             panel.draw_crop.setChecked(True)
             rect, pw, ph = _ready(panel)
@@ -63,7 +63,7 @@ def test_draw_crop_matches_rotated_offset_page_and_exported_content():
             start, end = _point(rect, .2, .15), _point(rect, .7, .65)
             _drag(panel, end, start)  # drawing backwards must work too
             assert not panel.draw_crop.isChecked()
-            assert not panel.scale_check.isChecked() and not panel.sync_cb.isChecked()
+            assert panel._placement.currentData() == "actual" and not panel.sync_cb.isChecked()
             assert not panel._crop_band.isVisible()
             top, bottom, left, right = panel._margins_mm()
             assert abs(left * 2.8346456693 - pw * .2) < 1
@@ -71,6 +71,7 @@ def test_draw_crop_matches_rotated_offset_page_and_exported_content():
             out = os.path.join(_TMP, f'mouse-crop-{extra_rotation}.pdf')
             panel.save_pdf = lambda *a, **k: out
             panel.open_result = lambda *a, **k: None
+            _sync_async(panel)
             panel._run_action()
             page = PdfReader(out).pages[0]
             assert abs(float(page.mediabox.width) - pw * .5) < 2
@@ -173,7 +174,7 @@ def test_crop_rectangles_undo_redo_as_whole_operations():
         panel.draw_crop.setChecked(False)
         panel.cl2.setValue(7)
         panel.sync_cb.setChecked(True)
-        panel.scale_check.setChecked(True)
+        panel._placement.setCurrentIndex(panel._placement.findData("fit"))
         before = panel._crop_settings()
         for start, end in (((.1, .2), (.9, .8)), ((.3, .15), (.7, .6))):
             panel.draw_crop.setChecked(True)
@@ -213,7 +214,7 @@ def test_crop_undo_restores_format_fitting_and_clears_on_document_change():
         _ready(panel)
         panel.draw_crop.setChecked(False)
         panel.fmt.set_format('A5  (148x210mm)')
-        panel.scale_check.setChecked(True)
+        panel._placement.setCurrentIndex(panel._placement.findData("fit"))
         assert _wait_for(lambda: panel._pending_target is None)
         before = panel._crop_settings()
         panel.draw_crop.setChecked(True)
@@ -225,6 +226,7 @@ def test_crop_undo_restores_format_fitting_and_clears_on_document_change():
         out = os.path.join(_TMP, 'undo-crop-format.pdf')
         panel.save_pdf = lambda *a, **k: out
         panel.open_result = lambda *a, **k: None
+        _sync_async(panel)
         panel._run_action()
         page = PdfReader(out).pages[0]
         assert abs(float(page.mediabox.width) / 2.8346456693 - 148) < .1

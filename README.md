@@ -48,7 +48,7 @@ Written in Python with PyQt6. The interface ships in German and English
 | N-Up Layout | several pages onto one sheet; crop marks follow the fitted page edges |
 | Broschüre / Ausschießen | booklet imposition with correct sheet order |
 | Komprimieren | Ghostscript-based size reduction, output validated |
-| Zuschneiden / Skalieren | crop or resize to a format, with cut marks |
+| Zuschneiden / Skalieren | set stock size, artwork placement, bleed, finished size and cut marks |
 | Seitenzahlen | page numbers |
 | Datei exportieren | save a copy of the open document as PDF, image, vector, Office, or text, with format-specific options |
 | Graustufen | greyscale conversion that refuses to damage a page |
@@ -312,6 +312,29 @@ When paper is left to the printer, the app preserves the displayed page
 orientation and lets the printer handle the unknown stock. Choosing a paper
 size makes automatic rotation independent of printer-side rotation filters.
 Print to PDF continues to produce portrait or landscape sheets per source page.
+
+### Prepare a print sheet
+
+**Crop / Scale** previews the result as you set up the sheet. The colours on
+the three section headers match the outlines on the preview. Only selected
+cut marks print. The coloured guides stay on screen.
+
+1. In **Paper size**, choose the stock or enter custom dimensions. This sets
+   the MediaBox and CropBox. Typing a percentage resizes each page relative
+   to its own original dimensions.
+2. In **Artwork and bleed**, choose how the artwork fits. Use **Fit inside
+   trim with a safe margin** for edge-to-edge text. This can leave white
+   space. **Fill BleedBox and crop** covers the bleed area and may cut away
+   content. **Custom scale** allows separate horizontal and vertical scales.
+3. In **Finished size**, select the size after cutting. For A4 with 3 mm
+   bleed, choose A4, enable **Add bleed to the finished size**, tick **All
+   equal**, and enter 3 mm. The resulting BleedBox is 216 × 303 mm. Use
+   larger stock to leave space for **Add crop marks**. The marks align with
+   the TrimBox and sit outside the bleed.
+
+You can also set each box by entering individual edge distances. In print
+layouts, printable form values and stamps become part of the artwork on
+processed pages. **Only add crop marks** keeps the original page dimensions.
 
 ### Crop with the mouse
 

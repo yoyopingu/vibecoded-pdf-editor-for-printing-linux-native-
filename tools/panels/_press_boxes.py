@@ -8,8 +8,18 @@ import pikepdf
 from tools.i18n import tr
 from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_inv, _mat_mul,
                            _visible_box, _visible_size, apply_visible_transform,
-                           transform_rect)
-from tools.panels._cropmarks import _crop_mark_stream
+                           is_quarter_turned, transform_rect)
+from tools.panels._cropmarks import _crop_mark_stream, _crop_marks_content_stream
+
+
+def sheet_margins(pw, ph, target, manual):
+    """Resolve the same sheet instruction independently on every input page."""
+    kind, value = target
+    if value is None:
+        return manual
+    width, height = (pw * value, ph * value) if kind == "percent" else value
+    vertical, horizontal = (ph - height) / 2, (pw - width) / 2
+    return vertical, vertical, horizontal, horizontal
 
 
 @dataclass(frozen=True)
@@ -20,34 +30,62 @@ class PressBoxes:
     offset: tuple
     marks: bool
     trim_size: tuple = None
+    safety: float = 0
+    factors: tuple = (1, 1)
+    trim_offset: tuple = None
+
+    @property
+    def has_boxes(self):
+        return bool(any(self.bleed) or any(self.trim) or self.trim_size or self.marks
+                    or any(self.offset) or self.placement in ("safe", "custom", "fill"))
 
     def layout(self, width, height, source_width, source_height, margins=(0, 0, 0, 0)):
         sheet = (0, 0, width, height)
         bleed = _inset(sheet, self.bleed)
         trim = _inset(bleed, self.trim)
-        if min(bleed[2] - bleed[0], bleed[3] - bleed[1]) < 1:
-            raise ValueError(tr("Die BleedBox passt nicht in die CropBox."))
-        if self.trim_size is not None:
+        if self.trim_offset is not None:
+            # A job specified as "A4 plus 3 mm" fixes the finished size and
+            # grows bleed outwards. Centre the finished piece on each sheet.
+            tw, th = self.trim_size
+            x = (width - tw) / 2 + self.trim_offset[0]
+            y = (height - th) / 2 - self.trim_offset[1]
+            trim = (x, y, x + tw, y + th)
+            bleed = _inset(trim, tuple(-edge for edge in self.trim))
+        elif self.trim_size is not None:
             tw, th = self.trim_size
             x = (bleed[0] + bleed[2] - tw) / 2
             y = (bleed[1] + bleed[3] - th) / 2
             trim = (x, y, x + tw, y + th)
+        if (min(bleed[2] - bleed[0], bleed[3] - bleed[1]) < 1
+                or min(bleed[0], bleed[1], width - bleed[2], height - bleed[3]) < -0.001):
+            raise ValueError(tr("Die BleedBox passt nicht in die CropBox."))
         if (min(trim[2] - trim[0], trim[3] - trim[1]) < 1
                 or any(delta < -0.001 for delta in (
                     trim[0] - bleed[0], trim[1] - bleed[1],
                     bleed[2] - trim[2], bleed[3] - trim[3]))):
             raise ValueError(tr("Die TrimBox passt nicht in die BleedBox."))
 
-        sx = (bleed[2] - bleed[0]) / source_width
-        sy = (bleed[3] - bleed[1]) / source_height
-        if self.placement == "fit":
+        frame = bleed
+        if self.placement == "safe":
+            # Keep even edge-to-edge artwork inside the finished cut. Offsets
+            # consume room on one side, so reserve that space before fitting.
+            mx = self.safety + abs(self.offset[0])
+            my = self.safety + abs(self.offset[1])
+            frame = _inset(trim, (mx, my, mx, my))
+            if frame[2] <= frame[0] or frame[3] <= frame[1]:
+                raise ValueError(tr("Abstand und Versatz sind zu groß für das Endformat."))
+        sx = (frame[2] - frame[0]) / source_width
+        sy = (frame[3] - frame[1]) / source_height
+        if self.placement in ("fit", "safe"):
             sx = sy = min(sx, sy)
         elif self.placement == "fill":
             sx = sy = max(sx, sy)
         elif self.placement == "actual":
             sx = sy = 1.0
-        dx = (bleed[0] + bleed[2] - source_width * sx) / 2 + self.offset[0]
-        dy = (bleed[1] + bleed[3] - source_height * sy) / 2 - self.offset[1]
+        elif self.placement == "custom":
+            sx, sy = self.factors
+        dx = (frame[0] + frame[2] - source_width * sx) / 2 + self.offset[0]
+        dy = (frame[1] + frame[3] - source_height * sy) / 2 - self.offset[1]
         if self.placement == "actual":
             # At 100% a hand-drawn CropBox must keep its source position.
             # The symmetric part of the margins only changes sheet size.
@@ -55,6 +93,9 @@ class PressBoxes:
             dx += (right - left) / 2
             dy += (top - bottom) / 2
         matrix = (sx, 0, 0, sy, dx, dy)
+        if (dx >= bleed[2] or dy >= bleed[3] or dx + sx * source_width <= bleed[0]
+                or dy + sy * source_height <= bleed[1]):
+            raise ValueError(tr("Das Motiv liegt außerhalb der BleedBox."))
 
         segments = []
         if self.marks:
@@ -78,7 +119,7 @@ def _mark_span(edge, extent, direction):
     limit = 0.3 if direction < 0 else extent - 0.3
     length = min(7, (limit - start) * direction)
     if length < 1:
-        raise ValueError(tr("Für Schnittmarken ist auf allen Seiten Platz außerhalb der BleedBox nötig."))
+        raise ValueError(tr("Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen."))
     return start, start + direction * length
 
 
@@ -127,6 +168,18 @@ def _bake_print_appearances(pdf, selected):
         pdf.Root["/AcroForm"] = acroform
 
 
+def _stamp_marks(pdf, page, size):
+    # Marks-only jobs retain the original coordinate system and page boxes.
+    width, height = size
+    if is_quarter_turned(_inherited_rotate(page)):
+        width, height = height, width
+    left, bottom, right, top = _visible_box(page)
+    x = (left + right - width) / 2
+    y = (bottom + top - height) / 2
+    ops = _crop_marks_content_stream([(x, y, x + width, y + height)])
+    page.contents_add(pdf.make_stream(ops))
+
+
 def write_press_boxes(src, out, positions, margins, target, settings, report):
     changed = 0
     directory = os.path.dirname(os.path.abspath(out))
@@ -134,23 +187,24 @@ def write_press_boxes(src, out, positions, margins, target, settings, report):
         staged = os.path.join(stage, "layout.pdf")
         with pikepdf.open(src) as pdf:
             report.check()
-            _bake_print_appearances(pdf, positions)
+            if settings is not None and settings.has_boxes:
+                _bake_print_appearances(pdf, positions)
             for index, page in enumerate(pdf.pages):
                 report.check()
                 if positions is not None and index not in positions:
                     continue
+                if settings is None:
+                    _stamp_marks(pdf, page, target[1])
+                    changed += 1
+                    continue
                 pw, ph = _visible_size(page)
-                top, bottom, left, right = margins
-                kind, value = target
-                if kind == "percent":
-                    width, height = pw * value, ph * value
-                else:
-                    width, height = value or (pw - left - right, ph - top - bottom)
+                edges = sheet_margins(pw, ph, target, margins)
+                top, bottom, left, right = edges
+                width, height = pw - left - right, ph - top - bottom
                 if width < 1 or height < 1:
                     raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
-                centered = kind == "percent" or value is not None
                 bleed, trim, placement, marks = settings.layout(
-                    width, height, pw, ph, (0, 0, 0, 0) if centered else margins)
+                    width, height, pw, ph, edges)
                 visible = _visible_box(page)
                 display = _display_matrix(visible, _inherited_rotate(page))
                 matrix = _mat_mul(display, placement)
@@ -165,8 +219,9 @@ def write_press_boxes(src, out, positions, margins, target, settings, report):
                 # original page's user-space unit.
                 if "/UserUnit" in page.obj:
                     del page.obj["/UserUnit"]
-                page.obj["/BleedBox"] = pikepdf.Array(bleed)
-                page.obj["/TrimBox"] = pikepdf.Array(trim)
+                if settings.has_boxes:
+                    page.obj["/BleedBox"] = pikepdf.Array(bleed)
+                    page.obj["/TrimBox"] = pikepdf.Array(trim)
                 if marks:
                     page.contents_add(pdf.make_stream(_crop_mark_stream(marks)))
                 changed += 1

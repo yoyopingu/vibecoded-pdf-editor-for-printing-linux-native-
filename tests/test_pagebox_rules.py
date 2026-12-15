@@ -111,9 +111,6 @@ def test_the_view_is_written_in_one_place():
 # has to be watched; the list may only get shorter, and a new one is a place
 # that has to be looked at before it is added.
 _QUARTER_TURN_SITES = {
-    ("tools/panels/crop_resize.py", "ready"): 1,
-    ("tools/panels/crop_resize.py", "_known_preview_size"): 1,
-    ("tools/panels/crop_resize.py", "_render_preview"): 2,
     ("tools/panels/impose.py", "_page_image"): 1,
     ("tools/panels/impose.py", "_booklet_page_sizes"): 1,
     ("tools/printing/handling.py", "_visual_size"): 1,
