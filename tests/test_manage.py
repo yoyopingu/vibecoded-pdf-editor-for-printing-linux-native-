@@ -47,13 +47,19 @@ def test_rotation_reaches_the_tools():
     # Check the actual sheet and the source each preview used, including after
     # a rotation when the file on disk still has the original orientation.
     crop = CropResizePanel()
-    crop._set_margins_for_size(595.0, 842.0)
-    assert _wait_for(lambda: getattr(crop, '_pending_target', None) is None)
-    t, b, l, r = crop._effective_margins_pt(w1, h1)
-    assert abs(l - (w1 - 595.0) / 2) < 0.1
-    assert abs(t - (h1 - 842.0) / 2) < 0.1
-    assert b == t and r == l
+    crop._crop_format.set_format("A5  (148x210mm)")
+    crop._crop_format.landscape.setChecked(True)
+    tw, th = crop._crop_format.target_size_pt()
     crop._render_preview(400, 500, 1.0)
+    from tools.panels._shared import MM_TO_PT
+    l = crop.cl2.value() * MM_TO_PT
+    r = crop.cr.value() * MM_TO_PT
+    t = crop.ct.value() * MM_TO_PT
+    b = crop.cb2.value() * MM_TO_PT
+    assert abs(l - (w1 - tw) / 2) < 0.1
+    assert abs(t - (h1 - th) / 2) < 0.1
+    assert abs(b - t) < 0.1 and abs(r - l) < 0.1
+    assert abs(t - (w1 - tw) / 2) > 1, "fixture must rotate the sheet"
     assert crop._preview_source(st.current_pdf, 0) == (st.current_pdf, 0, 90), \
         "crop preview missed the page-manager rotation"
     from tools.render.caches import cached_screen_page

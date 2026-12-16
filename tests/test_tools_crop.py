@@ -80,9 +80,7 @@ def test_layout_inspector_switches_between_custom_axes_and_simple_crop():
     panel.resize(1024, 740)
     panel.show()
     try:
-        panel.draw_crop.setChecked(True)
         panel.bleed.button.click()
-        assert not panel.draw_crop.isChecked()
         panel._placement.setCurrentIndex(panel._placement.findData("custom"))
         assert panel._custom_scale.isVisible() and not panel._safe_row.isVisible()
         x, y = panel._factors
@@ -488,6 +486,51 @@ def test_mediabox_frames_the_cropbox_and_previews_it():
         _dispose(panel)
 
 
+def test_cropbox_fixed_and_custom_sizes_stay_inside_mediabox():
+    import pikepdf
+    from tools.i18n import tr
+    _open(FX["normal"])                       # A4 210 x 297 mm
+    panel = CropResizePanel()
+    try:
+        pm, _info = panel._render_preview(400, 500, 1)
+        assert pm is not None
+        panel._crop_format.set_format("A5  (148x210mm)")
+        pm, info = panel._render_preview(400, 500, 1)
+        assert pm is not None and "CropBox" in info and "MediaBox" in info
+        assert panel._crop_target[0] == "size"
+        assert abs(panel.cl2.value() - 31) < .2
+        assert abs(panel.ct.value() - 43.5) < .2
+
+        panel.cl2.setValue(5)
+        assert panel._crop_target is None
+        assert panel._crop_format.current_text() == tr("Wie MediaBox")
+
+        panel._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._crop_format.set_custom_size(100, 150)
+        panel._render_preview(400, 500, 1)
+        assert abs(panel.cl2.value() - 55) < .2
+        assert abs(panel.ct.value() - 73.5) < .2
+
+        panel._crop_format.set_format("A3  (297x420mm)")
+        pm, info = panel._render_preview(400, 500, 1)
+        assert pm is None and "CropBox" in info and "MediaBox" in info
+
+        panel._crop_format.set_format("A5  (148x210mm)")
+        out = os.path.join(_TMP, "crop_format_inside_media.pdf")
+        panel.save_pdf = lambda *a, **k: out
+        panel.open_result = lambda *a, **k: None
+        _sync_async(panel)
+        panel._run_action()
+        with pikepdf.open(out) as pdf:
+            page = pdf.pages[0]
+            media = [float(v) / MM for v in page.mediabox]
+            crop = [float(v) / MM for v in page.cropbox]
+            assert all(abs(a - b) < .1 for a, b in zip(media, (0, 0, 210, 297)))
+            assert all(abs(a - b) < .1 for a, b in zip(crop, (31, 43.5, 179, 253.5)))
+    finally:
+        _dispose(panel)
+
+
 def test_crop_rejects_over_trim():
     """Trimming away more than the page must be reported, not clamped to a 1 pt
     page with the content dumped somewhere off it."""
@@ -506,17 +549,16 @@ def test_crop_rejects_over_trim():
     assert pm is None and "Seite" in info, f"preview should explain the problem, got {info!r}"
 
 
-def test_crop_preview_shows_added_whitespace():
-    """Negative margins ("- erweitern") add white space; the preview has to paint
-    the added strip as paper. It used to stay the dark canvas colour, so the
-    white space being added was invisible."""
-    _open(FX["framed"])
-    p = CropResizePanel(); p.apply_all.setChecked(True); p._placement.setCurrentIndex(p._placement.findData("actual"))
-    for w in (p.ct, p.cb2, p.cl2, p.cr): w.setValue(-15.0)
+def test_mediabox_scale_shows_added_whitespace():
+    """Enlarging the MediaBox adds white paper around the artwork; the preview
+    has to paint that area as paper, not as the dark canvas colour."""
+    _open(FX["normal"])
+    p = CropResizePanel(); p.apply_all.setChecked(True)
+    p._placement.setCurrentIndex(p._placement.findData("actual"))
+    p._media_format.set_format("Benutzerdefiniert (mm)")
+    p._media_format.set_custom_size(300, 420)
     pm, _ = p._render_preview(500, 650, 1.0)
     im = _qpix_to_pil(pm); px = im.load()
-    # Match the outline against the *live* accent rather than a literal colour —
-    # this used to hardcode the old red and broke the moment the accent changed.
     from tools.theme import _TV
     ar, ag, ab = (int(_TV["acc"].lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
     hits = [(x, y) for y in range(im.height) for x in range(im.width)
@@ -524,7 +566,7 @@ def test_crop_preview_shows_added_whitespace():
             and abs(px[x, y][2]-ab) < 40]
     assert hits, "no page outline in the preview"
     x0 = min(q[0] for q in hits); y0 = min(q[1] for q in hits); y1 = max(q[1] for q in hits)
-    probe = px[x0+4, (y0+y1)//2]          # inside the added left strip
+    probe = px[x0+6, (y0+y1)//2]
     assert min(probe) > 200, f"added margin is {probe}, expected white paper"
 
 
@@ -542,12 +584,13 @@ def test_crop_leaves_consistent_boxes():
     p._run_action()
     with pikepdf.open(out) as pdf:
         pg = pdf.pages[0]
-        mb = [float(v) for v in pg.mediabox]
-        cb = [float(v) for v in pg.cropbox]
-        assert mb == cb, f"CropBox {cb} left inconsistent with MediaBox {mb}"
+        mb = [float(v) / MM for v in pg.mediabox]
+        cb = [float(v) / MM for v in pg.cropbox]
+        # MediaBox is the source sheet (190x277 mm); CropBox is inset 5 mm.
+        assert abs((mb[2]-mb[0]) - 190) < 1 and abs((mb[3]-mb[1]) - 277) < 1, mb
+        assert abs(cb[0] - 5) < .1 and abs(cb[1] - 5) < .1, cb
+        assert abs(cb[2] - 185) < .1 and abs(cb[3] - 272) < .1, cb
         assert "/TrimBox" not in pg.obj and int(pg.obj.get("/Rotate", 0)) == 0
-        # visible page = the old CropBox (190x277 mm) minus 2x5 mm
-        assert abs(mb[2]-mb[0] - (190-10)*MM) < 1 and abs(mb[3]-mb[1] - (277-10)*MM) < 1, mb
     # and the cropped file now goes through N-Up centred
     out2, _ = _nup(out, margins=20.0, name="crop_then_nup.pdf")
     L, R, B, Tp = _ink_margins(out2)
@@ -883,7 +926,8 @@ def test_growing_a_cropped_page_does_not_restore_what_was_hidden():
     _open(src2)
     p = CropResizePanel(); p.apply_all.setChecked(True)
     p.log.log = lambda *a, **k: None
-    p.cr.setValue(-40.0)
+    p._media_format.set_format("Benutzerdefiniert (mm)")
+    p._media_format.set_custom_size(200, 200)
     out2 = os.path.join(_TMP, "hidden_origin_out.pdf")
     p.save_pdf = lambda *a, **k: out2
     p.open_result = lambda *a, **k: None
@@ -893,6 +937,6 @@ def test_growing_a_cropped_page_does_not_restore_what_was_hidden():
     img = doc[0].render(scale=1).to_pil().convert("RGB")
     doc.close()
     right = img.getpixel((img.size[0] - 3, img.size[1] // 2))
-    left = img.getpixel((3, img.size[1] // 2))
-    assert left[2] > 200 and left[0] < 40, f"the visible page was lost, left is {left}"
-    assert min(right) > 230, f"the hidden page came back on the new margin, right is {right}"
+    mid = img.getpixel((img.size[0] // 2, img.size[1] // 2))
+    assert mid[2] > 200 and mid[0] < 40, f"the visible page was lost, center is {mid}"
+    assert min(right) > 230, f"the hidden page came back on the larger sheet, right is {right}"

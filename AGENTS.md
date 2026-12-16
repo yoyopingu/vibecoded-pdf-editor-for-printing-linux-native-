@@ -207,28 +207,24 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   tool preview, so Ctrl+0 / Ctrl+1 act on the visible N-Up or Crop/Scale sheet
   instead of the hidden viewer. `PreviewPane` in `tools/panels/_shared.py`
   owns fit and physical-size zoom for those sheets. Do not add a conflict.
-- Crop/Scale's mouse rectangle is measured on the full visible source page,
-  including CropBox and model rotation. A drag may begin in the preview space
-  outside the page, but the rectangle is clamped to the visible page and only
-  cuts — it never extends the sheet. It writes the existing margin fields and
-  uses actual-size artwork placement. Never measure the cropped output as if it
-  were the source. Cancel an active drag when its page or zoom coordinate map
-  changes. Rectangles use Qt `QUndoStack` / `QUndoCommand`, one command per
-  rectangle, restoring any format/fit settings they replaced. Scope actions to
-  the tool, retain the PyQt action wrappers, preserve text-field undo, and
-  clear the history on document changes. Do not add a second manual history
-  stack. Live drag dimensions use cached page geometry and label updates only;
-  never read a PDF or refresh/render the preview on mouse movement.
-- Scale/Crop's print layout sizes MediaBox from its own section (percentage of
-  the source page, mm dimensions, or a standard paper size; the percentage
-  stays synced with mm/standard-size changes). CropBox is inset inside MediaBox
-  by the crop margins, BleedBox inside CropBox, TrimBox inside BleedBox.
-  Preview and export share the box, placement and cut-mark geometry. Cut marks
-  align with TrimBox and begin outside BleedBox. Preflight measures declared
-  bleed from BleedBox, excluding the slug used for marks. Document box overlays
-  are screen-only. Keep sheet size, artwork placement and finished size in one
-  layout. A fixed trim with added bleed derives BleedBox outwards, so hidden
-  sheet insets must not also shrink it.
+- Scale/Crop has no mouse drawing and no crop undo stack. MediaBox is the
+  outer base sheet, sized by its section (percentage of the source page, mm
+  dimensions, or a standard paper size; the percentage stays synced with
+  mm/standard-size changes). CropBox is inside it: a fixed/custom size centres
+  that area, or margins cut inwards; it can never be larger than the MediaBox.
+  BleedBox sits inside CropBox, TrimBox inside BleedBox. Preview and export
+  share the box, placement and cut-mark geometry. Cut marks align with TrimBox
+  and begin outside BleedBox. Preflight measures declared bleed from BleedBox,
+  excluding the slug used for marks. Document box overlays are screen-only.
+  Keep sheet size, artwork placement and finished size in one layout. A fixed
+  trim with added bleed derives BleedBox outwards, so hidden sheet insets must
+  not also shrink it.
+- The viewer's rough-crop tool is the icon in `DocumentNavigation` (hidden in
+  shared `PreviewPane`s). `PdfPageCanvas` turns the drag into fractions of the
+  displayed page; `SinglePageView` writes a one-page temp PDF with the cut
+  CropBox via `pagebox.crop_page_file` and points `model.foreign_src` at it, so
+  rendering, saving and printing all see the cut page. Escape cancels the
+  active crop before the global viewer key filter returns to single view.
 - Paper sizes come from `tools/paper.py`. No local size table.
 - N-Up crop marks follow each occupied page's placed visible rectangle after
   fitting/centering, using `_nup_page_rect` in preview and export. Grid cells

@@ -12,32 +12,42 @@ from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_inv, _mat_mu
 from tools.panels._cropmarks import _crop_mark_stream
 
 
-def resolve_boxes(pw, ph, margins, media_target):
+def resolve_boxes(pw, ph, margins, media_target, crop_target=None):
     """Resolve MediaBox and CropBox for one page, in output coordinates.
 
-    ``margins`` is (top, bottom, left, right) in points. With no media target
-    the media box follows the crop box (the original behaviour). A target is
-    ("percent", factor) of the source page or ("size", (width, height)).
-    Returns (media_box, crop_box, origin, margins).
+    MediaBox is the base: no target means the source page at 100 %, a
+    ("percent", factor) scales the source page, ("size", (w, h)) is absolute.
+    CropBox sits inside MediaBox: a crop target ("size", (w, h)) centres that
+    finished crop area, otherwise the manual (top, bottom, left, right) margins
+    cut inwards. ``margins`` are points. Returns
+    (media_box, crop_box, origin, margins).
     """
     top, bottom, left, right = margins
     if media_target is None:
-        width, height = pw - left - right, ph - top - bottom
-        if width < 1 or height < 1:
-            raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
-        box = (0.0, 0.0, width, height)
-        return box, box, (0.0, 0.0), margins
-    kind, value = media_target
-    if kind == "percent":
-        width, height = pw * value, ph * value
+        width, height = pw, ph
     else:
-        width, height = value
+        kind, value = media_target
+        if kind == "percent":
+            width, height = pw * value, ph * value
+        else:
+            width, height = value
     if width < 1 or height < 1:
         raise ValueError(tr("Das Medienformat ist zu klein."))
+    media = (0.0, 0.0, width, height)
+    if crop_target is not None:
+        cw, ch = crop_target[1]
+        if cw > width + 0.001 or ch > height + 0.001:
+            raise ValueError(tr("Die CropBox passt nicht in die MediaBox."))
+        left = right = (width - cw) / 2
+        top = bottom = (height - ch) / 2
+        margins = (top, bottom, left, right)
+        crop = (left, bottom, width - right, height - top)
+        return media, crop, (left, bottom), margins
+    if left < 0 or right < 0 or top < 0 or bottom < 0:
+        raise ValueError(tr("Die CropBox darf die MediaBox nicht überschreiten."))
     crop_width, crop_height = width - left - right, height - top - bottom
     if crop_width < 1 or crop_height < 1:
         raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
-    media = (0.0, 0.0, width, height)
     crop = (left, bottom, width - right, height - top)
     return media, crop, (left, bottom), margins
 
@@ -190,7 +200,7 @@ def _bake_print_appearances(pdf, selected):
         pdf.Root["/AcroForm"] = acroform
 
 
-def write_press_boxes(src, out, positions, margins, target, settings, report):
+def write_press_boxes(src, out, positions, margins, media_target, crop_target, settings, report):
     changed = 0
     directory = os.path.dirname(os.path.abspath(out))
     with tempfile.TemporaryDirectory(prefix=".copyshop-boxes-", dir=directory) as stage:
@@ -204,7 +214,8 @@ def write_press_boxes(src, out, positions, margins, target, settings, report):
                 if positions is not None and index not in positions:
                     continue
                 pw, ph = _visible_size(page)
-                media, crop, origin, edges = resolve_boxes(pw, ph, margins, target)
+                media, crop, origin, edges = resolve_boxes(
+                    pw, ph, margins, media_target, crop_target)
                 width, height = media[2] - media[0], media[3] - media[1]
                 crop_width, crop_height = crop[2] - crop[0], crop[3] - crop[1]
                 bleed, trim, placement, marks = settings.layout(

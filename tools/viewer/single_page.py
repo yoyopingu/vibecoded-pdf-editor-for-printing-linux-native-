@@ -30,7 +30,7 @@ from tools.colorspace import (cached_page_colorspaces, describe,
 from tools.i18n import tr
 from tools.app_state import AppState
 from tools.jobs import submit
-from tools.pagebox import read_display_boxes
+from tools.pagebox import crop_page_file, read_display_boxes
 from tools.page_numbering import number_label
 from tools.render.caches import _FullPageCache, _ThumbnailCache, _revision
 from tools.render.images import MAX_RENDER_PX, _SCALE_EPS, _good_enough
@@ -186,6 +186,11 @@ class SinglePageView(QWidget):
         main.addLayout(page_wrap, 1)
         self._navigation = DocumentNavigation()
         main.addWidget(self._navigation)
+        self._crop_btn = self._navigation.crop
+        self._crop_btn.toggled.connect(self._set_quick_crop_mode)
+        self._view.crop_selected.connect(self._apply_quick_crop)
+        self._view.crop_cancelled.connect(
+            lambda: self._crop_btn.setChecked(False))
         self._num_lbl = self._navigation.page
         self._tot_lbl = self._navigation.total
         self._nav_btns = [self._navigation.previous, self._navigation.next]
@@ -1605,7 +1610,36 @@ class SinglePageView(QWidget):
             self._cs_scanned.add(revision)
 
 
+    def _set_quick_crop_mode(self, checked):
+        self._view.set_crop_mode(checked)
+        if checked:
+            self._view.setFocus()
+
+    def _cancel_quick_crop(self):
+        if self._crop_btn.isChecked():
+            self._crop_btn.setChecked(False)
+
+    def _apply_quick_crop(self, fx0, fy0, fx1, fy1):
+        self._crop_btn.setChecked(False)
+        if not self.model or not self.pdf_path:
+            return
+        if not (0 <= self._current < len(self.model.order)):
+            return
+        uid = self.model.order[self._current]
+        src_path, orig = self.model.page_source(uid, self.pdf_path)
+        rot = self.model.get_rotation(uid)
+        try:
+            dest = crop_page_file(src_path, orig, rot, (fx0, fy0, fx1, fy1))
+        except Exception as exc:
+            AppState.get().status_message.emit(
+                tr("Zuschneiden fehlgeschlagen: {p0}").format(p0=exc))
+            return
+        self.model.foreign_src[uid] = (dest, 0)
+        AppState.get().status_message.emit(tr("Seite grob zugeschnitten."))
+        self.refresh()
+
     def next_page(self):
+        self._cancel_quick_crop()
         if self.model and self._current < len(self.model.order) - 1:
             self._current += 1
             self._scroll_x  = 0.0
@@ -1616,6 +1650,7 @@ class SinglePageView(QWidget):
             self._render()
 
     def prev_page(self, start_at_bottom=False):
+        self._cancel_quick_crop()
         if self._current > 0:
             self._current -= 1
             self._scroll_x  = 0.0
@@ -1628,6 +1663,7 @@ class SinglePageView(QWidget):
             self._render()
 
     def go_to(self, page_1based):
+        self._cancel_quick_crop()
         self._current = max(0, min(self._page_count() - 1, page_1based - 1))
         self._scroll_x  = 0.0
         self._scroll_y  = 0.0
@@ -1637,6 +1673,11 @@ class SinglePageView(QWidget):
         self._render()
 
     def eventFilter(self, obj, event):
+        if (obj is self._view and event.type() == QEvent.Type.KeyPress
+                and event.key() == Qt.Key.Key_Escape
+                and self._crop_btn.isChecked()):
+            self._crop_btn.setChecked(False)
+            return True
         if (obj is self._view and event.type() == QEvent.Type.Resize
                 and self.pdf_path and not self._manager_active):
             # Scrollbars, rulers and the navigation rail can resize the canvas

@@ -118,6 +118,7 @@ class PreviewPane(QWidget):
         self._page_row.addWidget(self.label, 1)
         self.navigation = DocumentNavigation()
         self.navigation.rulers.hide()
+        self.navigation.crop.hide()
         self.navigation.previous.clicked.connect(lambda: self._move_page(-1))
         self.navigation.next.clicked.connect(lambda: self._move_page(1))
         self.navigation.page.page_requested.connect(self._jump_page)

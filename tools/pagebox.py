@@ -285,6 +285,41 @@ def apply_visible_transform(page, pdf, matrix, clip, width, height):
             del page.obj[key]
 
 
+def crop_page_file(src_path, index, extra_rotation, fractions):
+    """Write a one-page temporary PDF with its CropBox cut to a displayed rect.
+
+    ``fractions`` is (x0, y0, x1, y1) in displayed page coordinates, measured
+    from the top-left like the viewer's rectangle. Returns the temp file path.
+    """
+    import os
+    import tempfile
+    import pikepdf
+    from tools.i18n import tr
+    fx0, fy0, fx1, fy1 = fractions
+    with pikepdf.open(src_path) as pdf:
+        page = pdf.pages[index]
+        visible = _visible_box(page)
+        rot = (_inherited_rotate(page) + int(extra_rotation or 0)) % 360
+        matrix = _display_matrix(visible, rot)
+        pw, ph = displayed_size(page, extra_rotation)
+        x0, x1 = min(fx0, fx1) * pw, max(fx0, fx1) * pw
+        y0, y1 = (1 - max(fy0, fy1)) * ph, (1 - min(fy0, fy1)) * ph
+        raw = transform_rect((x0, y0, x1, y1), _mat_inv(matrix))
+        cx0, cy0, cx1, cy1 = visible
+        raw = (max(cx0, raw[0]), max(cy0, raw[1]),
+               min(cx1, raw[2]), min(cy1, raw[3]))
+        if raw[2] - raw[0] < 1 or raw[3] - raw[1] < 1:
+            raise ValueError(tr("Der Ausschnitt ist zu klein."))
+        out = pikepdf.new()
+        out.pages.append(page)
+        out.pages[0].obj["/CropBox"] = pikepdf.Array(
+            [pikepdf.Real(round(v, 4)) for v in raw])
+        fd, dest = tempfile.mkstemp(prefix="copyshop_quickcrop_", suffix=".pdf")
+        os.close(fd)
+        out.save(dest)
+    return dest
+
+
 def materialize_visible(src, dest) -> bool:
     """Rewrite `src` to `dest` so each cropped page is only its visible page.
 

@@ -319,11 +319,13 @@ Print to PDF continues to produce portrait or landscape sheets per source page.
 the three section headers match the outlines on the preview. Only selected
 cut marks print. The coloured guides stay on screen.
 
-1. In **CropBox**, enter the margins to cut from the visible page (or draw a
-   rectangle). The crop only cuts; the MediaBox section sets the sheet.
-2. In **MediaBox**, choose the stock or enter custom millimetres, or type a
+1. In **MediaBox**, choose the stock or enter custom millimetres, or type a
    percentage to scale the sheet relative to the source page. The percentage
-   readout follows mm and stock changes.
+   readout follows mm and stock changes. This is the base size everything else
+   is placed on.
+2. In **CropBox**, choose a fixed or custom size to centre the visible page
+   inside the MediaBox, or enter margins to cut in from its edges. The CropBox
+   only cuts; it can never be larger than the MediaBox.
 3. In **Artwork and bleed**, choose how the artwork fits. Use **Fit inside
    trim with a safe margin** for edge-to-edge text. This can leave white
    space. **Fill BleedBox and crop** covers the bleed area and may cut away
@@ -340,16 +342,11 @@ processed pages.
 
 ### Crop with the mouse
 
-In **Crop / Scale**, click **Draw crop rectangle** and drag over the preview.
-The full source page is shown while drawing, with live output width and height
-in the status bar; releasing the mouse sets the four
-crop margins and previews the result. A drag may begin outside the page image,
-but the rectangle is clamped to the visible page and only cuts. Drag in either
-direction, press **Esc**
-to cancel, or adjust the margin fields for precision. **Ctrl+Z** undoes a drawn
-rectangle; **Ctrl+Shift+Z** or **Ctrl+Y** redoes it. Click **Run** to save the
-cropped PDF. The existing page selection and **All PDF pages** option determine
-which pages change. Drawing crops the content without scaling it.
+In the single-page viewer, click the crop icon in the navigation rail and drag
+a rectangle over the page. It cuts the displayed page roughly to that
+rectangle and refreshes the view; press **Esc** to leave the mode or cancel a
+drag. Saving the document keeps the rough crop. For precise crop margins use
+**Crop / Scale** instead.
 
 ### Save and convert
 

@@ -161,6 +161,10 @@ class _ViewerKeyFilter(QObject):
             return True
 
         if k == Qt.Key.Key_Escape:
+            tab = self._vp._current()
+            if tab is not None and tab.single._crop_btn.isChecked():
+                tab.single._cancel_quick_crop()
+                return True
             try:
                 self._vp._ensure_single_view()
             except Exception as exc:

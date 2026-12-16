@@ -114,6 +114,14 @@ class NavigationButton(QToolButton):
             p.drawRoundedRect(QRectF(-8, -5, 16, 10), 1, 1)
             for x in (-4, 0, 4):
                 p.drawLine(QPointF(x, -5), QPointF(x, 0 if x == 0 else -2))
+        elif glyph == "crop":
+            # Two overlapping right-angle crop marks.
+            p.drawLine(QPointF(-6, 2), QPointF(-6, -6))
+            p.drawLine(QPointF(-6, -6), QPointF(2, -6))
+            p.drawLine(QPointF(6, -2), QPointF(6, 6))
+            p.drawLine(QPointF(6, 6), QPointF(-2, 6))
+            p.drawLine(QPointF(-2, -6), QPointF(-2, 6))
+            p.drawLine(QPointF(-6, 2), QPointF(6, 2))
         elif glyph == "actual":
             font = p.font()
             font.setPixelSize(11)
@@ -134,6 +142,10 @@ class DocumentNavigation(QWidget):
         self.rulers = NavigationButton("ruler", tr("Lineale und Hilfslinien"))
         self.rulers.setCheckable(True)
         layout.addWidget(self.rulers, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.crop = NavigationButton("crop", tr("Grob zuschneiden"))
+        self.crop.setCheckable(True)
+        self.crop.setToolTip(tr("Grob zuschneiden — Rechteck aufziehen, Esc bricht ab"))
+        layout.addWidget(self.crop, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch(1)
 
         self.previous = NavigationButton("up", tr("Vorherige Seite"))
@@ -165,7 +177,7 @@ class DocumentNavigation(QWidget):
         self.previous.setEnabled(page > 1)
         self.next.setEnabled(0 < page < total)
         self.page.setEnabled(total > 0)
-        for widget in (self.zoom_in, self.zoom_out, self.actual, self.rulers):
+        for widget in (self.zoom_in, self.zoom_out, self.actual, self.rulers, self.crop):
             widget.setEnabled(total > 0)
         # Large manuals still need a readable page count; a fixed two-digit
         # field clips both the current page and the total once they reach 1000.

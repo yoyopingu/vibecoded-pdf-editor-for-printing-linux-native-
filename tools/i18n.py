@@ -42,14 +42,26 @@ _EN: dict[str, str] = {
     "PDF-Seitenrahmen in der Dokumentansicht anzeigen": "Show PDF page boxes in the document view",
     "Beschnitt": "Crop",
     "Papierformat": "Paper size",
+    "Wie MediaBox": "Same as MediaBox",
+    "Die CropBox wird innerhalb der MediaBox zugeschnitten.":
+        "The CropBox is cut inside the MediaBox.",
+    "Die CropBox passt nicht in die MediaBox.":
+        "The CropBox does not fit inside the MediaBox.",
+    "Die CropBox darf die MediaBox nicht überschreiten.":
+        "The CropBox cannot extend beyond the MediaBox.",
     "Skaliert die MediaBox relativ zur Ausgangsseite.":
         "Scales the MediaBox relative to the original page.",
     "Das Medienformat ist zu klein.": "The media size is too small.",
+    "Grob zuschneiden": "Quick crop",
+    "Grob zuschneiden — Rechteck aufziehen, Esc bricht ab":
+        "Quick crop — drag a rectangle, Esc cancels",
+    "Der Ausschnitt ist zu klein.": "The crop area is too small.",
+    "Zuschneiden fehlgeschlagen: {p0}": "Cropping failed: {p0}",
+    "Seite grob zugeschnitten.": "Page cropped roughly.",
     "Motiv und Anschnitt": "Artwork and bleed",
     "Endformat": "Finished size",
     "Wie Vorlage": "Original size",
     "Ränder": "Margins",
-    "+ schneidet ab, − erweitert das Papier.": "+ crops, − extends the paper.",
     "In die BleedBox einpassen": "Fit proportionally to BleedBox",
     "BleedBox füllen und zuschneiden": "Fill BleedBox and crop",
     "Auf BleedBox strecken": "Stretch to BleedBox",
@@ -62,7 +74,6 @@ _EN: dict[str, str] = {
     "Höhe": "Height",
     "Anschnitt": "Bleed",
     "Zurücksetzen": "Reset",
-    "Rechteck ziehen · Esc zum Abbrechen": "Drag a rectangle · Esc to cancel",
     "Motiv": "Artwork",
     "Versatz rechts": "Offset right",
     "Versatz unten": "Offset down",
@@ -71,7 +82,6 @@ _EN: dict[str, str] = {
     "Die TrimBox passt nicht in die BleedBox.": "The TrimBox does not fit inside the BleedBox.",
     "Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen.":
         "Leave at least 1.2 mm around the BleedBox for cut marks.",
-    "Zuerst das Beschnittrechteck abschließen.": "Finish drawing the crop rectangle first.",
     "Abstände zur CropBox": "Insets from CropBox",
     "Abstände zur BleedBox": "Insets from BleedBox",
     "Die BleedBox folgt dem Endformat und dem Anschnitt.": "Finished size and bleed determine the BleedBox.",
@@ -93,10 +103,8 @@ _EN: dict[str, str] = {
     "Rich Text (Textfluss)": "Rich Text (flowing text)",
     "EPUB (festes Layout)": "EPUB (fixed layout)",
     "PostScript": "PostScript",
-    "Ausgabe: {p0:.1f} × {p1:.1f} mm": "Output: {p0:.1f} × {p1:.1f} mm",
     "Rueckgaengig": "Undo",
     "Wiederholen": "Redo",
-    "Beschnittrechteck zeichnen": "Draw crop rectangle",
     "Rechteck in der Vorschau ziehen. Esc bricht ab. Danach lassen sich die Raender genau einstellen.": "Drag a rectangle in the preview. Esc cancels. Fine-tune the margins afterwards.",
     # Save As conversion formats
     'TIFF (mehrseitig)': 'TIFF (multiple pages)',
