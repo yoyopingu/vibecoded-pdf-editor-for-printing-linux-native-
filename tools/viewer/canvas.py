@@ -216,7 +216,7 @@ class PdfPageCanvas(QWidget):
             sheet = QRectF(*rect)
             painter.save()
             painter.setClipRect(sheet)
-            paint_boxes(painter, sheet, width, height, boxes, labels=True)
+            paint_boxes(painter, sheet, width, height, boxes)
             painter.restore()
 
     def set_number_overlay(self, spec, page_index, total, page_size):
