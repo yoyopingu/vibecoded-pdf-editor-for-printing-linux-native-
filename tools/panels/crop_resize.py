@@ -17,7 +17,7 @@ from tools.i18n import tr
 from tools.pagebox import is_quarter_turned, transform_rect
 from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, PreviewPageBar
 from tools.panels._crop_controls import BoxSection, Insets, measurement
-from tools.panels._press_boxes import PressBoxes, resolve_boxes, write_press_boxes
+from tools.panels._press_boxes import PressBoxes, resolve_sheet, write_press_boxes
 from tools.render.placeholder import paint_page_number
 from tools.render.region import cached_page_size_pt, page_size_pt
 from tools.jobs import submit
@@ -203,12 +203,12 @@ class CropResizePanel(BasePanel):
             self._crop_scale.addItem(label, key)
         self._crop_scale.setToolTip(tr("Wie der Seiteninhalt in die gewählte BleedBox eingepasst wird."))
         self._crop_scale.setEnabled(False)
-        self._crop_scale_row = QWidget()
-        scale = QHBoxLayout(self._crop_scale_row)
+        scale_row = QWidget()
+        scale = QHBoxLayout(scale_row)
         scale.setContentsMargins(0, 0, 0, 0)
         scale.addWidget(QLabel(tr("Inhalt skalieren")))
         scale.addWidget(self._crop_scale, 1)
-        self.sheet.form.addWidget(self._crop_scale_row)
+        self.sheet.form.addWidget(scale_row)
 
     def _build_media_controls(self):
         self._media_format = PaperFormatSelector(before=[tr("Wie Vorlage")])
@@ -251,7 +251,7 @@ class CropResizePanel(BasePanel):
         self.stop_btn.installEventFilter(self)
 
     def _crop_format_changed(self):
-        """React to fixed/custom CropBox size choices."""
+        """React to BleedBox format changes."""
         special = self._crop_format.special()
         size = self._crop_format.target_size_pt()
         if special == tr("Wie Blattgröße"):
@@ -271,18 +271,12 @@ class CropResizePanel(BasePanel):
             return None
         return self._crop_scale.currentData()
 
-    def _media_size_for_preview(self):
-        size = self._current_preview_size()
-        if size is None:
-            return None
-        pw, ph = size
-        if self._media_target is None:
-            t, b, l, r = (mm * MM_TO_PT for mm in self._margins_mm())
-            return pw - l - r, ph - t - b
-        kind, value = self._media_target
-        return (pw * value, ph * value) if kind == "percent" else value
-
     def _show_media_margins(self, edges):
+        if self.sync_cb.isChecked() and max(edges) - min(edges) >= .005 * MM_TO_PT:
+            # A preset can give each axis a different margin. Show both
+            # before the operator uses them as the starting point for a cut.
+            with QSignalBlocker(self.sync_cb):
+                self.sync_cb.setChecked(False)
         for field, pts in zip((self.ct, self.cb2, self.cl2, self.cr), edges):
             mm = pts / MM_TO_PT
             with QSignalBlocker(field):
@@ -298,13 +292,14 @@ class CropResizePanel(BasePanel):
         self._update_preview()
 
     def _press_settings(self):
+        trim_size = self._trim_format.target_size_pt()
         return PressBoxes(
             bleed=(0.0, 0.0, 0.0, 0.0),
-            trim=self._trim_insets.points(),
+            trim=self._trim_insets.points() if trim_size is None else (0.0, 0.0, 0.0, 0.0),
             placement="actual",
             offset=(0.0, 0.0),
             marks=self._press_marks.isChecked(),
-            trim_size=self._trim_format.target_size_pt(),
+            trim_size=trim_size,
             crop_scale=self._crop_scale_mode())
 
     def _show_log(self):
@@ -355,14 +350,17 @@ class CropResizePanel(BasePanel):
         # happened to trigger a render. refresh() no-ops while hidden.
         self._pane.refresh()
 
-    def _cancel_preview_work(self):
+    def _cancel_preview_image(self):
         # The shared queue can still be drawing the previous tool after this
         # panel is hidden. Do not let that obsolete page delay the new view.
-        self._preview_gen += 1
         if self._preview_task is not None:
             self._preview_task.cancel()
+            self._preview_gen += 1
         self._preview_task = None
         self._preview_task_key = None
+
+    def _cancel_preview_work(self):
+        self._cancel_preview_image()
         if self._preview_meta_job is not None:
             self._preview_meta_job.cancel()
         self._preview_meta_job = None
@@ -412,19 +410,18 @@ class CropResizePanel(BasePanel):
                     field.setValue(0)
             self._crop_edges.sync_fields()
         else:
-            self._sync_media_margins()
+            source = self._current_preview_size()
+            if source is not None:
+                self._sync_media_fields(*source)
         self._update_preview()
 
-    def _sync_media_margins(self):
-        source = self._current_preview_size()
-        target = self._media_size_for_preview()
-        if source is None or target is None:
-            return
-        pw, ph = source
-        mw, mh = target
-        self._show_media_margins((
-            (ph - mh) / 2, (ph - mh) / 2,
-            (pw - mw) / 2, (pw - mw) / 2))
+    def _sync_media_fields(self, pw, ph):
+        margins = tuple(mm * MM_TO_PT for mm in self._margins_mm())
+        width, height, edges = resolve_sheet(pw, ph, margins, self._media_target)
+        self._sync_media_pct(width, height, pw, ph)
+        if self._media_target is not None:
+            self._show_media_margins(edges)
+        return width, height, edges
 
     def _on_media_pct_edited(self, val):
         """Scale the MediaBox relative to the source page by a percentage.
@@ -434,19 +431,18 @@ class CropResizePanel(BasePanel):
         """
         self._media_target = ("percent", val / 100.0)
         self._media_format.landscape.setVisible(True)
+        with QSignalBlocker(self._media_format.landscape):
+            self._media_format.landscape.setChecked(False)
         size = self._current_preview_size()
         if size is not None:
-            pw, ph = size
-            self._show_media_mm(pw * val / 100.0, ph * val / 100.0)
-            self._sync_media_margins()
+            self._sync_media_fields(*size)
         self._update_preview()
 
     def _current_preview_size(self):
         pdf_path = AppState.get().current_pdf
         if not pdf_path or not os.path.isfile(pdf_path):
             return None
-        pages = self._get_target_pages()
-        page_idx = pages[0][0] if pages else 0
+        page_idx = self._preview_position(self._preview_positions())
         source = self._preview_source(pdf_path, page_idx)
         size = self._known_preview_size(source)
         return size if size[0] > 0 and size[1] > 0 else None
@@ -480,6 +476,14 @@ class CropResizePanel(BasePanel):
 
     def _margins_mm(self):
         return (self.ct.value(), self.cb2.value(), self.cl2.value(), self.cr.value())
+
+    def _preview_position(self, positions):
+        state = AppState.get()
+        if not positions:
+            return 0
+        if not state.page_model.selected and not self.apply_all.isChecked():
+            return max(0, min(state.current_page, len(positions) - 1))
+        return positions[min(self._preview_index, len(positions) - 1)]
 
     def _manual_margin_edited(self, *_):
         if self._media_target is not None:
@@ -588,34 +592,21 @@ class CropResizePanel(BasePanel):
         self._preview_task_key = None
         self._pane.refresh()
 
-    def _pending_preview(self, avail_w, avail_h, zoom, source_index, size=None,
-                         source=None, page_idx=None, press=None,
-                         media_box=None, bleed_box=None):
-        if size is not None and size[0] > 0 and size[1] > 0:
-            pw, ph = size
-            if media_box is None or bleed_box is None:
-                margins = tuple(mm * MM_TO_PT for mm in self._margins_mm())
-                try:
-                    media_box, bleed_box, _origin, _edges, _source_offset = resolve_boxes(
-                        pw, ph, margins, self._media_target, self._crop_target)
-                except ValueError:
-                    media_box = bleed_box = (0.0, 0.0, pw, ph)
-            media_w = media_box[2] - media_box[0]
-            media_h = media_box[3] - media_box[1]
+    def _pending_preview(self, avail_w, avail_h, zoom, source_index, sheet=None, press=None):
+        if sheet is not None:
+            media_w, media_h = sheet
             fit = self._pane.page_scale(
                 min(avail_w / media_w, avail_h / media_h), zoom)
             width, height = max(1, int(media_w * fit)), max(1, int(media_h * fit))
         else:
             width, height = max(1, avail_w), max(1, avail_h)
-            media_box = bleed_box = None
         pm = QPixmap(width, height)
         pm.fill(QColor(PAPER))
         painter = QPainter(pm)
         paint_page_number(painter, pm.rect(), source_index)
-        if media_box is not None and press is not None:
+        if press is not None:
             bleed, trim, _, _ = press
-            media_w = media_box[2] - media_box[0]
-            media_h = media_box[3] - media_box[1]
+            media_box = (0.0, 0.0, media_w, media_h)
             paint_boxes(painter, QRectF(pm.rect()), media_w, media_h, {
                 "MediaBox": media_box, "CropBox": media_box,
                 "BleedBox": bleed, "TrimBox": trim})
@@ -638,62 +629,56 @@ class CropResizePanel(BasePanel):
             self._sel_info.setText("")
             self._set_page_range([], 0)
             return None, tr("Datei nicht mehr auffindbar")
-        pages    = self._get_target_pages()
         positions = self._preview_positions()
         model = AppState.get().page_model
+        page_idx = self._preview_position(positions)
         if model is not None and not model.selected and not self.apply_all.isChecked():
-            self._preview_index = max(0, min(AppState.get().current_page,
-                                             len(positions) - 1))
+            self._preview_index = page_idx
         self._set_page_range(positions, len(model.order) if model else 0)
-        page_idx = positions[self._preview_index] if positions else (pages[0][0] if pages else 0)
-        n_pages  = len(pages)
-        if self.apply_all.isChecked():
-            n_pages = len(positions)
+        n_pages = len(positions) if self.apply_all.isChecked() or (model and model.selected) else 1
         if n_pages > 1:
             self._sel_info.setText(f"{n_pages} {tr('Seiten')}")
         else:
             self._sel_info.setText(f"{tr('Seite')} {page_idx + 1}")
 
         source = self._preview_source(pdf_path, page_idx)
+        if self._preview_task_key is not None and self._preview_task_key[:3] != source:
+            # Geometry reads also take the pdfium lock. Cancel the outgoing
+            # raster before asking for the next page's dimensions.
+            self._cancel_preview_image()
         size = self._known_preview_size(source)
         if size[0] <= 0 or size[1] <= 0:
             if async_load:
+                for section in self.sections:
+                    section.size_label.setText("—")
                 error = self._preview_meta_error
                 if error is not None and error[0] == source[:2]:
                     return None, tr('Vorschau: {p0}').format(p0=error[1])
                 self._request_preview_size(source)
+                target = self._media_target
+                sheet = target[1] if target is not None and target[0] == "size" else None
                 return self._pending_preview(avail_w, avail_h, zoom,
-                                             source[1])
+                                             source[1], sheet)
             raw_w, raw_h = page_size_pt(source[0], source[1])
             size = ((raw_h, raw_w) if is_quarter_turned(source[2])
                     else (raw_w, raw_h))
         pw, ph = size
-        margins_pt = tuple(mm * MM_TO_PT for mm in self._margins_mm())
         try:
-            media_box, bleed_box, origin, edges, source_offset = resolve_boxes(
-                pw, ph, margins_pt, self._media_target, self._crop_target)
+            media_w, media_h, edges = self._sync_media_fields(pw, ph)
         except ValueError as exc:
             for section in self.sections:
                 section.size_label.setText("—")
             return None, str(exc)
-        media_w = media_box[2] - media_box[0]
-        media_h = media_box[3] - media_box[1]
-        bleed_w = bleed_box[2] - bleed_box[0]
-        bleed_h = bleed_box[3] - bleed_box[1]
-        self._sync_media_pct(media_w, media_h, pw, ph)
-        if self._media_target is not None:
-            self._show_media_margins(edges)
         self.media.set_size(media_w, media_h)
-        self.sheet.set_size(bleed_w, bleed_h)
         try:
-            press = self._press_settings().layout(
-                bleed_w, bleed_h, pw, ph, edges, origin=origin,
-                source_offset=source_offset,
-                outer_sheet=(0.0, 0.0, media_w, media_h))
+            press = self._press_settings().on_sheet(
+                media_w, media_h, pw, ph, edges, self._crop_target)
         except ValueError as exc:
+            self.sheet.size_label.setText("—")
             self.trim.size_label.setText("—")
             return None, str(exc)
-        trim_box = press[1]
+        bleed_box, trim_box = press[:2]
+        self.sheet.set_size(bleed_box[2] - bleed_box[0], bleed_box[3] - bleed_box[1])
         self.trim.set_size(trim_box[2] - trim_box[0], trim_box[3] - trim_box[1])
         fit = min(avail_w / media_w, avail_h / media_h)
         cs = self._pane.page_scale(fit, zoom)
@@ -719,14 +704,11 @@ class CropResizePanel(BasePanel):
                            render_w, None).run()
                 image, sharp = cached_screen_page(source[0], source[1],
                                                   source[2], wanted_w)
-        elif self._preview_task is not None:
-            self._preview_task.cancel()
-            self._preview_task = None
-            self._preview_task_key = None
+        else:
+            self._cancel_preview_image()
         if image is None:
-            return self._pending_preview(avail_w, avail_h, zoom, source[1], size,
-                                         source, page_idx, press,
-                                         media_box, bleed_box)
+            return self._pending_preview(avail_w, avail_h, zoom, source[1],
+                                         (media_w, media_h), press)
         return self._render_sheet(image, pw, ph, media_w, media_h, cw_px, ch_px,
                                   press, sharp)
 

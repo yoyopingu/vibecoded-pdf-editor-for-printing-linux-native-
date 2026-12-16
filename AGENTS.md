@@ -222,8 +222,12 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   MediaBox and CropBox stay at the chosen sheet size (never shrink CropBox to
   the BleedBox, or the resulting page looks wrong in viewers). The old
   separate BleedBox artwork/inset section is gone; TrimBox sits inside the
-  new BleedBox. Preview and export share box, placement and cut-mark
-  geometry. Cut marks align with TrimBox and begin outside BleedBox;
+  new BleedBox. Write TrimBox even with zero insets when writing a smaller
+  BleedBox, since the PDF default for TrimBox is CropBox. A run with default
+  settings keeps existing boxes and forms. Actual layout edits, including
+  sheet-only changes, bake printable appearances on the processed pages
+  before moving the artwork. Preview and export share box, placement and
+  cut-mark geometry. Cut marks align with TrimBox and begin outside BleedBox;
   `PressBoxes.layout(..., outer_sheet=...)` lets them use the slug between
   BleedBox and the outer MediaBox sheet. Preflight measures declared bleed
   from BleedBox, excluding the slug used for marks.

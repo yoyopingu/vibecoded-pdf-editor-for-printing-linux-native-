@@ -21,6 +21,7 @@ holding the thread and the pdfium lock until it finishes.
 import atexit, threading, heapq, logging
 from PyQt6.QtCore import Qt, pyqtSignal, QObject
 from PyQt6.QtGui import QImage
+from tools.pagebox import is_quarter_turned
 from tools.render.caches import _FullPageCache, _ThumbnailCache
 from tools.render.document_cache import close_all
 from tools.render.images import MAX_RENDER_PX, _SCALE_EPS, _good_enough, _render_image
@@ -80,17 +81,26 @@ class _ThumbTask:
         key = (self._path, self._pidx, self._rot, self._w)
         img = _ThumbnailCache.get(key)
         if img is None:
+            # Requests use the source width, but cached images are compared
+            # across their displayed width, which becomes the height at 90°.
+            width = self._w
+            if is_quarter_turned(self._rot):
+                try:
+                    pw, ph = page_size_pt(self._path, self._pidx)
+                    width = max(1, round(self._w * ph / pw))
+                except Exception:
+                    # _render_image supplies the numbered error placeholder.
+                    width = None
             # Anything already rendered at this width or wider is a better
             # source than pdfium: shrinking it is supersampling, and rendering
             # again costs a full walk of the page's drawing whatever size the
             # result is. See _ThumbnailCache.get_at_least.
-            bigger = (_ThumbnailCache.get_at_least(self._path, self._pidx,
-                                                   self._rot, self._w)
-                      or _FullPageCache.get_at_least(self._path, self._pidx,
-                                                     self._rot, self._w))
+            bigger = None if width is None else (
+                _ThumbnailCache.get_at_least(self._path, self._pidx, self._rot, width)
+                or _FullPageCache.get_at_least(self._path, self._pidx, self._rot, width))
             if bigger is not None:
                 img = bigger.scaledToWidth(
-                    self._w, Qt.TransformationMode.SmoothTransformation)
+                    width, Qt.TransformationMode.SmoothTransformation)
             else:
                 img = _render_image(self._path, self._pidx, self._w, self._rot,
                                     should_cancel=lambda: not self._active)

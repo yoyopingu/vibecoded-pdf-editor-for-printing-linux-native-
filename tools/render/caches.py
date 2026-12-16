@@ -235,11 +235,12 @@ class _ThumbnailCache(_ByteBoundedCache):
         best = None
         rev = _revision(path)
         with cls._lock:
-            for (p, pi, r, w), (entry_rev, _nbytes, image) in cls._store.items():
-                if (p == path and pi == pidx and r == rot and w >= width
-                        and entry_rev == rev):
-                    if best is None or w < best[0]:
-                        best = (w, image)
+            for (p, pi, r, _w), (entry_rev, _nbytes, image) in cls._store.items():
+                if p != path or pi != pidx or r != rot or entry_rev != rev:
+                    continue
+                image_width = image.width()
+                if image_width >= width and (best is None or image_width < best[0]):
+                    best = (image_width, image)
         return best[1] if best else None
 
 

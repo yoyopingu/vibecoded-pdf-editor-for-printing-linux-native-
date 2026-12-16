@@ -1035,9 +1035,12 @@ class PageViewerPanel(QWidget):
         w = active_widget
         if isinstance(w, PdfTab):
             _set_active(w.pdf_path, w.single._current)
-            AppState.get().open_pdf(w.pdf_path)
-            AppState.get().page_model   = w.model
-            AppState.get().current_page = w.single._current
+            state = AppState.get()
+            # Tool previews resolve the page source as soon as pdf_changed
+            # fires. The outgoing tab may have a completely different order.
+            state.page_model = w.model
+            state.open_pdf(w.pdf_path)
+            state.current_page = w.single._current
             self._manage_btn.setEnabled(True)
             self._print_btn.setEnabled(True)
             self._viewer_info.setText(os.path.basename(w.pdf_path))

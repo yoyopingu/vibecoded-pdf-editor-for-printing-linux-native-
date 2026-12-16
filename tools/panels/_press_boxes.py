@@ -1,6 +1,7 @@
 """Shared geometry for the Scale/Crop press sheet preview and writer."""
 from dataclasses import dataclass
 import os
+import shutil
 import tempfile
 
 import pikepdf
@@ -12,19 +13,8 @@ from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_inv, _mat_mu
 from tools.panels._cropmarks import _crop_mark_stream
 
 
-def resolve_boxes(pw, ph, media_margins, media_target, crop_target=None):
-    """Resolve MediaBox and BleedBox for one page, in output coordinates.
-
-    MediaBox is the base sheet: without a target its size is the source page
-    minus the signed (top, bottom, left, right) Ränder; a target is
-    ("percent", factor) of the source or ("size", (w, h)) absolute, and its
-    centred margins are derived from the source page. The BleedBox target sits
-    inside MediaBox: ("size", (w, h)) centres that area, ("media", None) uses
-    the MediaBox itself so content scaling fills the sheet, and no target
-    leaves the BleedBox equal to MediaBox unscaled. CropBox stays the sheet.
-    Returns (media_box, bleed_box, origin, resolved_media_margins,
-    source_offset).
-    """
+def resolve_sheet(pw, ph, media_margins, media_target):
+    """Return sheet dimensions and signed (top, bottom, left, right) margins."""
     top, bottom, left, right = media_margins
     if media_target is None:
         width, height = pw - left - right, ph - top - bottom
@@ -39,19 +29,7 @@ def resolve_boxes(pw, ph, media_margins, media_target, crop_target=None):
         media_margins = (top, bottom, left, right)
     if width < 1 or height < 1:
         raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
-    media = (0.0, 0.0, width, height)
-    source_offset = (-left, -bottom)
-    if crop_target is not None and crop_target[0] == "size":
-        cw, ch = crop_target[1]
-        if cw > width + 0.001 or ch > height + 0.001:
-            raise ValueError(tr("Die BleedBox passt nicht in die Blattgröße."))
-        x, y = (width - cw) / 2, (height - ch) / 2
-        bleed_box = (x, y, x + cw, y + ch)
-        origin = (x, y)
-    else:
-        bleed_box = media
-        origin = (0.0, 0.0)
-    return media, bleed_box, origin, media_margins, source_offset
+    return width, height, media_margins
 
 
 @dataclass(frozen=True)
@@ -72,6 +50,20 @@ class PressBoxes:
         return bool(any(self.bleed) or any(self.trim) or self.trim_size or self.marks
                     or any(self.offset) or self.placement in ("safe", "custom", "fill"))
 
+    def on_sheet(self, width, height, source_width, source_height, margins, bleed_target):
+        """Fit the bleed area inside the sheet before laying out trim and ink."""
+        bw, bh = width, height
+        if bleed_target is not None and bleed_target[0] == "size":
+            bw, bh = bleed_target[1]
+            if bw > width + 0.001 or bh > height + 0.001:
+                raise ValueError(tr("Die BleedBox passt nicht in die Blattgröße."))
+            # A standard size can differ from a source sheet by PDF rounding.
+            bw, bh = min(bw, width), min(bh, height)
+        origin = ((width - bw) / 2, (height - bh) / 2)
+        return self.layout(bw, bh, source_width, source_height, margins,
+                           origin=origin, source_offset=(-margins[2], -margins[1]),
+                           outer_sheet=(0.0, 0.0, width, height))
+
     def layout(self, width, height, source_width, source_height,
                margins=(0, 0, 0, 0), origin=(0, 0), source_offset=None,
                outer_sheet=None):
@@ -80,7 +72,6 @@ class PressBoxes:
         # edge (the MediaBox), while the artwork and trim stay in the box.
         outer = outer_sheet or sheet
         bleed = _inset(sheet, self.bleed)
-        trim = _inset(bleed, self.trim)
         if self.trim_offset is not None:
             # A job specified as "A4 plus 3 mm" fixes the finished size and
             # grows bleed outwards. Centre the finished piece on each sheet.
@@ -93,7 +84,13 @@ class PressBoxes:
             tw, th = self.trim_size
             x = (bleed[0] + bleed[2] - tw) / 2
             y = (bleed[1] + bleed[3] - th) / 2
-            trim = (x, y, x + tw, y + th)
+            # Avoid declaring a TrimBox outside BleedBox by a rounding error.
+            trim = (max(bleed[0], x), max(bleed[1], y),
+                    min(bleed[2], x + tw), min(bleed[3], y + th))
+            if tw > bleed[2] - bleed[0] + 0.001 or th > bleed[3] - bleed[1] + 0.001:
+                raise ValueError(tr("Die TrimBox passt nicht in die BleedBox."))
+        else:
+            trim = _inset(bleed, self.trim)
         if (min(bleed[2] - bleed[0], bleed[3] - bleed[1]) < 1
                 or min(bleed[0] - sheet[0], bleed[1] - sheet[1],
                        sheet[2] - bleed[2], sheet[3] - bleed[3]) < -0.001):
@@ -226,27 +223,29 @@ def _bake_print_appearances(pdf, selected):
 
 def write_press_boxes(src, out, positions, margins, media_target, crop_target, settings, report):
     changed = 0
+    write_boxes = settings.has_boxes or crop_target is not None
     directory = os.path.dirname(os.path.abspath(out))
     with tempfile.TemporaryDirectory(prefix=".copyshop-boxes-", dir=directory) as stage:
         staged = os.path.join(stage, "layout.pdf")
+        if not (write_boxes or media_target is not None or any(margins)):
+            # Opening and saving through QPDF rewrites even a job that
+            # requests no layout changes. Keep this copy byte-for-byte.
+            report.check()
+            shutil.copyfile(src, staged)
+            report.check()
+            os.replace(staged, out)
+            return 0
         with pikepdf.open(src) as pdf:
             report.check()
-            if settings.has_boxes:
-                _bake_print_appearances(pdf, positions)
+            _bake_print_appearances(pdf, positions)
             for index, page in enumerate(pdf.pages):
                 report.check()
                 if positions is not None and index not in positions:
                     continue
                 pw, ph = _visible_size(page)
-                media, bleed_target, origin, edges, source_offset = resolve_boxes(
-                    pw, ph, margins, media_target, crop_target)
-                width, height = media[2] - media[0], media[3] - media[1]
-                target_width = bleed_target[2] - bleed_target[0]
-                target_height = bleed_target[3] - bleed_target[1]
-                bleed, trim, placement, marks = settings.layout(
-                    target_width, target_height, pw, ph, edges, origin=origin,
-                    source_offset=source_offset,
-                    outer_sheet=(media[0], media[1], media[2], media[3]))
+                width, height, edges = resolve_sheet(pw, ph, margins, media_target)
+                bleed, trim, placement, marks = settings.on_sheet(
+                    width, height, pw, ph, edges, crop_target)
                 visible = _visible_box(page)
                 display = _display_matrix(visible, _inherited_rotate(page))
                 matrix = _mat_mul(display, placement)
@@ -262,9 +261,10 @@ def write_press_boxes(src, out, positions, margins, media_target, crop_target, s
                 # (MediaBox); the BleedBox section defines /BleedBox inside it.
                 if "/UserUnit" in page.obj:
                     del page.obj["/UserUnit"]
-                if settings.has_boxes or crop_target is not None:
+                if write_boxes:
                     page.obj["/BleedBox"] = pikepdf.Array(bleed)
-                if settings.has_boxes:
+                    # Trim defaults to CropBox in PDF. Write it explicitly even
+                    # with zero insets so it follows the smaller BleedBox.
                     page.obj["/TrimBox"] = pikepdf.Array(trim)
                 if marks:
                     page.contents_add(pdf.make_stream(_crop_mark_stream(marks)))

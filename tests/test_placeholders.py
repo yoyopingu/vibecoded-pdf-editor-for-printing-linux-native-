@@ -60,7 +60,7 @@ def test_pending_pages_show_their_original_source_number():
 
 
 def test_crop_pane_does_not_wait_for_a_complex_source_page():
-    _open(FX['normal'])
+    state = _open(FX['normal'])
     page_size_pt(FX['normal'], 0)
     _FullPageCache.invalidate(FX['normal'])
     _ThumbnailCache.invalidate(FX['normal'])
@@ -86,6 +86,12 @@ def test_crop_pane_does_not_wait_for_a_complex_source_page():
         fitted, _ = panel._render_preview(300, 300, 1.0, async_load=True)
         assert 0.68 < fitted.width() / fitted.height() < 0.73, (
             "the numbered placeholder stayed square after its geometry arrived")
+        previous = panel._preview_task
+        state.current_page = 1
+        panel._render_preview(300, 300, 1.0, async_load=True)
+        assert not previous._active, "the previous raster can delay the next page's dimensions"
+        state.current_page = 0
+        panel._render_preview(300, 300, 1.0, async_load=True)
     finally:
         release.set()
         render_queue._render_image = original

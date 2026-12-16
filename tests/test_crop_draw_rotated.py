@@ -52,3 +52,25 @@ def test_crop_page_file_maps_fractions_of_a_rotated_page():
         assert abs(h - sh * .8) < max(5, sh * .03)
     finally:
         os.unlink(dest)
+
+
+def test_crop_page_file_keeps_the_selected_pages_form_editable():
+    import pikepdf
+    from reportlab.pdfgen import canvas
+
+    source = os.path.join(_TMP, "quick_crop_form.pdf")
+    doc = canvas.Canvas(source, pagesize=(200, 300))
+    for name in ("first", "second"):
+        doc.acroForm.textfield(name=name, value=name, x=30, y=40)
+        doc.showPage()
+    doc.save()
+    dest = crop_page_file(source, 1, 0, (.05, .05, .95, .95))
+    try:
+        with pikepdf.open(dest) as pdf:
+            assert len(pdf.pages) == 1
+            fields = pdf.Root.AcroForm.Fields
+            assert [str(field.T) for field in fields] == ["second"]
+            assert str(fields[0].V) == "second"
+            assert fields[0].objgen == pdf.pages[0].obj.Annots[0].objgen
+    finally:
+        os.unlink(dest)

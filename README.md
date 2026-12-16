@@ -339,9 +339,10 @@ cut marks print. The coloured guides stay on screen.
    choose A4 as the finished size. Use larger stock to leave space for **Add
    crop marks**. The marks align with the TrimBox and sit outside the bleed.
 
-You can also set each box by entering individual edge distances. In print
-layouts, printable form values and stamps become part of the artwork on
-processed pages.
+With the default settings, exporting a copy keeps the original page boxes and
+editable forms. When you change the layout, printable form values and stamps
+on the processed pages become part of the artwork so they follow the same
+crop and scale.
 
 ### Crop with the mouse
 

@@ -200,19 +200,30 @@ def test_press_layout_moves_printed_form_values_without_flattening_other_pages()
     _open(source)
     panel = CropResizePanel()
     try:
-        panel._trim_insets.link.setChecked(True)
-        panel._trim_edges[0].setValue(3)
         out = os.path.join(_TMP, "press_layout_form_output.pdf")
         panel.save_pdf = lambda *_: out
         panel.open_result = lambda *_: None
         _sync_async(panel)
-        panel._run_action()
-        assert "first" in PdfReader(out).pages[0].extract_text()
-        with pikepdf.open(out) as pdf:
-            assert not pdf.pages[0].obj.get("/Annots")
-            fields = pdf.Root.AcroForm.Fields
-            assert [str(field.T) for field in fields] == ["second"]
-            assert fields[0].objgen == pdf.pages[1].obj.Annots[0].objgen
+        panel._trim_insets.link.setChecked(True)
+        panel._trim_edges[0].setValue(3)
+
+        def leftmost_printed_value():
+            panel._run_action()
+            page = PdfReader(out).pages[0]
+            assert "first" in page.extract_text()
+            with pikepdf.open(out) as pdf:
+                assert not pdf.pages[0].obj.get("/Annots")
+                fields = pdf.Root.AcroForm.Fields
+                assert [str(field.T) for field in fields] == ["second"]
+                assert fields[0].objgen == pdf.pages[1].obj.Annots[0].objgen
+            return _ink_margins(out)[0]
+
+        left = leftmost_printed_value()
+        # A sheet-only change must move the printed value too, even without
+        # explicit bleed, trim or marks.
+        panel._trim_edges[0].setValue(0)
+        panel.cl2.setValue(-10)
+        assert abs(leftmost_printed_value() - left - 10) < .3
     finally:
         _dispose(panel)
 
@@ -465,6 +476,70 @@ def test_mediabox_frames_the_cropbox_and_previews_it():
         _dispose(panel)
 
 
+def test_sheet_fields_follow_the_browsed_page_and_clear_stale_orientation():
+    from tools.i18n import tr
+    from tools.render.region import page_size_pt
+
+    state = _open(FX["mixed"])
+    panel = CropResizePanel()
+    try:
+        panel.apply_all.setChecked(True)
+        panel._render_preview(320, 420, 1)
+        panel._page_bar.setValue(1)
+        pw, ph = page_size_pt(FX["mixed"], 1)
+        panel._media_format.set_format("A5")
+        panel._media_format.landscape.setChecked(True)
+        panel._media_pct.setValue(40)
+        assert state.current_page == 0
+        assert not panel._media_format.landscape.isChecked()
+        w, h = panel._media_format.target_size_pt()
+        assert abs(w - pw * .4) < .2 and abs(h - ph * .4) < .2
+
+        # Edit a reflected millimetre field: it becomes an absolute size
+        # with the same axes, not a swap caused by an earlier preset.
+        panel._media_format.width_mm.setValue(125)
+        _, target = panel._media_target
+        assert abs(target[0] / MM - 125) < .01
+        assert abs(target[1] - h) < .01
+        panel._media_format.set_format("A5")
+        assert abs(panel.ct.value() - (ph / MM - 210) / 2) < .01
+    finally:
+        _dispose(panel)
+
+
+def test_crop_defaults_preserve_declared_boxes_and_editable_fields():
+    import pikepdf
+    from reportlab.pdfgen import canvas
+
+    source = os.path.join(_TMP, "unchanged_press_form.pdf")
+    form = canvas.Canvas(source, pagesize=(200, 300))
+    form.acroForm.textfield(name="name", value="copy", x=38, y=130)
+    form.showPage()
+    form.save()
+    with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+        pdf.pages[0].BleedBox = [10, 10, 190, 290]
+        pdf.pages[0].TrimBox = [20, 20, 180, 280]
+        pdf.save(source)
+
+    _open(source)
+    panel = CropResizePanel()
+    try:
+        out = os.path.join(_TMP, "unchanged_press_copy.pdf")
+        panel.save_pdf = lambda *_: out
+        panel.open_result = lambda *_: None
+        _sync_async(panel)
+        panel._run_action()
+        with open(source, "rb") as original, open(out, "rb") as copy:
+            assert original.read() == copy.read()
+        with pikepdf.open(out) as pdf:
+            page = pdf.pages[0]
+            assert list(page.BleedBox) == [10, 10, 190, 290]
+            assert list(page.TrimBox) == [20, 20, 180, 280]
+            assert pdf.Root.AcroForm.Fields[0].objgen == page.obj.Annots[0].objgen
+    finally:
+        _dispose(panel)
+
+
 def test_cropbox_fixed_and_custom_sizes_stay_inside_mediabox():
     import pikepdf
     from tools.i18n import tr
@@ -500,6 +575,7 @@ def test_cropbox_fixed_and_custom_sizes_stay_inside_mediabox():
             assert all(abs(a - b) < .1 for a, b in zip(media, (0, 0, 210, 297)))
             assert all(abs(a - b) < .1 for a, b in zip(crop, (0, 0, 210, 297)))
             assert all(abs(a - b) < .1 for a, b in zip(bleed, (31, 43.5, 179, 253.5)))
+            assert list(page.trimbox) == list(page.bleedbox)
 
         # Editing the MediaBox Ränder drops the format preset, not the CropBox.
         panel.cl2.setValue(5)

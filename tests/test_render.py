@@ -307,6 +307,33 @@ def test_a_narrower_thumbnail_is_shrunk_not_re_rendered():
         _ThumbnailCache.invalidate()
 
 
+def test_rotated_thumbnail_reuse_keeps_the_requested_display_size():
+    import tools.render.queue as queue
+    from tools.render.region import page_size_pt
+
+    path = FX["normal"]
+    _ThumbnailCache.invalidate(path)
+    original = queue._render_image
+    renders = []
+
+    def render(*args, **kwargs):
+        renders.append(args[2])
+        return original(*args, **kwargs)
+
+    queue._render_image = render
+    try:
+        pw, ph = page_size_pt(path, 0)
+        for width in (256, 200):
+            queue._ThumbTask(0, 0, path, 0, 90, width, None).run()
+            image = _ThumbnailCache.get((path, 0, 90, width))
+            assert image.height() == width
+            assert image.width() == round(width * ph / pw)
+        assert renders == [256]
+    finally:
+        queue._render_image = original
+        _ThumbnailCache.invalidate(path)
+
+
 def _count_page_loads():
     """Spy on FPDF_LoadPage. Returns (restore, loaded) where `loaded` collects
     the page indexes asked for."""
@@ -555,9 +582,17 @@ def test_switching_tabs_does_not_throw_away_the_other_tab_s_renders():
     from tools.viewer.panel import PageViewerPanel
     from tools.render.caches import _FullPageCache
     from tests.support import _settle, _spin
+    from tools.app_state import AppState
 
     _FullPageCache.invalidate()
     vp = PageViewerPanel(); vp.resize(900, 700); vp.show()
+    state = AppState.get()
+    signalled = []
+
+    def capture_context(path):
+        signalled.append((path, state.page_model))
+
+    state.pdf_changed.connect(capture_context)
     try:
         vp.open_file(FX["normal"])
         _settle(vp, lambda: vp.tabs.count() and vp.tabs.currentWidget().single._last_pm,
@@ -574,6 +609,8 @@ def test_switching_tabs_does_not_throw_away_the_other_tab_s_renders():
         _spin(40)
         for idx in (0, 1, 0):                 # back and forth, as a reader does
             vp.tabs.setCurrentIndex(idx)
+            tab = vp.tabs.currentWidget()
+            assert signalled[-1] == (tab.pdf_path, tab.model)
             _spin(20)
 
         kept = {k[1] for k in _FullPageCache._store if k[0] == FX["normal"]}
@@ -581,6 +618,7 @@ def test_switching_tabs_does_not_throw_away_the_other_tab_s_renders():
             f"switching tabs discarded pages {sorted(first - kept)} of the file "
             f"that was left — it will render them all again")
     finally:
+        state.pdf_changed.disconnect(capture_context)
         vp.deleteLater(); _app.processEvents()
     return f"{len(first)} rendered pages survived three tab switches"
 
