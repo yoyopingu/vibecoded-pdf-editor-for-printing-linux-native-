@@ -335,10 +335,12 @@ cut marks print. The coloured guides stay on screen.
 3. In **Finished size**, choose **Abstände zur BleedBox** and set the
    **Anschnitt** insets, or pick a fixed format to centre it inside the
    BleedBox. For A4 with 3 mm bleed, set the BleedBox to 216 × 303 mm and
-   choose A4 as the finished size. The **Crop marks** menu offers standard
-   corners, short corners for tight stock, and corners with cutting guides.
-   Corner marks align with the TrimBox and sit outside the bleed. The optional
-   two guides per edge sit 1 mm outside the finished cut, in the waste strip.
+   choose A4 as the finished size. Turn on **Add crop marks** and choose a
+   **Crop mark pattern**. **Corner marks with 1 mm cutting guides** add two
+   guides per edge that survive the perpendicular cuts. **Corner marks with
+   registration crosses** add targets outside the bleed for comparing
+   front-to-back alignment. **Cut outline for ruler and knife** draws four
+   continuous waste-side lines. Cut along the inside edge of each line.
 
 With the default settings, exporting a copy keeps the original page boxes and
 editable forms. When you change the layout, printable form values and stamps
@@ -360,9 +362,10 @@ with A4 trim and place two pieces at 100% on independently sized press stock.
 Clear that checkbox to arrange the original pages from the Page Manager.
 
 Switch between **Page** and **Sheet** to inspect a piece or navigate the
-imposed sheets. Piece marks align with the individual trim edges and start
-outside the bleed. Sheet marks align with the outside of the grid and sit
-in the sheet margins. Leave room for both when choosing stock and gutters.
+imposed sheets. The pattern chosen in **Finished size** applies to both
+N-Up mark options. Piece marks follow individual trim edges and sheet marks
+follow the outside of the grid. The defaults are 3 mm sheet margins and
+6 mm gutters. Leave room for marks when choosing stock and gutters.
 The grid uses the Page Manager selection in displayed order. **All PDF pages**
 includes the entire document, as does leaving the selection empty. Run writes
 the assembled PDF in one export.

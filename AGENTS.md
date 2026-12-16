@@ -228,12 +228,12 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   settings keeps existing boxes and forms. Actual layout edits, including
   sheet-only changes, bake printable appearances on the processed pages
   before moving the artwork. Preview and export share box, placement and
-  cut-mark geometry. Cut marks align with TrimBox and begin outside BleedBox;
+  cut-mark geometry. Corner ticks align with TrimBox and begin outside BleedBox;
   `PressBoxes.layout(..., outer_sheet=...)` lets them use the slug between
   BleedBox and the outer MediaBox sheet. Preflight measures declared bleed
-  from BleedBox, excluding the slug used for marks. The TrimBox dropdown
-  also offers paired cutting guides 1 mm outside each trim edge. Those
-  guides deliberately sit in the waste strip, which may include bleed.
+  from BleedBox, excluding the slug used for marks. Mark activation is separate
+  from the pattern dropdown in TrimBox. The paired cutting guides and the
+  continuous hand-cut outline sit in the waste strip, which may include bleed.
   Document box overlays are screen-only. The TrimBox format is either edge
   insets from BleedBox or a fixed size centred inside BleedBox; there is no
   add-bleed-to-finished-size option.
@@ -255,7 +255,8 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   Compose preparation and placement geometry for vector export and the
   Sheet preview. Page and Sheet share the navigation controls. Read metadata
   in an owned job and reuse the visible PageModel sources and screen caches.
-- N-Up piece marks align with placed trim and start outside placed bleed.
+- N-Up piece marks align with placed trim. Both N-Up mark options use
+  the TrimBox pattern, independently of its activation checkbox.
   The full visible page is the fallback if the source declares no boxes.
   The whole-sheet option marks the grid's perimeter in the stock margins.
   Blank slots have no piece marks. Marks stay clear of neighbouring artwork

@@ -10,10 +10,11 @@ import pikepdf
 from tools.i18n import tr
 from tools.pagebox import (_box_rect, _display_matrix, _inherited_rotate, _mat_mul,
                            _visible_box, _visible_size, transform_rect)
-from tools.panels._cropmarks import _crop_mark_segments, _crop_mark_stream
+from tools.panels._cropmarks import (DEFAULT_TRIM_MARK_PATTERN, _crop_mark_segments,
+                                   _crop_mark_stream, _trim_mark_segments)
 from tools.panels._imposition import (_slot_placement, _flatten_annots,
                                       form_factory, full_scale_problem)
-from tools.panels._press_boxes import PagePreparation, PressBoxes
+from tools.panels._press_boxes import PagePreparation
 
 
 def _nup_sheet_count(n_pages, n_slot, mode):
@@ -137,6 +138,7 @@ class NUpLayout:
     sheet_marks: tuple
     mode: str
     page_marks: bool
+    mark_pattern: str
 
     @property
     def slots(self):
@@ -173,13 +175,15 @@ class NUpLayout:
         # A tight gutter may leave no room for a tick. Never draw a piece
         # mark over neighbouring artwork or outside the physical sheet.
         width, height = self.params[:2]
+        stock = (0, 0, width, height)
         marks = []
         for i, piece in enumerate(pieces):
             if piece.trim is None or piece.bleed is None:
                 continue
             others = [other.clip for j, other in enumerate(pieces)
                       if i != j and other.clip is not None]
-            segments = _crop_mark_segments((piece.trim,), bleed_rects=(piece.bleed,))
+            segments = _trim_mark_segments(piece.trim, piece.bleed, stock,
+                                           self.mark_pattern, strict=False)
             for segment in segments:
                 x0, y0, x1, y1 = segment
                 left, right = sorted((x0, x1))
@@ -205,6 +209,7 @@ class NUpSettings:
     page_marks: bool
     sheet_marks: bool
     preparation: PagePreparation = None
+    mark_pattern: str = DEFAULT_TRIM_MARK_PATTERN
 
     @property
     def cells(self):
@@ -245,10 +250,9 @@ class NUpSettings:
         if self.sheet_marks:
             # The grid footprint is the sheet's finished area. Stock margins
             # provide the slug; individual pieces have their own trim and bleed.
-            frame = PressBoxes((0, 0, 0, 0), (0, 0, 0, 0), "actual", (0, 0), "corners")
-            _, _, marks = frame.box_geometry(
-                width - ml - mr, height - mt - mb, (ml, mb), (0, 0, width, height))
-        return NUpLayout(params, tuple(marks), self.mode, self.page_marks)
+            grid = (ml, mb, width - mr, height - mt)
+            marks = _trim_mark_segments(grid, grid, (0, 0, width, height), self.mark_pattern)
+        return NUpLayout(params, tuple(marks), self.mode, self.page_marks, self.mark_pattern)
 
 
 def write_nup(src, out, pages, representative, settings, report):

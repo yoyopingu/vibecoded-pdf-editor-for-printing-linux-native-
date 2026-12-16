@@ -5,36 +5,80 @@ from tools.i18n import tr
 from tools.paper import MM_TO_PT
 
 
-def _trim_mark_segments(trim, bleed, stock, pattern):
-    """Keep corner ticks in the slug and optional guides in the final waste strips."""
+DEFAULT_TRIM_MARK_PATTERN = "guides"
+
+
+def _trim_mark_segments(trim, bleed, stock, pattern, *, strict=True):
+    """Lay out marks in stock coordinates; imposed pieces can omit tight marks."""
     tx0, ty0, tx1, ty1 = trim
     bx0, by0, bx1, by1 = bleed
     sx0, sy0, sx1, sy1 = stock
-    compact = pattern == "compact"
-    gap, length = (1, 4) if compact else (2, 7)
-    error = (tr("Für kurze Schnittmarken rund um die BleedBox mindestens 0,9 mm Platz lassen.")
-             if compact else
-             tr("Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen."))
+    if pattern == "outline":
+        return _trim_outline(trim, stock, strict)
+
+    gap, length = 2, 7
     segments = []
     for tx, bx, dx in ((tx0, bx0, -1), (tx1, bx1, 1)):
         for ty, by, dy in ((ty0, by0, -1), (ty1, by1, 1)):
-            ax, ex = _mark_span(bx, sx0, sx1, dx, gap, length, error)
-            ay, ey = _mark_span(by, sy0, sy1, dy, gap, length, error)
-            segments.extend(((ax, ty, ex, ty), (tx, ay, tx, ey)))
+            horizontal = _mark_span(bx, sx0, sx1, dx, gap, length, strict)
+            vertical = _mark_span(by, sy0, sy1, dy, gap, length, strict)
+            if horizontal:
+                segments.append((horizontal[0], ty, horizontal[1], ty))
+            if vertical:
+                segments.append((tx, vertical[0], tx, vertical[1]))
+    if pattern == "registration":
+        # Mid-edge targets let operators check front/back alignment against
+        # transmitted light. Fit each cross in the same slug as the ticks.
+        mx, my = (tx0 + tx1) / 2, (ty0 + ty1) / 2
+        for edge, limit, direction in ((bx0, sx0, -1), (bx1, sx1, 1)):
+            segments.extend(_registration_cross(edge, limit, direction, my))
+        for edge, limit, direction in ((by0, sy0, -1), (by1, sy1, 1)):
+            segments.extend((y0, x0, y1, x1) for x0, y0, x1, y1 in
+                            _registration_cross(edge, limit, direction, mx))
     if pattern == "guides":
         # Reference the trim edge so the offset stays 1 mm even with bleed.
         # The guides are on the waste side and between the perpendicular cuts.
         x_guides = _guide_spans(tx0, tx1, length)
         y_guides = _guide_spans(ty0, ty1, length)
         for x in (tx0 - MM_TO_PT, tx1 + MM_TO_PT):
-            if not sx0 + .3 <= x <= sx1 - .3:
+            if sx0 + .3 <= x <= sx1 - .3:
+                segments.extend((x, start, x, end) for start, end in y_guides)
+            elif strict:
                 raise ValueError(tr("Für die Hilfslinien rund um die TrimBox mindestens 1,2 mm Platz lassen."))
-            segments.extend((x, start, x, end) for start, end in y_guides)
         for y in (ty0 - MM_TO_PT, ty1 + MM_TO_PT):
-            if not sy0 + .3 <= y <= sy1 - .3:
+            if sy0 + .3 <= y <= sy1 - .3:
+                segments.extend((start, y, end, y) for start, end in x_guides)
+            elif strict:
                 raise ValueError(tr("Für die Hilfslinien rund um die TrimBox mindestens 1,2 mm Platz lassen."))
-            segments.extend((start, y, end, y) for start, end in x_guides)
     return segments
+
+
+def _trim_outline(trim, stock, strict):
+    # Put the full stroke in waste. Its inside edge is the straightedge line.
+    x0, y0, x1, y1 = trim
+    sx0, sy0, sx1, sy1 = stock
+    inset = .25
+    sides = ((x0, sx0, -1, (x0 - inset, y0, x0 - inset, y1)),
+             (x1, sx1, 1, (x1 + inset, y0, x1 + inset, y1)),
+             (y0, sy0, -1, (x0, y0 - inset, x1, y0 - inset)),
+             (y1, sy1, 1, (x0, y1 + inset, x1, y1 + inset)))
+    segments = [segment for edge, limit, direction, segment in sides
+                if (limit - edge) * direction >= .55]
+    if strict and len(segments) != 4:
+        raise ValueError(tr("Für die Schnittkontur rund um die TrimBox mindestens 0,2 mm Platz lassen."))
+    return segments
+
+
+def _registration_cross(edge, limit, direction, axis):
+    # Keep the centre at a fixed offset so a gutter and an outer margin
+    # produce matching targets when the sheet is flipped.
+    offset = 2.5
+    half = min(2, (limit - edge) * direction - offset - .3)
+    if half < .5:
+        return ()
+    centre = edge + direction * offset
+    return ((centre - half, axis, centre + half, axis),
+            (centre, axis - half, centre, axis + half))
 
 
 def _guide_spans(low, high, length):
@@ -44,21 +88,19 @@ def _guide_spans(low, high, length):
             for fraction in (1 / 6, 5 / 6)]
 
 
-def _mark_span(edge, low, high, direction, gap, length, error):
+def _mark_span(edge, low, high, direction, gap, length, strict):
     start = edge + direction * gap
     limit = (low + .3) if direction < 0 else (high - .3)
     extent = min(length, (limit - start) * direction)
     if extent < 1:
-        raise ValueError(error)
+        if strict:
+            raise ValueError(tr("Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen."))
+        return None
     return start, start + direction * extent
 
 
 def _crop_mark_segments(rects, length=7.0, gap=2.0, *, bleed_rects=None):
-    """L-shaped crop/cut marks at each rectangle corner: two short line segments
-    per corner, offset outward from the trim by `gap` and `length` long (PDF
-    points). Returns a flat list of (x0, y0, x1, y1) line segments. Shared by the
-    N-Up page marks and the Crop tool's size marks. If bleed differs from
-    trim, the ticks stay aligned with the trim and start outside the bleed."""
+    """Fixed-length corner ticks and edge guides for legacy mark callers."""
     segs = []
     for (x0, y0, x1, y1), (bl, bb, br, bt) in zip(
             rects, rects if bleed_rects is None else bleed_rects):

@@ -31,7 +31,7 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
         panel._crop_format.set_custom_size(216, 303)
         panel.trim.button.click()
         panel._trim_format.set_format("A4")
-        panel._press_marks.setCurrentIndex(panel._press_marks.findData("corners"))
+        panel._press_marks.setChecked(True)
         _app.processEvents()
         assert panel._tool_scroll.horizontalScrollBar().maximum() == 0
         assert panel.trim.body.isVisible() and not panel.sheet.body.isVisible()
@@ -56,7 +56,7 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
         # Inspect the exact preview segments and their exported PDF strokes.
         # The corner pattern stays intact, and guides sit in the waste strip
         # so they survive the two perpendicular cuts.
-        panel._press_marks.setCurrentIndex(panel._press_marks.findData("guides"))
+        panel._mark_pattern.setCurrentIndex(panel._mark_pattern.findData("guides"))
         with patch.object(panel, "_render_sheet", wraps=panel._render_sheet) as draw:
             preview, _ = panel._render_preview(600, 800, 1)
             assert preview is not None
@@ -79,14 +79,27 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
         for y in (ty0 - MM, ty1 + MM):
             horizontal = [(x0, x1) for x0, y0, x1, y1 in guides if abs(y0 - y) < .01 and y0 == y1]
             assert len(horizontal) == 2 and all(tx0 < x0 < x1 < tx1 for x0, x1 in horizontal)
-        panel._press_marks.setCurrentIndex(panel._press_marks.findData("compact"))
-        _, _, compact = panel._press_settings().box_geometry(216 * MM, 303 * MM,
-            (7 * MM, 8.5 * MM), (0, 0, 230 * MM, 320 * MM))
-        assert len(compact) == 8
-        assert all(abs(abs(x1 - x0) + abs(y1 - y0) - 4) < .01
-                   for x0, y0, x1, y1 in compact)
-        # With the marks off, only the edge-to-edge source frame contributes ink.
-        panel._press_marks.setCurrentIndex(0)
+        stock = (0, 0, 230 * MM, 320 * MM)
+        for pattern, count in (("registration", 16), ("outline", 4)):
+            panel._mark_pattern.setCurrentIndex(panel._mark_pattern.findData(pattern))
+            bleed, trim, marks = panel._press_settings().box_geometry(
+                216 * MM, 303 * MM, (7 * MM, 8.5 * MM), stock)
+            assert len(marks) == count
+            if pattern == "registration":
+                bx0, by0, bx1, by1 = bleed
+                for a, b in zip(marks[8::2], marks[9::2]):
+                    x, y = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+                    assert (x, y) == ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+                    assert x < bx0 or x > bx1 or y < by0 or y > by1
+            else:
+                x0, y0, x1, y1 = trim
+                assert marks == [(x0 - .25, y0, x0 - .25, y1),
+                                 (x1 + .25, y0, x1 + .25, y1),
+                                 (x0, y0 - .25, x1, y0 - .25),
+                                 (x0, y1 + .25, x1, y1 + .25)]
+        # Turning the marks off keeps the selected pattern and exports only ink.
+        panel._press_marks.setChecked(False)
+        assert panel._mark_pattern.currentData() == "outline"
         opened.clear()
         panel._run_action()
         assert _wait_for(lambda: opened == [out])
@@ -133,7 +146,7 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
         panel._crop_format.set_custom_size(123, 190)
         for field, inset in zip(panel._trim_edges, (5, 3, 3, 3)):
             field.setValue(inset)
-        panel._press_marks.setCurrentIndex(panel._press_marks.findData("corners"))
+        panel._press_marks.setChecked(True)
         preview, status = panel._render_preview(445, 630, 1)
         assert preview is not None
         assert all(name in status for name in ("CropBox", "BleedBox", "TrimBox"))
@@ -157,10 +170,10 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
             assert "/TrimBox" not in output.pages[1].obj
             marks = [line.split() for line in page.obj.Contents[-1].read_bytes().splitlines()
                      if line.endswith(b" l S")]
-            assert len(marks) == 8
+            assert len(marks) == 16
             bx0, by0, bx1, by1 = map(float, page.bleedbox)
             tx0, ty0, tx1, ty1 = map(float, page.trimbox)
-            for ax, ay, _, bx, by, *_ in marks:
+            for ax, ay, _, bx, by, *_ in marks[:8]:
                 ax, ay, bx, by = map(float, (ax, ay, bx, by))
                 assert 0 < min(ax, bx) <= max(ax, bx) < 148 * MM
                 assert 0 < min(ay, by) <= max(ay, by) < 210 * MM
@@ -200,7 +213,7 @@ def test_press_layout_validates_stock_and_can_position_artwork_off_center():
     panel = CropResizePanel()
     try:
         _open(FX["normal"])
-        panel._press_marks.setCurrentIndex(panel._press_marks.findData("corners"))
+        panel._press_marks.setChecked(True)
         preview, message = panel._render_preview(400, 500, 1)
         assert preview is None and "BleedBox" in message
         out = os.path.join(_TMP, "press_layout_rejected.pdf")

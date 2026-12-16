@@ -9,7 +9,7 @@ from reportlab.pdfgen import canvas
 from tests.support import _TMP, _app, _nup_panel, _open, _sync_async, _wait_for
 from tools.jobs import null_progress, submit
 from tools.panels.nup import _build_nup
-from tools.panels._cropmarks import _crop_mark_segments
+from tools.panels._cropmarks import _crop_mark_segments, _trim_mark_segments
 from tools.render.images import _render_image
 from tools.render.region import cached_page_size_pt, page_size_pt
 from tools.i18n import tr
@@ -76,10 +76,10 @@ def test_nup_trim_marks_match_real_page_edges_in_preview_and_pdf():
                 margins=(30, 50, 40, 60), gaps=(20, 40))
             panel._grid_image = lambda source, *_: images[source[1]]
             shown = []
-            def marks(rects, **kwargs):
-                shown.extend(rects)
-                return _crop_mark_segments(rects, **kwargs)
-            with patch('tools.panels.nup._crop_mark_segments', side_effect=marks):
+            def marks(trim, *args, **kwargs):
+                shown.append(trim)
+                return _trim_mark_segments(trim, *args, **kwargs)
+            with patch('tools.panels.nup._trim_mark_segments', side_effect=marks):
                 preview, _ = panel._render_preview(1200, height * 2, 1.0)
             assert len(shown) == len(expected)
             for actual, wanted in zip(shown, expected):
@@ -133,6 +133,9 @@ def test_nup_combines_independent_piece_and_stock_formats_with_marks():
     panel = _nup_panel()
     try:
         panel.rows.setValue(1)
+        assert [edge.value() for edge in panel._nup_edges.fields] == [3] * 4
+        assert (panel.gap_h.value(), panel.gap_v.value()) == (6, 6)
+        assert not panel._press_marks.isChecked()
         custom = tr("Benutzerdefiniert (mm)")
         for selector, size in ((panel._media_format, (80, 60)),
                                (panel._crop_format, (72, 54)),
@@ -169,8 +172,8 @@ def test_nup_combines_independent_piece_and_stock_formats_with_marks():
             assert len(pdf.pages) == 1
             page = pdf.pages[0]
             for box, expected in ((page.CropBox, (0, 0, 200, 150)),
-                                  (page.BleedBox, (5, 5, 195, 145)),
-                                  (page.TrimBox, (5, 5, 195, 145))):
+                                  (page.BleedBox, (3, 3, 197, 147)),
+                                  (page.TrimBox, (3, 3, 197, 147))):
                 assert all(abs(float(a) / MM_TO_PT - b) < .001 for a, b in zip(box, expected))
             ops = pikepdf.parse_content_stream(page)
             assert sum(str(op) == "Do" for _, op in ops) == 2
@@ -178,11 +181,11 @@ def test_nup_combines_independent_piece_and_stock_formats_with_marks():
                          tuple(float(v) / MM_TO_PT for v in end))
                         for (start, move), (end, line) in zip(ops, ops[1:])
                         if str(move) == "m" and str(line) == "l"]
-            assert len(segments) == 40, "expected eight sheet marks and both pieces' marks"
-            # First piece is centred at (51.75, 75). Its bottom-left trim
-            # corner is (18.75, 51) and its bleed starts at x=15.75.
+            assert len(segments) == 48, "expected sheet and piece marks with cutting guides"
+            # First piece is centred at (50, 75). Its bottom-left trim
+            # corner is (17, 51) and its bleed starts at x=14.
             assert any(abs(y - 51) < .005 and abs(y2 - 51) < .005
-                       and abs(x - (15.75 - 2 / MM_TO_PT)) < .005 and x2 < x
+                       and abs(x - (14 - 2 / MM_TO_PT)) < .005 and x2 < x
                        for (x, y), (x2, y2) in segments)
             assert sum(str(op) == "W" for _, op in ops) == 2, "pieces must clip to their cells"
         image = _render_image(out, 0, 800)
@@ -190,15 +193,15 @@ def test_nup_combines_independent_piece_and_stock_formats_with_marks():
         assert image.pixelColor(580, 300).name() == "#ff0000"
         assert image.pixelColor(400, 300).name() == "#ffffff", "artwork crossed the gutter"
         # Automatic stock is based on the prepared size, even before any
-        # artwork is ready. Here it is 2×80 mm + 3 mm gap + 10 mm margins.
+        # artwork is ready. Here it is 2×80 mm + 6 mm gap + 6 mm margins.
         panel.out_fmt.reset()
         panel.nup_sheet_marks.setChecked(False)
-        auto_preview, _ = panel._render_preview(865, 350, 1)
-        assert abs(auto_preview.width() - 865) <= 1 and abs(auto_preview.height() - 350) <= 1
+        auto_preview, _ = panel._render_preview(860, 330, 1)
+        assert abs(auto_preview.width() - 860) <= 1 and abs(auto_preview.height() - 330) <= 1
         panel._run_action()
         with pikepdf.open(out) as pdf:
-            assert abs(float(pdf.pages[0].mediabox[2]) / MM_TO_PT - 173) < .001
-            assert abs(float(pdf.pages[0].mediabox[3]) / MM_TO_PT - 70) < .001
+            assert abs(float(pdf.pages[0].mediabox[2]) / MM_TO_PT - 172) < .001
+            assert abs(float(pdf.pages[0].mediabox[3]) / MM_TO_PT - 66) < .001
         panel.out_fmt.set_format(custom)
         panel.nup_sheet_marks.setChecked(True)
         # Bypass must use the original page dimensions and ignore even an
@@ -213,5 +216,44 @@ def test_nup_combines_independent_piece_and_stock_formats_with_marks():
             clips = [tuple(float(v) for v in rect) for (rect, op), (_, next_op)
                      in zip(ops, ops[1:]) if str(op) == "re" and str(next_op) == "W"]
             assert [clip[2:] for clip in clips] == [(120, 120), (200, 100)]
+    finally:
+        panel.close(); panel.deleteLater(); _app.processEvents()
+
+
+def test_nup_uses_the_trimbox_pattern_for_both_mark_toggles():
+    source = _source("nup-shared-pattern.pdf")
+    _open(source)
+    panel = _nup_panel()
+    try:
+        panel.rows.setValue(1)
+        panel.src_combo.setCurrentIndex(1)
+        panel.trim.button.click()
+        panel.nup_use_preparation.setChecked(False)
+        out = os.path.join(_TMP, "nup-shared-pattern-output.pdf")
+        _sync_async(panel)
+        panel.save_pdf = lambda *_: out
+        panel.open_result = lambda *_: None
+        assert not panel._press_marks.isChecked()
+        for pattern, piece_count, sheet_count in (("outline", 8, 4), ("registration", 32, 16)):
+            panel._mark_pattern.setCurrentIndex(panel._mark_pattern.findData(pattern))
+            for piece, sheet, count in ((True, False, piece_count), (False, True, sheet_count)):
+                panel.crop_marks.setChecked(piece)
+                panel.nup_sheet_marks.setChecked(sheet)
+                with patch("tools.panels.nup._trim_mark_segments",
+                           wraps=_trim_mark_segments) as preview_marks:
+                    preview, _ = panel._render_preview(600, 500, 1)
+                assert preview is not None
+                assert preview_marks.call_count == (2 if piece else 1)
+                assert all(call.args[3] == pattern for call in preview_marks.call_args_list)
+                panel._run_action()
+                with pikepdf.open(out) as pdf:
+                    ops = pikepdf.parse_content_stream(pdf.pages[0])
+                    assert sum(str(op) == "l" for _, op in ops) == count
+        panel.gap_h.setValue(9)
+        panel._nup_edges.fields[0].setValue(12)
+        panel._reset_values()
+        assert (panel.gap_h.value(), panel.gap_v.value()) == (6, 6)
+        assert [edge.value() for edge in panel._nup_edges.fields] == [3] * 4
+        assert panel._mark_pattern.currentData() == "guides"
     finally:
         panel.close(); panel.deleteLater(); _app.processEvents()

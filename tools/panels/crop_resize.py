@@ -17,6 +17,7 @@ from tools.i18n import tr
 from tools.pagebox import is_quarter_turned, transform_rect
 from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, PreviewPageBar
 from tools.panels._crop_controls import BoxSection, Insets, field_pair, measurement
+from tools.panels._cropmarks import DEFAULT_TRIM_MARK_PATTERN
 from tools.panels._press_boxes import PagePreparation, PressBoxes, resolve_sheet, write_press_boxes
 from tools.panels.nup import (NUpSettings, _nup_sheet_count, _nup_sheet_pages,
                               read_nup_piece_boxes, write_nup)
@@ -25,6 +26,8 @@ from tools.render.region import cached_page_size_pt, page_size_pt
 from tools.jobs import Progress, null_progress, submit
 from tools.viewer.box_overlay import paint_boxes
 
+_NUP_EDGE_MM = 3
+_NUP_GAP_MM = 6
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CROP / RESIZE
@@ -248,7 +251,8 @@ class CropResizePanel(BasePanel):
         self._media_pct.valueChanged.connect(self._on_media_pct_edited)
         self._trim_format.changed.connect(self._trim_format_changed)
         self._trim_insets.changed.connect(self._update_preview)
-        self._press_marks.currentIndexChanged.connect(self._update_preview)
+        self._press_marks.toggled.connect(self._update_preview)
+        self._mark_pattern.currentIndexChanged.connect(self._update_preview)
         self.apply_all.toggled.connect(self._update_preview)
 
     def _build_sheet_controls(self):
@@ -312,13 +316,13 @@ class CropResizePanel(BasePanel):
         options.addLayout(field_pair((tr("Spalten"), tr("Zeilen")), (self.cols, self.rows)))
         self._nup_edges = Insets(tr("Blattränder"))
         for field in self._nup_edges.fields:
-            field.setValue(5)
+            field.setValue(_NUP_EDGE_MM)
         self._nup_edges.changed.connect(self._update_preview)
         options.addWidget(self._nup_edges)
         labels = (tr("Horizontaler Abstand"), tr("Vertikaler Abstand"))
         self.gap_h, self.gap_v = (measurement(label) for label in labels)
         for field in (self.gap_h, self.gap_v):
-            field.setValue(3)
+            field.setValue(_NUP_GAP_MM)
         options.addLayout(field_pair(labels, (self.gap_h, self.gap_v)))
         self.link_gaps = QCheckBox(tr("Beide Abstände gleich"))
         self.link_gaps.toggled.connect(self._gap_link_changed)
@@ -342,6 +346,7 @@ class CropResizePanel(BasePanel):
         self.full_scale.toggled.connect(self._update_preview)
         options.addWidget(self.full_scale)
         self.crop_marks = QCheckBox(tr("Schnittmarken je Motiv"))
+        self.crop_marks.setToolTip(tr("Das Schnittmarkenmuster wird im Abschnitt Endformat gewählt."))
         self.crop_marks.toggled.connect(self._update_preview)
         options.addWidget(self.crop_marks)
         self.nup_sheet_marks = QCheckBox(tr("Schnittmarken für das Blatt"))
@@ -373,7 +378,7 @@ class CropResizePanel(BasePanel):
     def _nup_toggled(self, enabled):
         self.nup.tag.setText(tr("Aktiv") if enabled else tr("Aus"))
         self._preview_modes.setVisible(enabled)
-        self._mark_controls.setVisible(not enabled)
+        self._press_marks.setVisible(not enabled)
         self.apply_all.setToolTip(
             tr("Ohne Auswahl werden alle Seiten angeordnet.") if enabled else "")
         self._nup_changed()
@@ -440,24 +445,28 @@ class CropResizePanel(BasePanel):
         self._trim_insets = Insets(tr("Anschnitt"))
         self._trim_edges = self._trim_insets.fields
         self.trim.form.addWidget(self._trim_insets)
-        self._mark_controls = QWidget()
-        marks = QVBoxLayout(self._mark_controls)
-        marks.setContentsMargins(0, 0, 0, 0)
-        label = QLabel(tr("Schnittmarken"))
-        self._press_marks = QComboBox()
-        for caption, pattern in (
-            (tr("Keine Schnittmarken"), None),
-            (tr("Eckmarken"), "corners"),
-            (tr("Kurze Eckmarken"), "compact"),
-            (tr("Eckmarken mit Schnitthilfen (1 mm)"), "guides"),
+        self._press_marks = QCheckBox(tr("Schnittmarken hinzufügen"))
+        self.trim.form.addWidget(self._press_marks)
+        label = QLabel(tr("Schnittmarkenmuster"))
+        self._mark_pattern = QComboBox()
+        for caption, pattern, hint in (
+            (tr("Eckmarken mit Schnitthilfen (1 mm)"), DEFAULT_TRIM_MARK_PATTERN,
+             tr("Schnitthilfen liegen 1 mm außerhalb der TrimBox und können in den Anschnitt fallen.")),
+            (tr("Eckmarken mit Passkreuzen"), "registration",
+             tr("Passkreuze außerhalb der BleedBox helfen, Vorder- und Rückseite zu vergleichen.")),
+            (tr("Schnittkontur für Lineal und Messer"), "outline",
+             tr("Vier durchgehende Linien im Abfallstreifen. An der Innenkante der Linie schneiden.")),
         ):
-            self._press_marks.addItem(caption, pattern)
-        label.setBuddy(self._press_marks)
-        self._press_marks.setToolTip(tr(
-            "Schnitthilfen liegen 1 mm außerhalb der TrimBox und können in den Anschnitt fallen."))
-        marks.addWidget(label)
-        marks.addWidget(self._press_marks)
-        self.trim.form.addWidget(self._mark_controls)
+            self._mark_pattern.addItem(caption, pattern)
+            self._mark_pattern.setItemData(self._mark_pattern.count() - 1, hint,
+                                           Qt.ItemDataRole.ToolTipRole)
+        self._mark_pattern.setToolTip(self._mark_pattern.currentData(Qt.ItemDataRole.ToolTipRole))
+        self._mark_pattern.currentIndexChanged.connect(
+            lambda index: self._mark_pattern.setToolTip(
+                self._mark_pattern.itemData(index, Qt.ItemDataRole.ToolTipRole)))
+        label.setBuddy(self._mark_pattern)
+        self.trim.form.addWidget(label)
+        self.trim.form.addWidget(self._mark_pattern)
 
     def build_action_row(self, row):
         row.addWidget(self._reset)
@@ -508,12 +517,14 @@ class CropResizePanel(BasePanel):
 
     def _press_settings(self, *, include_marks=True):
         trim_size = self._trim_format.target_size_pt()
+        pattern = (self._mark_pattern.currentData()
+                   if include_marks and self._press_marks.isChecked() else None)
         return PressBoxes(
             bleed=(0.0, 0.0, 0.0, 0.0),
             trim=self._trim_insets.points() if trim_size is None else (0.0, 0.0, 0.0, 0.0),
             placement="actual",
             offset=(0.0, 0.0),
-            marks=self._press_marks.currentData() if include_marks else None,
+            marks=pattern,
             trim_size=trim_size,
             crop_scale=self._crop_scale_mode())
 
@@ -625,12 +636,12 @@ class CropResizePanel(BasePanel):
         self.out_fmt.landscape.hide()
         self._nup_edges.link.setChecked(False)
         for field in self._nup_edges.fields:
-            field.setValue(5)
+            field.setValue(_NUP_EDGE_MM)
         self.link_gaps.setChecked(False)
         for field in (self.cols, self.rows):
             field.setValue(2)
         for field in (self.gap_h, self.gap_v):
-            field.setValue(3)
+            field.setValue(_NUP_GAP_MM)
         self.src_combo.setCurrentIndex(0)
         self.crop_marks.setChecked(False)
         self._media_target = None
@@ -650,7 +661,8 @@ class CropResizePanel(BasePanel):
             for field in editor.fields:
                 with QSignalBlocker(field):
                     field.setValue(0)
-        self._press_marks.setCurrentIndex(0)
+        self._press_marks.setChecked(False)
+        self._mark_pattern.setCurrentIndex(self._mark_pattern.findData(DEFAULT_TRIM_MARK_PATTERN))
         self.media.button.setChecked(True)
         self._trim_format_changed()
         self._update_preview()
@@ -912,7 +924,8 @@ class CropResizePanel(BasePanel):
             stock,
             "actual" if self.full_scale.isChecked() else self.nup_fit.currentData(),
             self.crop_marks.isChecked(), self.nup_sheet_marks.isChecked(),
-            preparation if preparation is not None and preparation.changes_page else None)
+            preparation if preparation is not None and preparation.changes_page else None,
+            mark_pattern=self._mark_pattern.currentData())
 
     def _render_nup(self, pdf_path, avail_w, avail_h, zoom, async_load):
         positions = self._preview_positions()
