@@ -60,7 +60,7 @@ def test_rotation_reaches_the_tools():
     assert image is not None and image.width() > image.height(), \
         "crop preview drew the source page before its rotation"
 
-    crop.nup_enabled.setChecked(True)
+    crop.nup.button.setChecked(True)
     displayed = []
     crop._grid_image = lambda source, size, *_: displayed.append((source, size))
     crop._render_preview(400, 500, 1.0)

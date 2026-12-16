@@ -108,7 +108,7 @@ class CropResizePanel(BasePanel):
         self._sheet_index = 0
         for section in self.sections:
             section.size_label.setText("—")
-        if self.nup_enabled.isChecked():
+        if self.nup.button.isChecked():
             self.nup.size_label.setText("—")
         self._clear_navigation()
         # PreviewPane receives the document signal before this panel resets
@@ -159,7 +159,7 @@ class CropResizePanel(BasePanel):
         return current if current in positions else positions[0]
 
     def _source_page_changed(self, page):
-        if not self.nup_enabled.isChecked():
+        if not self.nup.button.isChecked():
             return
         positions = self._preview_positions()
         if page in positions:
@@ -184,7 +184,7 @@ class CropResizePanel(BasePanel):
         model = AppState.get().page_model
         self._set_page_range(self._page_positions,
                              len(model.order) if model is not None else 0)
-        if (not self.nup_enabled.isChecked() and model is not None and not model.selected
+        if (not self.nup.button.isChecked() and model is not None and not model.selected
                 and not self.apply_all.isChecked() and self._page_positions):
             # With no explicit selection, the current page is also the page
             # the run will crop. Keep navigation and the output target aligned.
@@ -203,7 +203,8 @@ class CropResizePanel(BasePanel):
         self.sheet = BoxSection(tr("Beschnitt"), "BleedBox")
         self.trim = BoxSection(tr("Endformat"), "TrimBox")
         self.sections = (self.media, self.sheet, self.trim)
-        self.nup = BoxSection(tr("N-Up Layout"), "")
+        self.nup = BoxSection(tr("N-Up Layout"), "", tr("Aus"))
+        self.nup.button.setAccessibleName(tr("N-Up Layout"))
         self._section_group = QButtonGroup(self)
         for section in self.sections:
             self._section_group.addButton(section.button)
@@ -247,7 +248,7 @@ class CropResizePanel(BasePanel):
         self._media_pct.valueChanged.connect(self._on_media_pct_edited)
         self._trim_format.changed.connect(self._trim_format_changed)
         self._trim_insets.changed.connect(self._update_preview)
-        self._press_marks.toggled.connect(self._update_preview)
+        self._press_marks.currentIndexChanged.connect(self._update_preview)
         self.apply_all.toggled.connect(self._update_preview)
 
     def _build_sheet_controls(self):
@@ -274,12 +275,9 @@ class CropResizePanel(BasePanel):
 
     def _build_nup_controls(self):
         self._sheet_index = 0
-        self.nup_enabled = QCheckBox(tr("Mehrere Seiten pro Blatt"))
-        self.nup.form.addWidget(self.nup_enabled)
-        self.nup_options = QWidget()
-        options = QVBoxLayout(self.nup_options)
-        options.setContentsMargins(0, 0, 0, 0)
-        options.setSpacing(6)
+        self.nup.button.setProperty("nupToggle", True)
+        self.nup.button.setToolTip(tr("Zum Ein- oder Ausschalten von N-Up anklicken."))
+        options = self.nup.form
         self.nup_use_preparation = QCheckBox(tr("Zuschneiden / Skalieren anwenden"))
         self.nup_use_preparation.setChecked(True)
         self.nup_use_preparation.setToolTip(
@@ -350,9 +348,7 @@ class CropResizePanel(BasePanel):
         self.nup_sheet_marks.setToolTip(tr("Schnittmarken entlang der Außenkanten des Rasters."))
         self.nup_sheet_marks.toggled.connect(self._update_preview)
         options.addWidget(self.nup_sheet_marks)
-        self.nup.form.addWidget(self.nup_options)
-        self.nup_options.hide()
-        self.nup.size_label.setText(tr("Aus"))
+        self.nup.size_label.clear()
         self._preview_modes = QWidget()
         self._preview_modes.setObjectName("cropPreviewModes")
         self._preview_modes.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -372,12 +368,12 @@ class CropResizePanel(BasePanel):
         self._sheet_view.toggled.connect(self._preview_mode_changed)
         self._preview_modes.hide()
         self.src_combo.currentIndexChanged.connect(self._nup_changed)
-        self.nup_enabled.toggled.connect(self._nup_toggled)
+        self.nup.button.toggled.connect(self._nup_toggled)
 
     def _nup_toggled(self, enabled):
-        self.nup_options.setVisible(enabled)
+        self.nup.tag.setText(tr("Aktiv") if enabled else tr("Aus"))
         self._preview_modes.setVisible(enabled)
-        self._press_marks.setVisible(not enabled)
+        self._mark_controls.setVisible(not enabled)
         self.apply_all.setToolTip(
             tr("Ohne Auswahl werden alle Seiten angeordnet.") if enabled else "")
         self._nup_changed()
@@ -388,7 +384,7 @@ class CropResizePanel(BasePanel):
             self._page_view.setChecked(True)
 
     def _showing_nup_sheet(self):
-        return self.nup_enabled.isChecked() and self._sheet_view.isChecked()
+        return self.nup.button.isChecked() and self._sheet_view.isChecked()
 
     def _preview_mode_changed(self, *_):
         self._cancel_preview_work()
@@ -410,7 +406,7 @@ class CropResizePanel(BasePanel):
 
     def _nup_changed(self):
         self._sheet_index = 0
-        self.nup.size_label.setText("—" if self.nup_enabled.isChecked() else tr("Aus"))
+        self.nup.size_label.setText("—" if self.nup.button.isChecked() else "")
         self._update_preview()
 
     def _build_media_controls(self):
@@ -444,9 +440,24 @@ class CropResizePanel(BasePanel):
         self._trim_insets = Insets(tr("Anschnitt"))
         self._trim_edges = self._trim_insets.fields
         self.trim.form.addWidget(self._trim_insets)
-        self._press_marks = QCheckBox(tr("Schnittmarken hinzufügen"))
-        self._press_marks.setToolTip(tr("Schnittmarken außerhalb der BleedBox"))
-        self.trim.form.addWidget(self._press_marks)
+        self._mark_controls = QWidget()
+        marks = QVBoxLayout(self._mark_controls)
+        marks.setContentsMargins(0, 0, 0, 0)
+        label = QLabel(tr("Schnittmarken"))
+        self._press_marks = QComboBox()
+        for caption, pattern in (
+            (tr("Keine Schnittmarken"), None),
+            (tr("Eckmarken"), "corners"),
+            (tr("Kurze Eckmarken"), "compact"),
+            (tr("Eckmarken mit Schnitthilfen (1 mm)"), "guides"),
+        ):
+            self._press_marks.addItem(caption, pattern)
+        label.setBuddy(self._press_marks)
+        self._press_marks.setToolTip(tr(
+            "Schnitthilfen liegen 1 mm außerhalb der TrimBox und können in den Anschnitt fallen."))
+        marks.addWidget(label)
+        marks.addWidget(self._press_marks)
+        self.trim.form.addWidget(self._mark_controls)
 
     def build_action_row(self, row):
         row.addWidget(self._reset)
@@ -495,21 +506,21 @@ class CropResizePanel(BasePanel):
         self._trim_format.landscape.setVisible(not manual)
         self._update_preview()
 
-    def _press_settings(self, *, marks=None):
+    def _press_settings(self, *, include_marks=True):
         trim_size = self._trim_format.target_size_pt()
         return PressBoxes(
             bleed=(0.0, 0.0, 0.0, 0.0),
             trim=self._trim_insets.points() if trim_size is None else (0.0, 0.0, 0.0, 0.0),
             placement="actual",
             offset=(0.0, 0.0),
-            marks=self._press_marks.isChecked() if marks is None else marks,
+            marks=self._press_marks.currentData() if include_marks else None,
             trim_size=trim_size,
             crop_scale=self._crop_scale_mode())
 
     def _page_preparation(self):
         return PagePreparation(
             tuple(mm * MM_TO_PT for mm in self._margins_mm()), self._media_target,
-            self._crop_target, self._press_settings(marks=False))
+            self._crop_target, self._press_settings(include_marks=False))
 
     def _show_log(self):
         self.log.setVisible(not self.log.document().isEmpty())
@@ -539,6 +550,12 @@ class CropResizePanel(BasePanel):
             QLabel#boxName {{font-size:11px;color:{t['dim']};}}
             QLabel#boxSize {{font-size:12px;color:{t['text']};}}
             QFrame#separator {{border:none;background:{t['border']};}}
+            QPushButton#boxHeader[nupToggle="true"] QLabel#boxName {{
+                padding:1px 5px;border:1px solid {t['border']};border-radius:4px;
+            }}
+            QPushButton#boxHeader[nupToggle="true"]:checked QLabel#boxName {{
+                color:{t['text']};border-color:{t['acc']};
+            }}
             QFrame#nupDivider {{border:none;background:{t['acc']};}}
             QWidget#boxBody QDoubleSpinBox, QWidget#boxBody QComboBox {{
                 min-height:30px;background:{t['input_bg']};
@@ -597,7 +614,6 @@ class CropResizePanel(BasePanel):
         super().closeEvent(event)
 
     def _reset_values(self):
-        self.nup_enabled.setChecked(False)
         self.nup.button.setChecked(False)
         self.nup_use_preparation.setChecked(True)
         self.full_scale.setChecked(False)
@@ -634,7 +650,7 @@ class CropResizePanel(BasePanel):
             for field in editor.fields:
                 with QSignalBlocker(field):
                     field.setValue(0)
-        self._press_marks.setChecked(False)
+        self._press_marks.setCurrentIndex(0)
         self.media.button.setChecked(True)
         self._trim_format_changed()
         self._update_preview()
@@ -722,7 +738,7 @@ class CropResizePanel(BasePanel):
         state = AppState.get()
         if not positions:
             return 0
-        if (not self.nup_enabled.isChecked() and not state.page_model.selected
+        if (not self.nup.button.isChecked() and not state.page_model.selected
                 and not self.apply_all.isChecked()):
             return max(0, min(state.current_page, len(positions) - 1))
         return positions[min(self._preview_index, len(positions) - 1)]
@@ -1081,11 +1097,11 @@ class CropResizePanel(BasePanel):
         positions = self._preview_positions()
         model = AppState.get().page_model
         page_idx = self._preview_position(positions)
-        if (not self.nup_enabled.isChecked() and model is not None and not model.selected
+        if (not self.nup.button.isChecked() and model is not None and not model.selected
                 and not self.apply_all.isChecked()):
             self._preview_index = page_idx
         self._set_page_range(positions, len(model.order) if model else 0)
-        n_pages = (len(positions) if self.nup_enabled.isChecked()
+        n_pages = (len(positions) if self.nup.button.isChecked()
                    or self.apply_all.isChecked() or (model and model.selected) else 1)
         if n_pages > 1:
             self._sel_info.setText(f"{n_pages} {tr('Seiten')}")
@@ -1107,7 +1123,7 @@ class CropResizePanel(BasePanel):
                     return None, tr('Vorschau: {p0}').format(p0=error[1])
                 self._request_preview_sizes((source,))
                 target = self._media_target
-                uses_preparation = not self.nup_enabled.isChecked() or self.nup_use_preparation.isChecked()
+                uses_preparation = not self.nup.button.isChecked() or self.nup_use_preparation.isChecked()
                 sheet = (target[1] if uses_preparation and target is not None
                          and target[0] == "size" else None)
                 return self._pending_preview(avail_w, avail_h, zoom,
@@ -1116,7 +1132,7 @@ class CropResizePanel(BasePanel):
             size = ((raw_h, raw_w) if is_quarter_turned(source[2])
                     else (raw_w, raw_h))
         pw, ph = size
-        nup = self.nup_enabled.isChecked()
+        nup = self.nup.button.isChecked()
         bypass = nup and not self.nup_use_preparation.isChecked()
         try:
             if bypass:
@@ -1125,7 +1141,7 @@ class CropResizePanel(BasePanel):
                 press = (visible, visible, (1, 0, 0, 1, 0, 0), ())
             else:
                 media_w, media_h, edges = self._sync_media_fields(pw, ph)
-                press = self._press_settings(marks=False if nup else None).on_sheet(
+                press = self._press_settings(include_marks=not nup).on_sheet(
                     media_w, media_h, pw, ph, edges, self._crop_target)
         except ValueError as exc:
             for section in self.sections:
@@ -1210,7 +1226,7 @@ class CropResizePanel(BasePanel):
 
     def _run_action(self):
         src_path = self.require_pdf()
-        if self.nup_enabled.isChecked():
+        if self.nup.button.isChecked():
             return self._run_nup(src_path)
         positions = None if self.apply_all.isChecked() else frozenset(
             pos for pos, _ in self._get_target_pages())

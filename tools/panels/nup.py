@@ -245,7 +245,7 @@ class NUpSettings:
         if self.sheet_marks:
             # The grid footprint is the sheet's finished area. Stock margins
             # provide the slug; individual pieces have their own trim and bleed.
-            frame = PressBoxes((0, 0, 0, 0), (0, 0, 0, 0), "actual", (0, 0), True)
+            frame = PressBoxes((0, 0, 0, 0), (0, 0, 0, 0), "actual", (0, 0), "corners")
             _, _, marks = frame.box_geometry(
                 width - ml - mr, height - mt - mb, (ml, mb), (0, 0, width, height))
         return NUpLayout(params, tuple(marks), self.mode, self.page_marks)

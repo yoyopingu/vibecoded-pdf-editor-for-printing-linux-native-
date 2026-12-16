@@ -4,6 +4,7 @@ Tools Crop.
 import os
 import shutil
 from threading import Event
+from unittest.mock import patch
 from pypdf import PdfReader
 from PIL import Image
 import pypdfium2 as pdfium
@@ -30,7 +31,7 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
         panel._crop_format.set_custom_size(216, 303)
         panel.trim.button.click()
         panel._trim_format.set_format("A4")
-        panel._press_marks.setChecked(True)
+        panel._press_marks.setCurrentIndex(panel._press_marks.findData("corners"))
         _app.processEvents()
         assert panel._tool_scroll.horizontalScrollBar().maximum() == 0
         assert panel.trim.body.isVisible() and not panel.sheet.body.isVisible()
@@ -52,8 +53,40 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
                               (page.trimbox, (10, 11.5, 220, 308.5))):
             assert all(abs(float(a) / MM - b) < .01 for a, b in zip(box, expected))
         assert "CENTER" in page.extract_text()
+        # Inspect the exact preview segments and their exported PDF strokes.
+        # The corner pattern stays intact, and guides sit in the waste strip
+        # so they survive the two perpendicular cuts.
+        panel._press_marks.setCurrentIndex(panel._press_marks.findData("guides"))
+        with patch.object(panel, "_render_sheet", wraps=panel._render_sheet) as draw:
+            preview, _ = panel._render_preview(600, 800, 1)
+            assert preview is not None
+            preview_segments = draw.call_args.args[-2][3]
+        opened.clear()
+        panel._run_action()
+        assert _wait_for(lambda: opened == [out])
+        page = PdfReader(out).pages[0]
+        stream = page["/Contents"][-1].get_object().get_data()
+        segments = [tuple(float(line.split()[i]) for i in (0, 1, 3, 4))
+                    for line in stream.splitlines() if line.endswith(b" l S")]
+        assert len(segments) == len(preview_segments) == 16
+        assert all(abs(a - b) < .006 for actual, expected in zip(segments, preview_segments)
+                   for a, b in zip(actual, expected))
+        tx0, ty0, tx1, ty1 = map(float, page.trimbox)
+        guides = segments[8:]
+        for x in (tx0 - MM, tx1 + MM):
+            vertical = [(y0, y1) for x0, y0, x1, y1 in guides if abs(x0 - x) < .01 and x0 == x1]
+            assert len(vertical) == 2 and all(ty0 < y0 < y1 < ty1 for y0, y1 in vertical)
+        for y in (ty0 - MM, ty1 + MM):
+            horizontal = [(x0, x1) for x0, y0, x1, y1 in guides if abs(y0 - y) < .01 and y0 == y1]
+            assert len(horizontal) == 2 and all(tx0 < x0 < x1 < tx1 for x0, x1 in horizontal)
+        panel._press_marks.setCurrentIndex(panel._press_marks.findData("compact"))
+        _, _, compact = panel._press_settings().box_geometry(216 * MM, 303 * MM,
+            (7 * MM, 8.5 * MM), (0, 0, 230 * MM, 320 * MM))
+        assert len(compact) == 8
+        assert all(abs(abs(x1 - x0) + abs(y1 - y0) - 4) < .01
+                   for x0, y0, x1, y1 in compact)
         # With the marks off, only the edge-to-edge source frame contributes ink.
-        panel._press_marks.setChecked(False)
+        panel._press_marks.setCurrentIndex(0)
         opened.clear()
         panel._run_action()
         assert _wait_for(lambda: opened == [out])
@@ -100,7 +133,7 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
         panel._crop_format.set_custom_size(123, 190)
         for field, inset in zip(panel._trim_edges, (5, 3, 3, 3)):
             field.setValue(inset)
-        panel._press_marks.setChecked(True)
+        panel._press_marks.setCurrentIndex(panel._press_marks.findData("corners"))
         preview, status = panel._render_preview(445, 630, 1)
         assert preview is not None
         assert all(name in status for name in ("CropBox", "BleedBox", "TrimBox"))
@@ -151,7 +184,7 @@ def test_press_layout_validates_stock_and_can_position_artwork_off_center():
 
     for mode, scales in (("fit", (0.8, 0.8)), ("fill", (1.3, 1.3)),
                          ("stretch", (0.8, 1.3)), ("actual", (1, 1))):
-        boxes = PressBoxes((10, 15, 10, 5), (3, 3, 3, 3), mode, (9, -6), False)
+        boxes = PressBoxes((10, 15, 10, 5), (3, 3, 3, 3), mode, (9, -6), None)
         bleed, _, placement, marks = boxes.layout(100, 150, 100, 100)
         sx, _, _, sy, dx, dy = placement
         assert (sx, sy) == scales and not marks
@@ -159,7 +192,7 @@ def test_press_layout_validates_stock_and_can_position_artwork_off_center():
         assert abs(dy + 50 * sy - (bleed[1] + bleed[3]) / 2 - 6) < 0.001
 
     fixed_trim = PressBoxes((10, 15, 10, 5), (0, 0, 0, 0), "actual",
-                            (0, 0), False, (60, 100))
+                            (0, 0), None, (60, 100))
     _, trim, placement, _ = fixed_trim.layout(100, 150, 140, 180, (20, 10, 30, 10))
     assert trim == (20, 20, 80, 120)
     assert placement[4:] == (-30, -15)
@@ -167,7 +200,7 @@ def test_press_layout_validates_stock_and_can_position_artwork_off_center():
     panel = CropResizePanel()
     try:
         _open(FX["normal"])
-        panel._press_marks.setChecked(True)
+        panel._press_marks.setCurrentIndex(panel._press_marks.findData("corners"))
         preview, message = panel._render_preview(400, 500, 1)
         assert preview is None and "BleedBox" in message
         out = os.path.join(_TMP, "press_layout_rejected.pdf")
@@ -595,7 +628,7 @@ def test_cropbox_content_scaling_modes():
         "cut": ((.5, .5), (0, -50)),
     }
     for mode, (scales, offset) in cases.items():
-        boxes = PressBoxes((0, 0, 0, 0), (0, 0, 0, 0), "actual", (0, 0), False,
+        boxes = PressBoxes((0, 0, 0, 0), (0, 0, 0, 0), "actual", (0, 0), None,
                            crop_scale=mode)
         _bleed, _trim, matrix, _marks = boxes.layout(
             100, 100, 200, 400, origin=(0, 0), source_offset=(0, 0))
@@ -810,7 +843,7 @@ def test_querformat_is_off_for_entries_that_are_not_a_sheet():
     c._media_format.set_format("A4  (210x297mm)")
     assert c._media_format.landscape.isEnabled()
 
-    c.nup_enabled.setChecked(True)
+    c.nup.button.setChecked(True)
     c.out_fmt.set_format(tr("Wie Quellseite × Raster  (automatisch)"))
     assert not c.out_fmt.landscape.isEnabled()
     c.out_fmt.set_format("A4  (210x297mm)")

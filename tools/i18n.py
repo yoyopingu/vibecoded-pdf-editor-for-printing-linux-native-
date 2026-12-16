@@ -1249,7 +1249,18 @@ _EN: dict[str, str] = {
     "Name:    {p0}\nTitel:   {p1}\nInfo:    {p2}": "Name:    {p0}\nTitle:   {p1}\nInfo:    {p2}",
     # Tool names, window controls, plugin subtitle (tr'd at use-site)
     "N-Up Layout": "N-Up Layout",
-    "Mehrere Seiten pro Blatt": "Multiple pages per sheet",
+    "Aktiv": "On",
+    "Zum Ein- oder Ausschalten von N-Up anklicken.": "Click to turn N-Up on or off.",
+    "Keine Schnittmarken": "No crop marks",
+    "Eckmarken": "Corner marks",
+    "Kurze Eckmarken": "Short corner marks",
+    "Eckmarken mit Schnitthilfen (1 mm)": "Corner marks with 1 mm cutting guides",
+    "Schnitthilfen liegen 1 mm außerhalb der TrimBox und können in den Anschnitt fallen.":
+        "Cutting guides sit 1 mm outside the TrimBox and may fall inside the bleed.",
+    "Für die Hilfslinien rund um die TrimBox mindestens 1,2 mm Platz lassen.":
+        "Leave at least 1.2 mm around the TrimBox for the cutting guides.",
+    "Für kurze Schnittmarken rund um die BleedBox mindestens 0,9 mm Platz lassen.":
+        "Leave at least 0.9 mm around the BleedBox for short corner marks.",
     "Zuschneiden / Skalieren anwenden": "Apply Crop / Scale to each page",
     "Blattgröße, BleedBox und TrimBox vor dem Anordnen auf jede Seite anwenden.":
         "Apply the page size, BleedBox and TrimBox to each page before arranging them.",

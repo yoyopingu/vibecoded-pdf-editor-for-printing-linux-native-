@@ -72,7 +72,7 @@ def test_run_async_base():
 
 def test_preview_visibility_guard():
     _open(FX["color"])
-    nup = CropResizePanel(); nup.nup_enabled.setChecked(True)
+    nup = CropResizePanel(); nup.nup.button.setChecked(True)
     stack = QStackedWidget(); other = QStackedWidget()
     stack.addWidget(nup); stack.addWidget(other)
     stack.setCurrentWidget(other); stack.resize(900, 600); stack.show(); _app.processEvents()
@@ -399,7 +399,7 @@ def test_the_heavy_tools_hand_their_work_to_a_worker():
                 ImposePanel, CropResizePanel):
         p = cls()
         if cls is CropResizePanel:
-            p.nup_enabled.setChecked(True)
+            p.nup.button.setChecked(True)
         p.save_pdf = lambda *a, **k: os.path.join(_TMP, f"hand_{cls.__name__}.pdf")
         p.open_result = lambda *a, **k: None
         p.log.log = lambda *a, **k: None

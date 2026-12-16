@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import os
 import shutil
 import tempfile
+from typing import Optional
 
 import pikepdf
 
@@ -10,7 +11,7 @@ from tools.i18n import tr
 from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_inv, _mat_mul,
                            _visible_box, _visible_size, apply_visible_transform,
                            transform_rect)
-from tools.panels._cropmarks import _crop_mark_stream
+from tools.panels._cropmarks import _crop_mark_stream, _trim_mark_segments
 
 
 def resolve_sheet(pw, ph, media_margins, media_target):
@@ -38,7 +39,7 @@ class PressBoxes:
     trim: tuple
     placement: str
     offset: tuple
-    marks: bool
+    marks: Optional[str]
     trim_size: tuple = None
     safety: float = 0
     factors: tuple = (1, 1)
@@ -102,15 +103,7 @@ class PressBoxes:
                     bleed[2] - trim[2], bleed[3] - trim[3]))):
             raise ValueError(tr("Die TrimBox passt nicht in die BleedBox."))
 
-        segments = []
-        if self.marks:
-            # Align to trim but put the entire stroke in the slug, outside
-            # bleed. Shorten it on tight stock and retain a stroke-width inset.
-            for tx, bx, sign in ((trim[0], bleed[0], -1), (trim[2], bleed[2], 1)):
-                for ty, by, vertical in ((trim[1], bleed[1], -1), (trim[3], bleed[3], 1)):
-                    x = _mark_span(bx, outer[0], outer[2], sign)
-                    y = _mark_span(by, outer[1], outer[3], vertical)
-                    segments.extend(((x[0], ty, x[1], ty), (tx, y[0], tx, y[1])))
+        segments = _trim_mark_segments(trim, bleed, outer, self.marks) if self.marks else []
         return bleed, trim, segments
 
     def layout(self, width, height, source_width, source_height,
@@ -192,15 +185,6 @@ class PagePreparation:
         press = self.boxes.on_sheet(width, height, source_width, source_height,
                                     edges, self.bleed_target)
         return (width, height), edges, press
-
-
-def _mark_span(edge, low, high, direction):
-    start = edge + direction * 2
-    limit = (low + 0.3) if direction < 0 else (high - 0.3)
-    length = min(7, (limit - start) * direction)
-    if length < 1:
-        raise ValueError(tr("Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen."))
-    return start, start + direction * length
 
 
 def _bake_print_appearances(pdf, selected):

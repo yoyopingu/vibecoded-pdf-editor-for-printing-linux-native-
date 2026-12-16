@@ -335,8 +335,10 @@ cut marks print. The coloured guides stay on screen.
 3. In **Finished size**, choose **Abstände zur BleedBox** and set the
    **Anschnitt** insets, or pick a fixed format to centre it inside the
    BleedBox. For A4 with 3 mm bleed, set the BleedBox to 216 × 303 mm and
-   choose A4 as the finished size. Use larger stock to leave space for **Add
-   crop marks**. The marks align with the TrimBox and sit outside the bleed.
+   choose A4 as the finished size. The **Crop marks** menu offers standard
+   corners, short corners for tight stock, and corners with cutting guides.
+   Corner marks align with the TrimBox and sit outside the bleed. The optional
+   two guides per edge sit 1 mm outside the finished cut, in the waste strip.
 
 With the default settings, exporting a copy keeps the original page boxes and
 editable forms. When you change the layout, printable form values and stamps
@@ -345,8 +347,8 @@ crop and scale.
 
 ### Arrange multiple pages on one sheet
 
-Open **N-Up Layout** inside **Crop / Scale** and enable **Multiple pages per
-sheet**. Choose standard stock, a custom output size, or automatic sizing from
+Open **N-Up Layout** inside **Crop / Scale** to turn it on. Click its header
+again to turn it off. Choose standard stock, a custom output size, or automatic sizing from
 the current source page, grid, margins and gutters. N-Up also controls source
 order and placement. Use **Keep page size (100%)** when the pieces must retain
 their physical dimensions. If a piece is too large for its slot, the tool

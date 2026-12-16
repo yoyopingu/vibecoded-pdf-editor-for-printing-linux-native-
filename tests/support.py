@@ -216,7 +216,7 @@ def _ink_margins(path, i=0, scale=4):
 
 def _nup_panel():
     panel = CropResizePanel()
-    panel.nup_enabled.setChecked(True)
+    panel.nup.button.setChecked(True)
     return panel
 
 

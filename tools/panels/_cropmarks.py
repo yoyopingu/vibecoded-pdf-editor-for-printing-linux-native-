@@ -1,6 +1,56 @@
 """
 Crop / cut marks. Shared by the Crop tool and N-Up.
 """
+from tools.i18n import tr
+from tools.paper import MM_TO_PT
+
+
+def _trim_mark_segments(trim, bleed, stock, pattern):
+    """Keep corner ticks in the slug and optional guides in the final waste strips."""
+    tx0, ty0, tx1, ty1 = trim
+    bx0, by0, bx1, by1 = bleed
+    sx0, sy0, sx1, sy1 = stock
+    compact = pattern == "compact"
+    gap, length = (1, 4) if compact else (2, 7)
+    error = (tr("Für kurze Schnittmarken rund um die BleedBox mindestens 0,9 mm Platz lassen.")
+             if compact else
+             tr("Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen."))
+    segments = []
+    for tx, bx, dx in ((tx0, bx0, -1), (tx1, bx1, 1)):
+        for ty, by, dy in ((ty0, by0, -1), (ty1, by1, 1)):
+            ax, ex = _mark_span(bx, sx0, sx1, dx, gap, length, error)
+            ay, ey = _mark_span(by, sy0, sy1, dy, gap, length, error)
+            segments.extend(((ax, ty, ex, ty), (tx, ay, tx, ey)))
+    if pattern == "guides":
+        # Reference the trim edge so the offset stays 1 mm even with bleed.
+        # The guides are on the waste side and between the perpendicular cuts.
+        x_guides = _guide_spans(tx0, tx1, length)
+        y_guides = _guide_spans(ty0, ty1, length)
+        for x in (tx0 - MM_TO_PT, tx1 + MM_TO_PT):
+            if not sx0 + .3 <= x <= sx1 - .3:
+                raise ValueError(tr("Für die Hilfslinien rund um die TrimBox mindestens 1,2 mm Platz lassen."))
+            segments.extend((x, start, x, end) for start, end in y_guides)
+        for y in (ty0 - MM_TO_PT, ty1 + MM_TO_PT):
+            if not sy0 + .3 <= y <= sy1 - .3:
+                raise ValueError(tr("Für die Hilfslinien rund um die TrimBox mindestens 1,2 mm Platz lassen."))
+            segments.extend((start, y, end, y) for start, end in x_guides)
+    return segments
+
+
+def _guide_spans(low, high, length):
+    span = high - low
+    half_length = min(length / 2, span / 12)
+    return [(low + span * fraction - half_length, low + span * fraction + half_length)
+            for fraction in (1 / 6, 5 / 6)]
+
+
+def _mark_span(edge, low, high, direction, gap, length, error):
+    start = edge + direction * gap
+    limit = (low + .3) if direction < 0 else (high - .3)
+    extent = min(length, (limit - start) * direction)
+    if extent < 1:
+        raise ValueError(error)
+    return start, start + direction * extent
 
 
 def _crop_mark_segments(rects, length=7.0, gap=2.0, *, bleed_rects=None):

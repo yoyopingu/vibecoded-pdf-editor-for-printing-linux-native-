@@ -255,7 +255,6 @@ def test_dropdowns_show_all_their_options():
             p = panel_cls(); p.resize(900, 600); p.show(); _app.processEvents()
             if panel_cls is CropResizePanel:
                 p.nup.button.click()
-                p.nup_enabled.setChecked(True)
             for cb in p.findChildren(QComboBox):
                 if cb.count() < 2: continue
                 visible = _popup_fully_visible(cb)
@@ -306,7 +305,7 @@ def test_preview_canvas_follows_the_theme():
     old = _app.styleSheet()
     try:
         _open(FX["normal"])
-        p = CropResizePanel(); p.nup_enabled.setChecked(True)
+        p = CropResizePanel(); p.nup.button.setChecked(True)
         p.resize(1000, 700); p.show()
         def corner():
             pm = p._preview.pixmap()
@@ -765,12 +764,19 @@ def test_a_form_tool_keeps_the_page_on_screen():
         win._switch(at(CropResizePanel))
         combined = win._by_nav[at(CropResizePanel)]
         pane = combined._pane
+        off = combined.nup.tag.text()
         combined.nup.button.click()
-        combined.nup_enabled.click()
-        assert combined.nup_options.isVisible() and combined._pane is pane
+        assert combined.nup.body.isVisible() and combined._pane is pane
         assert win.viewer.active_tool_preview is pane
-        combined.nup_enabled.click()
-        assert not combined.nup_options.isVisible()
+        assert combined._showing_nup_sheet() and combined.nup.tag.text() != off
+        combined.cols.setValue(3)
+        combined.trim.button.click()
+        assert combined.nup.body.isVisible() and combined.trim.body.isVisible()
+        combined.nup.button.click()
+        assert not combined.nup.body.isVisible()
+        assert not combined._showing_nup_sheet() and combined.nup.tag.text() == off
+        combined.nup.button.click()
+        assert combined._showing_nup_sheet() and combined.cols.value() == 3
 
         # Back to the column, into the page manager, and out again.
         win._switch(pages)
@@ -819,7 +825,7 @@ def test_output_sheet_shortcuts_fit_and_show_physical_size():
             panel = win._by_nav[index]
             pane = panel._pane
             if cls is CropResizePanel:
-                panel.nup_enabled.setChecked(grid)
+                panel.nup.button.setChecked(grid)
             assert _wait_for(lambda: pane.label.pixmap() is not None)
             if grid:
                 source_size = page_size_pt(FX["normal"], 0)

@@ -231,7 +231,9 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   cut-mark geometry. Cut marks align with TrimBox and begin outside BleedBox;
   `PressBoxes.layout(..., outer_sheet=...)` lets them use the slug between
   BleedBox and the outer MediaBox sheet. Preflight measures declared bleed
-  from BleedBox, excluding the slug used for marks.
+  from BleedBox, excluding the slug used for marks. The TrimBox dropdown
+  also offers paired cutting guides 1 mm outside each trim edge. Those
+  guides deliberately sit in the waste strip, which may include bleed.
   Document box overlays are screen-only. The TrimBox format is either edge
   insets from BleedBox or a fixed size centred inside BleedBox; there is no
   add-bleed-to-finished-size option.
@@ -246,7 +248,9 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   single view.
 - Paper sizes come from `tools/paper.py`. No local size table.
 - N-Up is an optional second stage of Scale/Crop with its own paper format,
-  margins, gutters, placement and 100% option. The three page preparation
+  margins, gutters, placement and 100% option. Its header toggles the stage
+  directly and stays independent of the three page preparation headers.
+  The three page preparation
   sections always describe a single input piece, and N-Up can bypass them.
   Compose preparation and placement geometry for vector export and the
   Sheet preview. Page and Sheet share the navigation controls. Read metadata
