@@ -16,7 +16,7 @@ from tools._base import BasePanel
 from tools.i18n import tr
 from tools.pagebox import is_quarter_turned, transform_rect
 from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, PreviewPageBar
-from tools.panels._crop_controls import BoxSection, Insets, field_pair, measurement
+from tools.panels._crop_controls import BoxSection, Insets, measurement
 from tools.panels._press_boxes import PressBoxes, resolve_boxes, write_press_boxes
 from tools.render.placeholder import paint_page_number
 from tools.render.region import cached_page_size_pt, page_size_pt
@@ -184,10 +184,7 @@ class CropResizePanel(BasePanel):
         self._crop_edges.changed.connect(self._manual_margin_edited)
         self._media_format.changed.connect(self._media_changed)
         self._media_pct.valueChanged.connect(self._on_media_pct_edited)
-        for field in self._trim_offsets:
-            field.valueChanged.connect(self._update_preview)
         self._trim_format.changed.connect(self._trim_format_changed)
-        self._grow_bleed.toggled.connect(self._trim_format_changed)
         self._trim_insets.changed.connect(self._update_preview)
         self._press_marks.toggled.connect(self._update_preview)
         self.apply_all.toggled.connect(self._update_preview)
@@ -240,17 +237,6 @@ class CropResizePanel(BasePanel):
     def _build_trim_controls(self):
         self._trim_format = PaperFormatSelector(before=[tr("Abstände zur BleedBox")])
         self.trim.form.addWidget(self._trim_format)
-        self._grow_bleed = QCheckBox(tr("Anschnitt zum Endformat addieren"))
-        self.trim.form.addWidget(self._grow_bleed)
-        self._grow_bleed.hide()
-        self._trim_position = QWidget()
-        position = QVBoxLayout(self._trim_position)
-        position.setContentsMargins(0, 0, 0, 0)
-        axes = (tr("Endformat X"), tr("Endformat Y"))
-        self._trim_offsets = tuple(measurement(axis, -2000) for axis in axes)
-        position.addLayout(field_pair(axes, self._trim_offsets))
-        self.trim.form.addWidget(self._trim_position)
-        self._trim_position.hide()
         self._trim_insets = Insets(tr("Anschnitt"))
         self._trim_edges = self._trim_insets.fields
         self.trim.form.addWidget(self._trim_insets)
@@ -307,26 +293,18 @@ class CropResizePanel(BasePanel):
 
     def _trim_format_changed(self):
         manual = self._trim_format.target_size_pt() is None
-        derived = not manual and self._grow_bleed.isChecked()
-        self._grow_bleed.setVisible(not manual)
-        self._trim_position.setVisible(derived)
-        self._trim_insets.setVisible(manual or derived)
+        self._trim_insets.setVisible(manual)
         self._trim_format.landscape.setVisible(not manual)
         self._update_preview()
 
     def _press_settings(self):
-        trim_size = self._trim_format.target_size_pt()
-        trim_offset = None
-        if trim_size and self._grow_bleed.isChecked():
-            trim_offset = tuple(field.value() * MM_TO_PT for field in self._trim_offsets)
         return PressBoxes(
             bleed=(0.0, 0.0, 0.0, 0.0),
             trim=self._trim_insets.points(),
             placement="actual",
             offset=(0.0, 0.0),
             marks=self._press_marks.isChecked(),
-            trim_size=trim_size,
-            trim_offset=trim_offset,
+            trim_size=self._trim_format.target_size_pt(),
             crop_scale=self._crop_scale_mode())
 
     def _show_log(self):
@@ -417,9 +395,6 @@ class CropResizePanel(BasePanel):
             for field in editor.fields:
                 with QSignalBlocker(field):
                     field.setValue(0)
-        for field in self._trim_offsets:
-            field.setValue(0)
-        self._grow_bleed.setChecked(False)
         self._press_marks.setChecked(False)
         self.media.button.setChecked(True)
         self._trim_format_changed()

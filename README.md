@@ -331,11 +331,11 @@ cut marks print. The coloured guides stay on screen.
    proportionally** leaves white bands where proportions differ, **Scale and
    crop** fills every edge and cuts the overflow, and **Scale and stretch**
    distorts to fit exactly. Scaling is off for **Unchanged**.
-3. In **Finished size**, select the size after cutting. For A4 with 3 mm
-   bleed, choose A4, enable **Add bleed to the finished size**, tick **All
-   equal**, and enter 3 mm. The resulting BleedBox is 216 × 303 mm. Use
-   larger stock to leave space for **Add crop marks**. The marks align with
-   the TrimBox and sit outside the bleed.
+3. In **Finished size**, choose **Abstände zur BleedBox** and set the
+   **Anschnitt** insets, or pick a fixed format to centre it inside the
+   BleedBox. For A4 with 3 mm bleed, set the BleedBox to 216 × 303 mm and
+   choose A4 as the finished size. Use larger stock to leave space for **Add
+   crop marks**. The marks align with the TrimBox and sit outside the bleed.
 
 You can also set each box by entering individual edge distances. In print
 layouts, printable form values and stamps become part of the artwork on

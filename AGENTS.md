@@ -202,6 +202,8 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   shortcuts; hidden tools and modal dialogs must not trigger them. Respect
   the Run button's disabled state and disable shortcut auto-repeat. The
   ordinary viewer retains Enter page navigation when no tool is active.
+  Enter commits an edited spin box value before running; otherwise a typed
+  sheet size launched with the previous value still in the field.
 - Thumbnail-grid shortcuts live in `tools/viewer/shortcuts.py`; global zoom
   routing is in `tools/viewer/panel.py`. `MainWindow._switch()` sets the active
   tool preview, so Ctrl+0 / Ctrl+1 act on the visible N-Up or Crop/Scale sheet
@@ -222,8 +224,9 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   and begin outside BleedBox; `PressBoxes.layout(..., outer_sheet=...)` lets
   them use the slug between BleedBox and the outer MediaBox sheet. Preflight
   measures declared bleed from BleedBox, excluding the slug used for marks.
-  Document box overlays are screen-only. A fixed trim with added bleed derives
-  BleedBox outwards, so hidden sheet insets must not also shrink it.
+  Document box overlays are screen-only. The TrimBox format is either edge
+  insets from BleedBox or a fixed size centred inside BleedBox; there is no
+  add-bleed-to-finished-size option.
 - The viewer's rough-crop tool is the icon in `DocumentNavigation` (hidden in
   shared `PreviewPane`s). `PdfPageCanvas` turns the drag into fractions of the
   displayed page; `SinglePageView` asks whether to apply the crop to the

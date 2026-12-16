@@ -14,8 +14,8 @@ import uuid
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFileDialog, QListWidget, QListWidgetItem, QFrame, QGroupBox,
-    QAbstractItemView, QPlainTextEdit, QScrollArea, QApplication,
-    QSizePolicy, QComboBox
+    QAbstractItemView, QAbstractSpinBox, QLineEdit, QPlainTextEdit,
+    QScrollArea, QApplication, QSizePolicy, QComboBox
 )
 from PyQt6.QtCore import Qt, QEvent
 from tools.app_state import AppState, theme_color
@@ -607,6 +607,14 @@ class BasePanel(QWidget):
     def _enter_pressed(self):
         """Enter-Taste führt immer das Tool aus. (Checkboxen toggelt man mit der
         Leertaste — Enter eine Einstellung ändern zu lassen war verwirrend.)"""
+        # An edited spin box has not emitted its value yet when Enter is taken
+        # by the window shortcut instead of the editor. Commit its text first,
+        # or the tool runs with the previous value.
+        focus = QApplication.focusWidget()
+        if isinstance(focus, QLineEdit):
+            focus = focus.parentWidget()
+        if isinstance(focus, QAbstractSpinBox):
+            focus.interpretText()
         # Keyboard execution obeys the same busy/availability gate as a click.
         if self.run_btn.isEnabled():
             self.run_btn.click()

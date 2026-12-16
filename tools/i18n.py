@@ -95,7 +95,6 @@ _EN: dict[str, str] = {
     "Abstände zur CropBox": "Insets from CropBox",
     "Abstände zur BleedBox": "Insets from BleedBox",
     "Die BleedBox folgt dem Endformat und dem Anschnitt.": "Finished size and bleed determine the BleedBox.",
-    "Anschnitt zum Endformat addieren": "Add bleed to the finished size",
     "Endformat X": "Trim offset X",
     "Endformat Y": "Trim offset Y",
     "Datei exportieren": "Export File",

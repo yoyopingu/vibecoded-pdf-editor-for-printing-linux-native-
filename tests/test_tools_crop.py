@@ -26,18 +26,15 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
     try:
         panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
         panel._media_format.set_custom_size(230, 320)
+        panel._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._crop_format.set_custom_size(216, 303)
         panel.trim.button.click()
         panel._trim_format.set_format("A4")
-        panel._grow_bleed.setChecked(True)
-        panel._trim_insets.link.setChecked(True)
-        panel._trim_edges[0].setValue(3)
-        panel._trim_offsets[0].setValue(2)
-        panel._trim_offsets[1].setValue(-1.5)
         panel._press_marks.setChecked(True)
         _app.processEvents()
         assert panel._tool_scroll.horizontalScrollBar().maximum() == 0
         assert panel.trim.body.isVisible() and not panel.sheet.body.isVisible()
-        assert panel._trim_position.isVisible() and panel._press_marks.isVisible()
+        assert not panel._trim_insets.isVisible() and panel._press_marks.isVisible()
         assert _wait_for(lambda: "TrimBox" in panel._preview_info.text())
         assert "210.00 × 297.00" in panel.trim.size_label.text()
         out = os.path.join(_TMP, "trim_bleed.pdf")
@@ -49,9 +46,10 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
         assert _wait_for(lambda: opened == [out])
         assert panel._reset.isVisible() and not panel.stop_btn.isVisible()
         page = PdfReader(out).pages[0]
-        for box, expected in ((page.cropbox, (0, 0, 230, 320)),
-                              (page.trimbox, (12, 13, 222, 310)),
-                              (page.bleedbox, (9, 10, 225, 313))):
+        for box, expected in ((page.mediabox, (0, 0, 230, 320)),
+                              (page.cropbox, (7, 8.5, 223, 311.5)),
+                              (page.trimbox, (10, 11.5, 220, 308.5)),
+                              (page.bleedbox, (7, 8.5, 223, 311.5))):
             assert all(abs(float(a) / MM - b) < .01 for a, b in zip(box, expected))
         assert "CENTER" in page.extract_text()
         # With the marks off, only the edge-to-edge source frame contributes ink.
@@ -60,9 +58,8 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
         panel._run_action()
         assert _wait_for(lambda: opened == [out])
         left, right, bottom, top = _ink_margins(out)
-        assert abs(left - 10) < .5 and abs(right - 10) < .5
-        assert abs(bottom - 11.5) < .5 and abs(top - 11.5) < .5
-        panel._trim_offsets[0].setValue(8)
+        assert max(left, right, bottom, top) < 1
+        panel._crop_format.set_format("A3  (297x420mm)")
         image, reason = panel._render_preview(320, 420, 1)
         assert image is None and "BleedBox" in reason
     finally:
@@ -78,7 +75,7 @@ def test_crop_sections_show_sheet_size_and_bleedbox_labels():
         assert [section.tag.text() for section in panel.sections] == [
             tr("Blattgröße"), "BleedBox", "TrimBox"]
         assert panel.sections[1].caption.text() == tr("Beschnitt")
-        assert not hasattr(panel, "bleed")
+        assert not hasattr(panel, "bleed") and not hasattr(panel, "_grow_bleed")
         panel._reset.click()
         assert panel.media.button.isChecked() and not panel.sheet.button.isChecked()
         assert not panel._press_settings().has_boxes
@@ -574,6 +571,37 @@ def test_cropbox_unchanged_default_and_same_as_mediabox_scaling():
         assert results["fit"][0] > 5 and results["fit"][1] > 5, results["fit"]
         assert results["cut"][0] < 1 and results["cut"][1] < 1, results["cut"]
         assert all(v < 1 for v in results["stretch"]), results["stretch"]
+    finally:
+        _dispose(panel)
+
+
+def test_enter_commits_typed_sheet_size_before_running():
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from tools.i18n import tr
+    from tests.support import _app
+
+    _open(FX["framed"])
+    panel = CropResizePanel()
+    panel.resize(1000, 740)
+    panel.show()
+    try:
+        panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel.media.button.click()
+        _app.processEvents()
+        width = panel._media_format.width_mm
+        width.setFocus()
+        width.lineEdit().selectAll()
+        QTest.keyClicks(width, "100")
+        out = os.path.join(_TMP, "enter_sheet_size.pdf")
+        panel.save_pdf = lambda *_: out
+        panel.open_result = lambda *_: None
+        QTest.keyClick(width, Qt.Key.Key_Return)
+        assert _wait_for(lambda: os.path.exists(out) and not panel._async_running)
+        assert abs(width.value() - 100) < .01
+        page = PdfReader(out).pages[0]
+        assert abs(float(page.mediabox.width) / MM - 100) < .5
+        assert abs(float(page.mediabox.height) / MM - 297) < .5
     finally:
         _dispose(panel)
 
