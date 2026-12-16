@@ -245,18 +245,17 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   cancels the active crop before the global viewer key filter returns to
   single view.
 - Paper sizes come from `tools/paper.py`. No local size table.
-- N-Up is an optional section of Scale/Crop. The existing stock selector sets
-  the output sheet, the margins surround the grid inside BleedBox, and TrimBox
-  and sheet marks describe the whole sheet. Use the same placement control for
-  each grid cell, including the N-Up-only 100% option. Export and preview use
-  the same layout, and preview reads the visible PageModel sources directly
-  in an owned metadata job. The grid previews only the active output sheet.
-- N-Up piece marks follow each occupied page's placed visible rectangle after
-  fitting/centering, using `_nup_page_rect` in preview and export. Grid cells
-  can contain unused padding and must not determine trim edges. Read each
-  visible source's dimensions in a batched owned job for mixed-size previews;
-  blank padding slots have no crop marks. Piece marks must stay clear of
-  neighbouring artwork and remain inside the sheet.
+- N-Up is an optional second stage of Scale/Crop with its own paper format,
+  margins, gutters, placement and 100% option. The three page preparation
+  sections always describe a single input piece, and N-Up can bypass them.
+  Compose preparation and placement geometry for vector export and the
+  Sheet preview. Page and Sheet share the navigation controls. Read metadata
+  in an owned job and reuse the visible PageModel sources and screen caches.
+- N-Up piece marks align with placed trim and start outside placed bleed.
+  The full visible page is the fallback if the source declares no boxes.
+  The whole-sheet option marks the grid's perimeter in the stock margins.
+  Blank slots have no piece marks. Marks stay clear of neighbouring artwork
+  and remain inside the physical sheet.
 - N-Up's single-sided cut-and-stack source mode puts consecutive page runs
   into slot piles in reading order (left to right, then top to bottom).
   Preview and export share `_nup_sheet_pages`; retain blank padding so uneven

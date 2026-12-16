@@ -3,18 +3,20 @@ Crop / cut marks. Shared by the Crop tool and N-Up.
 """
 
 
-def _crop_mark_segments(rects, length=7.0, gap=2.0):
+def _crop_mark_segments(rects, length=7.0, gap=2.0, *, bleed_rects=None):
     """L-shaped crop/cut marks at each rectangle corner: two short line segments
     per corner, offset outward from the trim by `gap` and `length` long (PDF
     points). Returns a flat list of (x0, y0, x1, y1) line segments. Shared by the
-    N-Up page marks and the Crop tool's size marks."""
+    N-Up page marks and the Crop tool's size marks. If bleed differs from
+    trim, the ticks stay aligned with the trim and start outside the bleed."""
     segs = []
-    for (x0, y0, x1, y1) in rects:
+    for (x0, y0, x1, y1), (bl, bb, br, bt) in zip(
+            rects, rects if bleed_rects is None else bleed_rects):
         # Corner marks (L-shaped: a horizontal + a vertical tick at each corner).
-        for cx, cy, dx, dy in ((x0, y0, -1, -1), (x1, y0, 1, -1),
-                               (x0, y1, -1, 1), (x1, y1, 1, 1)):
-            segs.append((cx + dx * gap, cy, cx + dx * (gap + length), cy))  # horizontal
-            segs.append((cx, cy + dy * gap, cx, cy + dy * (gap + length)))  # vertical
+        for cx, cy, bx, by, dx, dy in ((x0, y0, bl, bb, -1, -1), (x1, y0, br, bb, 1, -1),
+                                       (x0, y1, bl, bt, -1, 1), (x1, y1, br, bt, 1, 1)):
+            segs.append((bx + dx * gap, cy, bx + dx * (gap + length), cy))  # horizontal
+            segs.append((cx, by + dy * gap, cx, by + dy * (gap + length)))  # vertical
         # Centre marks: on each side, TWO short lines that run ALONG the edge
         # (in the outer margin). Each sits ~2/3 of the way from the page centre
         # toward its corner — so the two marks are closer to the corner marks
@@ -24,12 +26,12 @@ def _crop_mark_segments(rects, length=7.0, gap=2.0):
         off_y = (y1 - y0) / 2 * (2.0 / 3.0)
         hl = length / 2.0                     # half the mark length
         # Top & bottom edges → horizontal segments near each corner.
-        for yy, dy in ((y1, 1), (y0, -1)):
+        for yy, dy in ((bt, 1), (bb, -1)):
             oy = yy + dy * gap
             for sx in (mx - off_x, mx + off_x):
                 segs.append((sx - hl, oy, sx + hl, oy))
         # Left & right edges → vertical segments near each corner.
-        for xx, dx in ((x0, -1), (x1, 1)):
+        for xx, dx in ((bl, -1), (br, 1)):
             ox = xx + dx * gap
             for sy in (my - off_y, my + off_y):
                 segs.append((ox, sy - hl, ox, sy + hl))

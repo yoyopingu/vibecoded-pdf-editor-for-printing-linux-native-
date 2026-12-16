@@ -269,8 +269,8 @@ def test_nup_rejects_impossible_margins():
     a 1 pt slot in the corner."""
     _open(FX["framed"])
     p = _nup_panel()
-    p._media_format.set_format("A4  (210x297mm)")
-    p.cl2.setValue(120.0); p.cr.setValue(120.0)
+    p.out_fmt.set_format("A4  (210x297mm)")
+    p._nup_edges.fields[0].setValue(120.0); p._nup_edges.fields[2].setValue(120.0)
     p.save_pdf = lambda *a, **k: os.path.join(_TMP, "never.pdf")
     _sync_async(p)
     try:
@@ -412,10 +412,10 @@ def test_nup_at_full_scale_does_not_resize_the_page():
     _open(FX["normal"])
     p = _nup_panel()
     p.cols.setValue(2); p.rows.setValue(2)
-    p._media_format.set_format("A2  (420x594mm)")
-    for w in p._crop_edges.fields: w.setValue(0.0)
+    p.out_fmt.set_format("A2  (420x594mm)")
+    for w in p._nup_edges.fields: w.setValue(0.0)
     p.gap_h.setValue(0.0); p.gap_v.setValue(0.0)
-    p._crop_scale.setCurrentIndex(p._crop_scale.findData("actual"))
+    p.full_scale.setChecked(True)
     out = os.path.join(_TMP, "nup_full_scale.pdf")
     p.save_pdf = lambda *a, **k: out
     cap = {}; p.open_result = lambda path, t="": cap.update(p=path); _sync_async(p)
@@ -442,10 +442,10 @@ def test_nup_at_full_scale_refuses_a_sheet_that_is_too_small():
     _open(FX["normal"])
     p = _nup_panel()
     p.cols.setValue(2); p.rows.setValue(2)
-    p._media_format.set_format("A4  (210x297mm)")
-    for w in p._crop_edges.fields: w.setValue(0.0)
+    p.out_fmt.set_format("A4  (210x297mm)")
+    for w in p._nup_edges.fields: w.setValue(0.0)
     p.gap_h.setValue(0.0); p.gap_v.setValue(0.0)
-    p._crop_scale.setCurrentIndex(p._crop_scale.findData("actual"))
+    p.full_scale.setChecked(True)
     p.save_pdf = lambda *a, **k: os.path.join(_TMP, "never_full.pdf")
     _sync_async(p)
     try:
@@ -461,7 +461,7 @@ def test_nup_at_full_scale_refuses_a_sheet_that_is_too_small():
     assert info == msg, f"preview and run disagree:\n  run     {msg!r}\n  preview {info!r}"
 
     # …and the same job on a big enough sheet goes through, preview included.
-    p._media_format.set_format("A2  (420x594mm)")
+    p.out_fmt.set_format("A2  (420x594mm)")
     assert p._render_preview(400, 400, 1.0)[0] is not None, "A2 should be fine"
 
 
@@ -472,9 +472,9 @@ def test_nup_auto_format_is_never_rejected_at_full_scale():
     _open(FX["normal"])
     p = _nup_panel()
     p.cols.setValue(3); p.rows.setValue(2)
-    for w in p._crop_edges.fields: w.setValue(7.5)
+    for w in p._nup_edges.fields: w.setValue(7.5)
     p.gap_h.setValue(4.0); p.gap_v.setValue(4.0)
-    p._crop_scale.setCurrentIndex(p._crop_scale.findData("actual"))
+    p.full_scale.setChecked(True)
     out = os.path.join(_TMP, "nup_auto_full.pdf")
     p.save_pdf = lambda *a, **k: out
     cap = {}; p.open_result = lambda path, t="": cap.update(p=path); _sync_async(p)

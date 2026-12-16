@@ -228,8 +228,8 @@ def _nup(src, *, cols=1, rows=1, fmt="A4  (210x297mm)", margins=20.0,
     p.cols.setValue(cols); p.rows.setValue(rows)
     # None means the sheet is sized from the source page and the grid.
     if fmt is not None:
-        p._media_format.set_format(fmt)
-    for w in p._crop_edges.fields: w.setValue(margins)
+        p.out_fmt.set_format(fmt)
+    for w in p._nup_edges.fields: w.setValue(margins)
     p.gap_h.setValue(gaps); p.gap_v.setValue(gaps)
     out = os.path.join(_TMP, name); p.save_pdf = lambda *a, **k: out
     cap = {}; p.open_result = lambda path, t="": cap.update(p=path); _sync_async(p)

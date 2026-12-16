@@ -1250,6 +1250,12 @@ _EN: dict[str, str] = {
     # Tool names, window controls, plugin subtitle (tr'd at use-site)
     "N-Up Layout": "N-Up Layout",
     "Mehrere Seiten pro Blatt": "Multiple pages per sheet",
+    "Zuschneiden / Skalieren anwenden": "Apply Crop / Scale to each page",
+    "Blattgröße, BleedBox und TrimBox vor dem Anordnen auf jede Seite anwenden.":
+        "Apply the page size, BleedBox and TrimBox to each page before arranging them.",
+    "Blattränder": "Sheet margins",
+    "Platzierung im Raster": "Placement in grid",
+    "Seitengröße beibehalten (100 %)": "Keep page size (100%)",
     "Ohne Auswahl werden alle Seiten angeordnet.": "With no selection, all pages are arranged.",
     "Reihenfolge der Quellseiten": "Source page order",
     "Spalten": "Columns",
@@ -1258,11 +1264,7 @@ _EN: dict[str, str] = {
     "Vertikaler Abstand": "Vertical gap",
     "Schnittmarken für das Blatt": "Add sheet crop marks",
     "Schnittmarken je Motiv": "Add crop marks per piece",
-    "Ränder innerhalb der BleedBox, außerhalb des Rasters.":
-        "Margins inside the BleedBox and around the grid.",
-    "Skaliert die automatische Rastergröße.": "Scales the automatic grid sheet size.",
-    "Wie der Seiteninhalt in das Rasterfeld eingepasst wird.":
-        "How page content is fitted into its grid cell.",
+    "Schnittmarken entlang der Außenkanten des Rasters.": "Add crop marks at the grid's outer edges.",
     "Plugin-Manager": "Plugin Manager",
     "Minimieren": "Minimize",
     "Maximieren": "Maximize",

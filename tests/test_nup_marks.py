@@ -16,8 +16,8 @@ from tools.i18n import tr
 from tools.panels._shared import MM_TO_PT
 
 
-def _source():
-    path = os.path.join(_TMP, 'mixed-nup-mark-source.pdf')
+def _source(name):
+    path = os.path.join(_TMP, name)
     c = canvas.Canvas(path)
     for size, colour in (((200, 100), (1, 0, 0)),
                          ((300, 300), (0, 1, 0)),
@@ -36,7 +36,7 @@ def _source():
 
 
 def test_nup_trim_marks_match_real_page_edges_in_preview_and_pdf():
-    source = _source()
+    source = _source("nup-mark-alignment.pdf")
     cases = ((None, 500, 190, [(40, 315, 280, 435),
                               (372.5, 280, 467.5, 470),
                               (65, 50, 255, 240)]),
@@ -68,18 +68,17 @@ def test_nup_trim_marks_match_real_page_edges_in_preview_and_pdf():
         try:
             panel.cols.setValue(2); panel.rows.setValue(2)
             panel.crop_marks.setChecked(True)
-            panel._crop_scale.setCurrentIndex(
-                panel._crop_scale.findData("actual" if fixed else "fit"))
-            panel._media_target = ("size", (600, height))
-            panel._margins_mm = lambda: tuple(x / MM_TO_PT for x in (30, 50, 40, 60))
+            panel.full_scale.setChecked(bool(fixed))
             settings = panel._nup_settings()
             # Use integral point values to check exact alignment at both zooms.
-            panel._nup_settings = lambda: replace(settings, gaps=(20, 40))
+            panel._nup_settings = lambda: replace(
+                settings, stock_size=(600, height),
+                margins=(30, 50, 40, 60), gaps=(20, 40))
             panel._grid_image = lambda source, *_: images[source[1]]
             shown = []
-            def marks(rects):
+            def marks(rects, **kwargs):
                 shown.extend(rects)
-                return _crop_mark_segments(rects)
+                return _crop_mark_segments(rects, **kwargs)
             with patch('tools.panels.nup._crop_mark_segments', side_effect=marks):
                 preview, _ = panel._render_preview(1200, height * 2, 1.0)
             assert len(shown) == len(expected)
@@ -104,7 +103,7 @@ def test_nup_trim_marks_match_real_page_edges_in_preview_and_pdf():
 
 
 def test_nup_reads_visible_sheet_geometry_in_one_background_job():
-    source = _source()
+    source = _source("nup-mark-metadata.pdf")
     _open(source)
     panel = _nup_panel()
     try:
@@ -117,14 +116,17 @@ def test_nup_reads_visible_sheet_geometry_in_one_background_job():
             panel._render_preview(600, 500, 1.0, async_load=True)
             assert _wait_for(lambda: all(cached_page_size_pt(source, i) for i in range(3)))
             assert cached_page_size_pt(source, 1) == (100, 200)
+            # Sizes may be cached before the same job has returned its boxes.
+            panel._render_preview(600, 500, 1.0, async_load=True)
+            assert _wait_for(lambda: panel._preview_meta_key is None)
             panel._render_preview(600, 500, 1.0, async_load=True)
             assert submitted.call_count == 1
     finally:
         panel.close(); panel.deleteLater(); _app.processEvents()
 
 
-def test_nup_combines_custom_stock_sheet_trim_and_piece_marks():
-    source = _source()
+def test_nup_combines_independent_piece_and_stock_formats_with_marks():
+    source = _source("nup-mark-combined.pdf")
     state = _open(source)
     state.page_model.order.reverse()
     state.page_model.selected = {0, 2}
@@ -132,15 +134,24 @@ def test_nup_combines_custom_stock_sheet_trim_and_piece_marks():
     try:
         panel.rows.setValue(1)
         custom = tr("Benutzerdefiniert (mm)")
-        for selector, size in ((panel._media_format, (200, 150)),
-                               (panel._crop_format, (180, 130)),
-                               (panel._trim_format, (170, 120))):
+        for selector, size in ((panel._media_format, (80, 60)),
+                               (panel._crop_format, (72, 54)),
+                               (panel._trim_format, (66, 48)),
+                               (panel.out_fmt, (200, 150))):
             selector.set_format(custom)
             selector.set_custom_size(*size)
-        panel._press_marks.setChecked(True)
+        panel.nup_sheet_marks.setChecked(True)
         panel.crop_marks.setChecked(True)
         panel._crop_scale.setCurrentIndex(panel._crop_scale.findData("cut"))
+        panel.full_scale.setChecked(True)
         panel._grid_image = lambda *_: None
+        panel._page_view.setChecked(True)
+        page_preview, _ = panel._render_preview(800, 600, 1)
+        assert page_preview is not None
+        assert panel._page_bar.property("page_total") == 2
+        assert "80.00" in panel.media.size_label.text()
+        assert "66.00" in panel.trim.size_label.text()
+        panel._sheet_view.setChecked(True)
         shown = []
         with patch("tools.panels.crop_resize.paint_page_number",
                    side_effect=lambda _p, _r, page: shown.append(page)):
@@ -158,16 +169,49 @@ def test_nup_combines_custom_stock_sheet_trim_and_piece_marks():
             assert len(pdf.pages) == 1
             page = pdf.pages[0]
             for box, expected in ((page.CropBox, (0, 0, 200, 150)),
-                                  (page.BleedBox, (10, 10, 190, 140)),
-                                  (page.TrimBox, (15, 15, 185, 135))):
+                                  (page.BleedBox, (5, 5, 195, 145)),
+                                  (page.TrimBox, (5, 5, 195, 145))):
                 assert all(abs(float(a) / MM_TO_PT - b) < .001 for a, b in zip(box, expected))
             ops = pikepdf.parse_content_stream(page)
             assert sum(str(op) == "Do" for _, op in ops) == 2
-            assert sum(str(op) == "l" for _, op in ops) > 8, "missing piece marks"
+            segments = [(tuple(float(v) / MM_TO_PT for v in start),
+                         tuple(float(v) / MM_TO_PT for v in end))
+                        for (start, move), (end, line) in zip(ops, ops[1:])
+                        if str(move) == "m" and str(line) == "l"]
+            assert len(segments) == 40, "expected eight sheet marks and both pieces' marks"
+            # First piece is centred at (51.75, 75). Its bottom-left trim
+            # corner is (18.75, 51) and its bleed starts at x=15.75.
+            assert any(abs(y - 51) < .005 and abs(y2 - 51) < .005
+                       and abs(x - (15.75 - 2 / MM_TO_PT)) < .005 and x2 < x
+                       for (x, y), (x2, y2) in segments)
             assert sum(str(op) == "W" for _, op in ops) == 2, "pieces must clip to their cells"
         image = _render_image(out, 0, 800)
         assert image.pixelColor(220, 300).name() == "#0000ff"
         assert image.pixelColor(580, 300).name() == "#ff0000"
         assert image.pixelColor(400, 300).name() == "#ffffff", "artwork crossed the gutter"
+        # Automatic stock is based on the prepared size, even before any
+        # artwork is ready. Here it is 2×80 mm + 3 mm gap + 10 mm margins.
+        panel.out_fmt.reset()
+        panel.nup_sheet_marks.setChecked(False)
+        auto_preview, _ = panel._render_preview(865, 350, 1)
+        assert abs(auto_preview.width() - 865) <= 1 and abs(auto_preview.height() - 350) <= 1
+        panel._run_action()
+        with pikepdf.open(out) as pdf:
+            assert abs(float(pdf.pages[0].mediabox[2]) / MM_TO_PT - 173) < .001
+            assert abs(float(pdf.pages[0].mediabox[3]) / MM_TO_PT - 70) < .001
+        panel.out_fmt.set_format(custom)
+        panel.nup_sheet_marks.setChecked(True)
+        # Bypass must use the original page dimensions and ignore even an
+        # invalid preparation configuration.
+        panel._media_format.set_custom_size(70, 50)
+        assert panel._render_preview(800, 600, 1)[0] is None
+        panel.nup_use_preparation.setChecked(False)
+        assert panel._render_preview(800, 600, 1)[0] is not None
+        panel._run_action()
+        with pikepdf.open(out) as pdf:
+            ops = pikepdf.parse_content_stream(pdf.pages[0])
+            clips = [tuple(float(v) for v in rect) for (rect, op), (_, next_op)
+                     in zip(ops, ops[1:]) if str(op) == "re" and str(next_op) == "W"]
+            assert [clip[2:] for clip in clips] == [(120, 120), (200, 100)]
     finally:
         panel.close(); panel.deleteLater(); _app.processEvents()

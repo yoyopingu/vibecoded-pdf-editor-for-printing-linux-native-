@@ -2,16 +2,19 @@
 import math
 import os
 import tempfile
+from collections import defaultdict
 from dataclasses import dataclass
 
 import pikepdf
 
 from tools.i18n import tr
-from tools.pagebox import _visible_size
+from tools.pagebox import (_box_rect, _display_matrix, _inherited_rotate, _mat_mul,
+                           _visible_box, _visible_size, transform_rect)
 from tools.panels._cropmarks import _crop_mark_segments, _crop_mark_stream
 from tools.panels._imposition import (_slot_placement, _flatten_annots,
                                       form_factory, full_scale_problem)
-from tools.panels._press_boxes import PressBoxes, resolve_sheet
+from tools.panels._press_boxes import PagePreparation, PressBoxes
+
 
 def _nup_sheet_count(n_pages, n_slot, mode):
     return n_pages if mode == 1 else math.ceil(n_pages / n_slot)
@@ -74,10 +77,64 @@ def _full_scale_problem(max_w, max_h, params):
         need_h=max_h * rows + mt + mb + gv * (rows - 1))
 
 
+def _intersection(a, b):
+    x0, y0, x1, y1 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    return (x0, y0, x1, y1) if x0 < x1 and y0 < y1 else None
+
+
+def _declared_piece_boxes(page, extra_rotation=0):
+    visible = _visible_box(page)
+    display = _display_matrix(visible, _inherited_rotate(page) + extra_rotation)
+
+    def inside(name, outer):
+        try:
+            return _intersection(_box_rect(page.obj[name]), outer) or outer
+        except (KeyError, TypeError, ValueError):
+            return outer
+
+    bleed = inside("/BleedBox", visible)
+    trim = inside("/TrimBox", bleed)
+    return transform_rect(bleed, display), transform_rect(trim, display)
+
+
+def read_nup_piece_boxes(sources, report):
+    """Read declared piece boxes once per source file, without loading pixels."""
+    by_file = defaultdict(list)
+    for path, index, rotation in sources:
+        by_file[path].append((index, rotation))
+    boxes = {}
+    for path, entries in by_file.items():
+        report.check()
+        with pikepdf.open(path) as pdf:
+            for index, rotation in entries:
+                report.check()
+                boxes[path, index, rotation] = _declared_piece_boxes(
+                    pdf.pages[index], rotation)
+    return boxes
+
+
+@dataclass(frozen=True)
+class NUpPage:
+    size: tuple
+    artwork: tuple
+    clip: tuple
+    bleed: tuple
+    trim: tuple
+
+
+@dataclass(frozen=True)
+class PlacedPiece:
+    page: tuple
+    artwork: tuple
+    clip: tuple
+    bleed: tuple
+    trim: tuple
+
+
 @dataclass(frozen=True)
 class NUpLayout:
     params: tuple
-    press: tuple
+    sheet_marks: tuple
     mode: str
     page_marks: bool
 
@@ -85,6 +142,11 @@ class NUpLayout:
     def slots(self):
         cols, rows = self.params[-2:]
         return _nup_slot_rects(self.params, cols * rows)
+
+    @property
+    def grid_box(self):
+        width, height, top, bottom, left, right = self.params[:6]
+        return left, bottom, width - right, height - top
 
     def page_rect(self, size, slot):
         if self.mode == "actual":
@@ -94,27 +156,41 @@ class NUpLayout:
         return _nup_page_rect(*size, slot, 1.0 if self.mode == "actual" else None,
                               self.mode)
 
-    def marks(self, page_rects):
+    def place(self, page, slot):
+        pw, ph = page.size
+        x0, y0, x1, y1 = self.page_rect(page.size, slot)
+        matrix = ((x1 - x0) / pw, 0, 0, (y1 - y0) / ph, x0, y0)
+        return PlacedPiece(
+            _intersection((x0, y0, x1, y1), slot),
+            _mat_mul(page.artwork, matrix),
+            _intersection(transform_rect(page.clip, matrix), slot),
+            _intersection(transform_rect(page.bleed, matrix), slot),
+            _intersection(transform_rect(page.trim, matrix), slot))
+
+    def marks(self, pieces):
         if not self.page_marks:
-            return self.press[2]
+            return self.sheet_marks
         # A tight gutter may leave no room for a tick. Never draw a piece
         # mark over neighbouring artwork or outside the physical sheet.
         width, height = self.params[:2]
         marks = []
-        for segment in _crop_mark_segments(page_rects):
-            x0, y0, x1, y1 = segment
-            left, right = sorted((x0, x1))
-            bottom, top = sorted((y0, y1))
-            if left < .25 or bottom < .25 or right > width - .25 or top > height - .25:
+        for i, piece in enumerate(pieces):
+            if piece.trim is None or piece.bleed is None:
                 continue
-            if any(left < r + .25 and right > l - .25
-                   and bottom < t + .25 and top > b - .25 for l, b, r, t in page_rects):
-                continue
-            marks.append(segment)
-        return self.press[2] + marks
-
-    def piece(self, rect, slot):
-        return slot if self.mode == "cut" else rect
+            others = [other.clip for j, other in enumerate(pieces)
+                      if i != j and other.clip is not None]
+            segments = _crop_mark_segments((piece.trim,), bleed_rects=(piece.bleed,))
+            for segment in segments:
+                x0, y0, x1, y1 = segment
+                left, right = sorted((x0, x1))
+                bottom, top = sorted((y0, y1))
+                if left < .25 or bottom < .25 or right > width - .25 or top > height - .25:
+                    continue
+                if any(left < r + .25 and right > l - .25
+                       and bottom < t + .25 and top > b - .25 for l, b, r, t in others):
+                    continue
+                marks.append(segment)
+        return (*self.sheet_marks, *marks)
 
 
 @dataclass(frozen=True)
@@ -124,34 +200,40 @@ class NUpSettings:
     order: int
     margins: tuple
     gaps: tuple
-    media_target: tuple
-    bleed_target: tuple
-    press: PressBoxes
+    stock_size: tuple
     mode: str
     page_marks: bool
+    sheet_marks: bool
+    preparation: PagePreparation = None
 
     @property
     def cells(self):
         return self.cols * self.rows
 
-    def auto_size(self, source_width, source_height):
+    def sheet_size(self, source_width, source_height):
+        if self.stock_size is not None:
+            return self.stock_size
         top, bottom, left, right = self.margins
         gh, gv = self.gaps
         auto_w = source_width * self.cols + left + right + gh * (self.cols - 1)
         auto_h = source_height * self.rows + top + bottom + gv * (self.rows - 1)
         return auto_w, auto_h
 
-    def sheet_size(self, *source_size):
-        w, h, _ = resolve_sheet(*self.auto_size(*source_size), (0, 0, 0, 0),
-                                self.media_target)
-        return w, h
+    def source_page(self, width, height, declared=None):
+        if self.preparation is not None:
+            size, _, (bleed, trim, artwork, _) = self.preparation.geometry(width, height)
+            return NUpPage(size, artwork, bleed, bleed, trim)
+        visible = (0, 0, width, height)
+        bleed, trim = declared or (visible, visible)
+        return NUpPage((width, height), (1, 0, 0, 1, 0, 0), visible, bleed, trim)
+
+    def pdf_source_page(self, page):
+        declared = (_declared_piece_boxes(page)
+                    if self.page_marks and self.preparation is None else None)
+        return self.source_page(*_visible_size(page), declared)
 
     def layout(self, width, height):
-        bw, bh, origin = self.press.bleed_frame(width, height, self.bleed_target)
-        press = self.press.box_geometry(bw, bh, origin, (0, 0, width, height))
-        x0, y0, x1, y1 = press[0]
-        top, bottom, left, right = self.margins
-        mt, mb, ml, mr = height - y1 + top, y0 + bottom, x0 + left, width - x1 + right
+        mt, mb, ml, mr = self.margins
         gh, gv = self.gaps
         slot_w = (width - ml - mr - gh * (self.cols - 1)) / self.cols
         slot_h = (height - mt - mb - gv * (self.rows - 1)) / self.rows
@@ -159,7 +241,14 @@ class NUpSettings:
             raise ValueError(tr("Abstände zu groß — kein Platz für Inhalt."))
         params = (width, height, mt, mb, ml, mr, gh, gv,
                   slot_w, slot_h, self.cols, self.rows)
-        return NUpLayout(params, press, self.mode, self.page_marks)
+        marks = ()
+        if self.sheet_marks:
+            # The grid footprint is the sheet's finished area. Stock margins
+            # provide the slug; individual pieces have their own trim and bleed.
+            frame = PressBoxes((0, 0, 0, 0), (0, 0, 0, 0), "actual", (0, 0), True)
+            _, _, marks = frame.box_geometry(
+                width - ml - mr, height - mt - mb, (ml, mb), (0, 0, width, height))
+        return NUpLayout(params, tuple(marks), self.mode, self.page_marks)
 
 
 def write_nup(src, out, pages, representative, settings, report):
@@ -170,13 +259,15 @@ def write_nup(src, out, pages, representative, settings, report):
         if not pages:
             raise ValueError(tr("Keine Seiten ausgewaehlt."))
         representative = representative if representative in pages else pages[0]
-        layout = settings.layout(*settings.sheet_size(*_visible_size(pdf.pages[representative])))
+        sources = {}
+        max_w = max_h = 0.0
+        for index in dict.fromkeys(pages):
+            report.check()
+            source = sources[index] = settings.pdf_source_page(pdf.pages[index])
+            w, h = source.size
+            max_w, max_h = max(w, max_w), max(h, max_h)
+        layout = settings.layout(*settings.sheet_size(*sources[representative].size))
         if settings.mode == "actual":
-            max_w = max_h = 0.0
-            for index in pages:
-                report.check()
-                w, h = _visible_size(pdf.pages[index])
-                max_w, max_h = max(w, max_w), max(h, max_h)
             problem = _full_scale_problem(max_w, max_h, layout.params)
             if problem:
                 raise ValueError(problem)
@@ -188,14 +279,14 @@ def write_nup(src, out, pages, representative, settings, report):
                                      dir=os.path.dirname(os.path.abspath(out))) as temp:
         staged = os.path.join(temp, "layout.pdf")
         _, summary = _build_nup(src, staged, positions, layout.params, cells, report,
-                                layout=layout)
+                                layout=layout, sources=sources)
         report.check()
         os.replace(staged, out)
     return out, summary
 
 
 def _build_nup(src, out, src_pages, params, n_slot, report, crop_marks=False,
-               fixed_scale=None, border=False, layout=None):
+               fixed_scale=None, border=False, layout=None, sources=None):
     """Build the N-Up PDF on a worker thread (via BasePanel.run_async).
 
     Each source page becomes a Form XObject that is scaled to fit its slot,
@@ -209,7 +300,7 @@ def _build_nup(src, out, src_pages, params, n_slot, report, crop_marks=False,
     boundary."""
     with pikepdf.open(src) as src_doc, pikepdf.new() as out_doc:
         summary = _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
-                                    crop_marks, fixed_scale, border, layout)
+                                    crop_marks, fixed_scale, border, layout, sources)
         report(tr("Schreibe Datei …"))
         report.check()
         out_doc.save(out)
@@ -217,7 +308,7 @@ def _build_nup(src, out, src_pages, params, n_slot, report, crop_marks=False,
 
 
 def _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
-                      crop_marks, fixed_scale, border, layout):
+                      crop_marks, fixed_scale, border, layout, sources):
     (out_w, out_h, mt, mb, ml, mr, gh, gv, slot_w, slot_h, cols, rows) = params
     report.check()
     _flatten_annots(src_doc)
@@ -236,11 +327,12 @@ def _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
         report(f"{tr('Blatt')} {sheet_i+1} / {n_sheets} …")
         sheet = out_doc.add_blank_page(page_size=(out_w, out_h))
         if layout is not None:
-            bleed, trim = layout.press[:2]
             sheet.obj["/CropBox"] = sheet.mediabox
-            sheet.obj["/BleedBox"] = pikepdf.Array(bleed)
-            sheet.obj["/TrimBox"] = pikepdf.Array(trim)
+            if layout.sheet_marks:
+                sheet.obj["/TrimBox"] = pikepdf.Array(layout.grid_box)
+                sheet.obj["/BleedBox"] = sheet.obj["/TrimBox"]
         mark_rects = []
+        pieces = []
         names = {}   # one resource name per page, even when it fills several slots
         for slot_i in range(n_slot):
             page_i = sheet_i * n_slot + slot_i
@@ -249,6 +341,7 @@ def _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
             if src_pi is None or src_pi >= len(src_doc.pages): continue
             fx, box, rot = _form_for(src_pi)
             slot = rects[slot_i]
+            clip = ""
             if layout is None:
                 s, tx, ty = _slot_placement(box, rot, slot, fixed_scale=fixed_scale)
                 matrix = (s, 0, 0, s, tx, ty)
@@ -256,19 +349,18 @@ def _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
                     mark_rects.append(_nup_page_rect(*_visible_size(src_doc.pages[src_pi]),
                                                      slot, fixed_scale))
             else:
-                pw, ph = _visible_size(src_doc.pages[src_pi])
-                x0, y0, x1, y1 = layout.page_rect((pw, ph), slot)
-                sx, sy = (x1 - x0) / pw, (y1 - y0) / ph
-                _, dx, dy = _slot_placement(box, rot, (0, 0, pw, ph), fixed_scale=1.0)
-                matrix = (sx, 0, 0, sy, x0 + sx * dx, y0 + sy * dy)
-                mark_rects.append(layout.piece((x0, y0, x1, y1), slot))
+                piece = layout.place(sources[src_pi], slot)
+                pieces.append(piece)
+                if piece.clip is None:
+                    placed += 1
+                    continue
+                _, _, _, _, dx, dy = _display_matrix(box, rot)
+                matrix = _mat_mul((1, 0, 0, 1, dx, dy), piece.artwork)
+                x0, y0, x1, y1 = piece.clip
+                clip = f"{x0:.6f} {y0:.6f} {x1-x0:.6f} {y1-y0:.6f} re W n "
             if src_pi not in names:
                 names[src_pi] = sheet.add_resource(fx, pikepdf.Name.XObject, prefix="NUp")
             name = names[src_pi]
-            clip = ""
-            if layout is not None:
-                x0, y0, x1, y1 = slot
-                clip = f"{x0:.6f} {y0:.6f} {x1-x0:.6f} {y1-y0:.6f} re W n "
             a, b, c, d, e, f = matrix
             sheet.contents_add(out_doc.make_stream(
                 f"q {clip}{a:.6f} {b:g} {c:g} {d:.6f} {e:.6f} {f:.6f} cm {name} Do Q\n".encode("latin-1")))
@@ -278,7 +370,7 @@ def _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
                     (f"q 0 0 0 RG 0.4 w {x0:.2f} {y0:.2f} "
                      f"{x1 - x0:.2f} {y1 - y0:.2f} re S Q\n").encode("latin-1")))
             placed += 1
-        marks = layout.marks(mark_rects) if layout is not None else _crop_mark_segments(mark_rects)
+        marks = layout.marks(pieces) if layout is not None else _crop_mark_segments(mark_rects)
         if marks:
             sheet.contents_add(out_doc.make_stream(_crop_mark_stream(marks)))
         sheet.contents_coalesce()

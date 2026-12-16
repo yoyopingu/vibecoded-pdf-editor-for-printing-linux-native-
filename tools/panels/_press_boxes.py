@@ -1,4 +1,4 @@
-"""Shared geometry for the Scale/Crop press sheet preview and writer."""
+"""Shared geometry for prepared pages in Scale/Crop and imposition."""
 from dataclasses import dataclass
 import os
 import shutil
@@ -174,6 +174,26 @@ def _inset(box, edges):
     return box[0] + left, box[1] + bottom, box[2] - right, box[3] - top
 
 
+@dataclass(frozen=True)
+class PagePreparation:
+    margins: tuple
+    media_target: tuple
+    bleed_target: tuple
+    boxes: PressBoxes
+
+    @property
+    def changes_page(self):
+        return bool(self.boxes.has_boxes or self.bleed_target is not None
+                    or self.media_target is not None or any(self.margins))
+
+    def geometry(self, source_width, source_height):
+        width, height, edges = resolve_sheet(
+            source_width, source_height, self.margins, self.media_target)
+        press = self.boxes.on_sheet(width, height, source_width, source_height,
+                                    edges, self.bleed_target)
+        return (width, height), edges, press
+
+
 def _mark_span(edge, low, high, direction):
     start = edge + direction * 2
     limit = (low + 0.3) if direction < 0 else (high - 0.3)
@@ -230,11 +250,12 @@ def _bake_print_appearances(pdf, selected):
 
 def write_press_boxes(src, out, positions, margins, media_target, crop_target, settings, report):
     changed = 0
+    preparation = PagePreparation(margins, media_target, crop_target, settings)
     write_boxes = settings.has_boxes or crop_target is not None
     directory = os.path.dirname(os.path.abspath(out))
     with tempfile.TemporaryDirectory(prefix=".copyshop-boxes-", dir=directory) as stage:
         staged = os.path.join(stage, "layout.pdf")
-        if not (write_boxes or media_target is not None or any(margins)):
+        if not preparation.changes_page:
             # Opening and saving through QPDF rewrites even a job that
             # requests no layout changes. Keep this copy byte-for-byte.
             report.check()
@@ -249,10 +270,8 @@ def write_press_boxes(src, out, positions, margins, media_target, crop_target, s
                 report.check()
                 if positions is not None and index not in positions:
                     continue
-                pw, ph = _visible_size(page)
-                width, height, edges = resolve_sheet(pw, ph, margins, media_target)
-                bleed, trim, placement, marks = settings.on_sheet(
-                    width, height, pw, ph, edges, crop_target)
+                (width, height), _, press = preparation.geometry(*_visible_size(page))
+                bleed, trim, placement, marks = press
                 visible = _visible_box(page)
                 display = _display_matrix(visible, _inherited_rotate(page))
                 matrix = _mat_mul(display, placement)

@@ -811,10 +811,10 @@ def test_querformat_is_off_for_entries_that_are_not_a_sheet():
     assert c._media_format.landscape.isEnabled()
 
     c.nup_enabled.setChecked(True)
-    c._media_format.set_format(tr("Wie Quellseite × Raster  (automatisch)"))
-    assert not c._media_format.landscape.isEnabled()
-    c._media_format.set_format("A4  (210x297mm)")
-    assert c._media_format.landscape.isEnabled()
+    c.out_fmt.set_format(tr("Wie Quellseite × Raster  (automatisch)"))
+    assert not c.out_fmt.landscape.isEnabled()
+    c.out_fmt.set_format("A4  (210x297mm)")
+    assert c.out_fmt.landscape.isEnabled()
 
 
 def test_a_format_is_effective_without_reading_page_geometry():

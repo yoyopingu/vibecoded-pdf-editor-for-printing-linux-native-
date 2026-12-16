@@ -346,18 +346,24 @@ crop and scale.
 ### Arrange multiple pages on one sheet
 
 Open **N-Up Layout** inside **Crop / Scale** and enable **Multiple pages per
-sheet**. Choose columns, rows, gaps and source order there. Use **Sheet size**
-for standard stock, custom millimetres, or automatic stock sized from the
-source page and grid. The same margins become the white space around the grid.
+sheet**. Choose standard stock, a custom output size, or automatic sizing from
+the current source page, grid, margins and gutters. N-Up also controls source
+order and placement. Use **Keep page size (100%)** when the pieces must retain
+their physical dimensions. If a piece is too large for its slot, the tool
+reports the required stock size.
 
-The **BleedBox** contains the grid and **Scale content** controls how each page
-fits its cell. Choose proportional fit, fill and crop, stretch, or original
-size. **Finished size** sets the sheet's TrimBox. You can mark the whole sheet
-there and mark each placed piece in **N-Up Layout**. Leave room in the margins
-and gutters for piece marks. Preview navigation steps through the output sheets.
-If there is a Page Manager selection, the grid uses it in displayed order.
-**All PDF pages** includes the entire document, as does leaving the selection
-empty. The same Run button writes the assembled PDF.
+With **Apply Crop / Scale to each page** enabled, the three upper sections
+prepare each piece before placement. For example, prepare a 216 × 303 mm page
+with A4 trim and place two pieces at 100% on independently sized press stock.
+Clear that checkbox to arrange the original pages from the Page Manager.
+
+Switch between **Page** and **Sheet** to inspect a piece or navigate the
+imposed sheets. Piece marks align with the individual trim edges and start
+outside the bleed. Sheet marks align with the outside of the grid and sit
+in the sheet margins. Leave room for both when choosing stock and gutters.
+The grid uses the Page Manager selection in displayed order. **All PDF pages**
+includes the entire document, as does leaving the selection empty. Run writes
+the assembled PDF in one export.
 
 ### Crop with the mouse
 
