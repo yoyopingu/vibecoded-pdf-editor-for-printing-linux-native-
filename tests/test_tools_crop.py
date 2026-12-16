@@ -47,9 +47,9 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
         assert panel._reset.isVisible() and not panel.stop_btn.isVisible()
         page = PdfReader(out).pages[0]
         for box, expected in ((page.mediabox, (0, 0, 230, 320)),
-                              (page.cropbox, (7, 8.5, 223, 311.5)),
-                              (page.trimbox, (10, 11.5, 220, 308.5)),
-                              (page.bleedbox, (7, 8.5, 223, 311.5))):
+                              (page.cropbox, (0, 0, 230, 320)),
+                              (page.bleedbox, (7, 8.5, 223, 311.5)),
+                              (page.trimbox, (10, 11.5, 220, 308.5))):
             assert all(abs(float(a) / MM - b) < .01 for a, b in zip(box, expected))
         assert "CENTER" in page.extract_text()
         # With the marks off, only the edge-to-edge source frame contributes ink.
@@ -58,7 +58,8 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
         panel._run_action()
         assert _wait_for(lambda: opened == [out])
         left, right, bottom, top = _ink_margins(out)
-        assert max(left, right, bottom, top) < 1
+        assert abs(left - 7.88) < .5 and abs(right - 7.88) < .5
+        assert abs(bottom - 8.5) < .5 and abs(top - 8.5) < .5
         panel._crop_format.set_format("A3  (297x420mm)")
         image, reason = panel._render_preview(320, 420, 1)
         assert image is None and "BleedBox" in reason
@@ -115,7 +116,7 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
         panel._run_action()
         with pikepdf.open(out) as output, pikepdf.open(FX["mixed"]) as original:
             page = output.pages[0]
-            close_rect(page.cropbox, (12.5, 10, 135.5, 200))
+            close_rect(page.cropbox, (0, 0, 148, 210))
             close_rect(page.bleedbox, (12.5, 10, 135.5, 200))
             close_rect(page.trimbox, (17.5, 13, 132.5, 197))
             assert int(page.obj.Rotate) == 0
@@ -139,8 +140,8 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
 
         assert abs(page_bleed(out)[1][0] - 3) < 0.02
         width, height, boxes = read_display_boxes(out, 0, 90)
-        close_rect((0, 0, width, height), (0, 0, 190, 123))
-        close_rect(boxes["TrimBox"], (3, 3, 187, 118))
+        close_rect((0, 0, width, height), (0, 0, 210, 148))
+        close_rect(boxes["TrimBox"], (13, 15.5, 197, 130.5))
     finally:
         _dispose(panel)
 
@@ -445,7 +446,8 @@ def test_mediabox_frames_the_cropbox_and_previews_it():
         panel._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
         panel._crop_format.set_custom_size(100, 150)
         pm, info = panel._render_preview(400, 500, 1)
-        assert pm is not None and "MediaBox" in info and "CropBox" in info
+        assert pm is not None and all(name in info for name in
+                                      ("MediaBox", "CropBox", "BleedBox"))
         out = os.path.join(_TMP, "media_crop.pdf")
         panel.save_pdf = lambda *a, **k: out
         panel.open_result = lambda *a, **k: None
@@ -455,8 +457,10 @@ def test_mediabox_frames_the_cropbox_and_previews_it():
             page = pdf.pages[0]
             media = [float(v) / MM for v in page.mediabox]
             crop = [float(v) / MM for v in page.cropbox]
+            bleed = [float(v) / MM for v in page.bleedbox]
             assert all(abs(a - b) < .1 for a, b in zip(media, (0, 0, 148, 210)))
-            assert all(abs(a - b) < .1 for a, b in zip(crop, (24, 30, 124, 180)))
+            assert all(abs(a - b) < .1 for a, b in zip(crop, (0, 0, 148, 210)))
+            assert all(abs(a - b) < .1 for a, b in zip(bleed, (24, 30, 124, 180)))
     finally:
         _dispose(panel)
 
@@ -492,8 +496,10 @@ def test_cropbox_fixed_and_custom_sizes_stay_inside_mediabox():
             page = pdf.pages[0]
             media = [float(v) / MM for v in page.mediabox]
             crop = [float(v) / MM for v in page.cropbox]
+            bleed = [float(v) / MM for v in page.bleedbox]
             assert all(abs(a - b) < .1 for a, b in zip(media, (0, 0, 210, 297)))
-            assert all(abs(a - b) < .1 for a, b in zip(crop, (31, 43.5, 179, 253.5)))
+            assert all(abs(a - b) < .1 for a, b in zip(crop, (0, 0, 210, 297)))
+            assert all(abs(a - b) < .1 for a, b in zip(bleed, (31, 43.5, 179, 253.5)))
 
         # Editing the MediaBox Ränder drops the format preset, not the CropBox.
         panel.cl2.setValue(5)
@@ -523,7 +529,8 @@ def test_cropbox_content_scaling_modes():
     _open(FX["framed"])                        # ink reaches every edge
     panel = CropResizePanel()
     try:
-        panel._media_format.set_format("A4  (210x297mm)")
+        panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._media_format.set_custom_size(100, 100)
         panel._crop_format.set_format("Benutzerdefiniert (mm)")
         panel._crop_format.set_custom_size(100, 100)
         margins = {}

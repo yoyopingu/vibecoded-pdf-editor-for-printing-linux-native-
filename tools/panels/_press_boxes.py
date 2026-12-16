@@ -13,16 +13,16 @@ from tools.panels._cropmarks import _crop_mark_stream
 
 
 def resolve_boxes(pw, ph, media_margins, media_target, crop_target=None):
-    """Resolve MediaBox and CropBox for one page, in output coordinates.
+    """Resolve MediaBox and BleedBox for one page, in output coordinates.
 
     MediaBox is the base sheet: without a target its size is the source page
     minus the signed (top, bottom, left, right) Ränder; a target is
     ("percent", factor) of the source or ("size", (w, h)) absolute, and its
-    centred margins are derived from the source page. CropBox sits inside
-    MediaBox: a crop target ("size", (w, h)) centres that area, ("media", None)
-    uses the MediaBox itself as the crop area so content scaling fills the
-    sheet, and no target leaves the CropBox equal to MediaBox unscaled.
-    Returns (media_box, crop_box, origin, resolved_media_margins,
+    centred margins are derived from the source page. The BleedBox target sits
+    inside MediaBox: ("size", (w, h)) centres that area, ("media", None) uses
+    the MediaBox itself so content scaling fills the sheet, and no target
+    leaves the BleedBox equal to MediaBox unscaled. CropBox stays the sheet.
+    Returns (media_box, bleed_box, origin, resolved_media_margins,
     source_offset).
     """
     top, bottom, left, right = media_margins
@@ -46,12 +46,12 @@ def resolve_boxes(pw, ph, media_margins, media_target, crop_target=None):
         if cw > width + 0.001 or ch > height + 0.001:
             raise ValueError(tr("Die BleedBox passt nicht in die Blattgröße."))
         x, y = (width - cw) / 2, (height - ch) / 2
-        crop = (x, y, x + cw, y + ch)
+        bleed_box = (x, y, x + cw, y + ch)
         origin = (x, y)
     else:
-        crop = media
+        bleed_box = media
         origin = (0.0, 0.0)
-    return media, crop, origin, media_margins, source_offset
+    return media, bleed_box, origin, media_margins, source_offset
 
 
 @dataclass(frozen=True)
@@ -114,8 +114,8 @@ class PressBoxes:
             if frame[2] <= frame[0] or frame[3] <= frame[1]:
                 raise ValueError(tr("Abstand und Versatz sind zu groß für das Endformat."))
         if self.crop_scale and self.placement == "actual":
-            # Scale the page contents into the chosen CropBox: stretch ignores
-            # proportions, cut covers the CropBox (overflow trimmed), fit
+            # Scale the page contents into the chosen BleedBox: stretch ignores
+            # proportions, cut covers the BleedBox (overflow trimmed), fit
             # contains it (white bands on the short axis).
             sx = width / source_width
             sy = height / source_height
@@ -238,12 +238,13 @@ def write_press_boxes(src, out, positions, margins, media_target, crop_target, s
                 if positions is not None and index not in positions:
                     continue
                 pw, ph = _visible_size(page)
-                media, crop, origin, edges, source_offset = resolve_boxes(
+                media, bleed_target, origin, edges, source_offset = resolve_boxes(
                     pw, ph, margins, media_target, crop_target)
                 width, height = media[2] - media[0], media[3] - media[1]
-                crop_width, crop_height = crop[2] - crop[0], crop[3] - crop[1]
+                target_width = bleed_target[2] - bleed_target[0]
+                target_height = bleed_target[3] - bleed_target[1]
                 bleed, trim, placement, marks = settings.layout(
-                    crop_width, crop_height, pw, ph, edges, origin=origin,
+                    target_width, target_height, pw, ph, edges, origin=origin,
                     source_offset=source_offset,
                     outer_sheet=(media[0], media[1], media[2], media[3]))
                 visible = _visible_box(page)
@@ -257,12 +258,13 @@ def write_press_boxes(src, out, positions, margins, media_target, crop_target, s
                 clip = (clip[0], clip[1], max(clip[0], clip[2]), max(clip[1], clip[3]))
                 apply_visible_transform(page, pdf, matrix, clip, width, height)
                 # The new sheet is measured in points, regardless of the
-                # original page's user-space unit.
+                # original page's user-space unit. CropBox stays the sheet
+                # (MediaBox); the BleedBox section defines /BleedBox inside it.
                 if "/UserUnit" in page.obj:
                     del page.obj["/UserUnit"]
-                page.obj["/CropBox"] = pikepdf.Array(crop)
-                if settings.has_boxes:
+                if settings.has_boxes or crop_target is not None:
                     page.obj["/BleedBox"] = pikepdf.Array(bleed)
+                if settings.has_boxes:
                     page.obj["/TrimBox"] = pikepdf.Array(trim)
                 if marks:
                     page.contents_add(pdf.make_stream(_crop_mark_stream(marks)))

@@ -330,7 +330,9 @@ cut marks print. The coloured guides stay on screen.
    **Scale content** decides how the page fills that area: **Scale
    proportionally** leaves white bands where proportions differ, **Scale and
    crop** fills every edge and cuts the overflow, and **Scale and stretch**
-   distorts to fit exactly. Scaling is off for **Unchanged**.
+   distorts to fit exactly. Scaling is off for **Unchanged**. The output
+   page's MediaBox and CropBox remain the sheet size; the BleedBox is stored
+   as the PDF BleedBox inside that sheet.
 3. In **Finished size**, choose **Abstände zur BleedBox** and set the
    **Anschnitt** insets, or pick a fixed format to centre it inside the
    BleedBox. For A4 with 3 mm bleed, set the BleedBox to 216 × 303 mm and

@@ -590,16 +590,16 @@ class CropResizePanel(BasePanel):
 
     def _pending_preview(self, avail_w, avail_h, zoom, source_index, size=None,
                          source=None, page_idx=None, press=None,
-                         media_box=None, crop_box=None):
+                         media_box=None, bleed_box=None):
         if size is not None and size[0] > 0 and size[1] > 0:
             pw, ph = size
-            if media_box is None or crop_box is None:
+            if media_box is None or bleed_box is None:
                 margins = tuple(mm * MM_TO_PT for mm in self._margins_mm())
                 try:
-                    media_box, crop_box, _origin, _edges, _source_offset = resolve_boxes(
+                    media_box, bleed_box, _origin, _edges, _source_offset = resolve_boxes(
                         pw, ph, margins, self._media_target, self._crop_target)
                 except ValueError:
-                    media_box = crop_box = (0.0, 0.0, pw, ph)
+                    media_box = bleed_box = (0.0, 0.0, pw, ph)
             media_w = media_box[2] - media_box[0]
             media_h = media_box[3] - media_box[1]
             fit = self._pane.page_scale(
@@ -607,7 +607,7 @@ class CropResizePanel(BasePanel):
             width, height = max(1, int(media_w * fit)), max(1, int(media_h * fit))
         else:
             width, height = max(1, avail_w), max(1, avail_h)
-            media_box = crop_box = None
+            media_box = bleed_box = None
         pm = QPixmap(width, height)
         pm.fill(QColor(PAPER))
         painter = QPainter(pm)
@@ -617,7 +617,7 @@ class CropResizePanel(BasePanel):
             media_w = media_box[2] - media_box[0]
             media_h = media_box[3] - media_box[1]
             paint_boxes(painter, QRectF(pm.rect()), media_w, media_h, {
-                "MediaBox": media_box, "CropBox": crop_box,
+                "MediaBox": media_box, "CropBox": media_box,
                 "BleedBox": bleed, "TrimBox": trim})
         painter.end()
         return pm, tr('rendert …')
@@ -670,7 +670,7 @@ class CropResizePanel(BasePanel):
         pw, ph = size
         margins_pt = tuple(mm * MM_TO_PT for mm in self._margins_mm())
         try:
-            media_box, crop_box, origin, edges, source_offset = resolve_boxes(
+            media_box, bleed_box, origin, edges, source_offset = resolve_boxes(
                 pw, ph, margins_pt, self._media_target, self._crop_target)
         except ValueError as exc:
             for section in self.sections:
@@ -678,16 +678,16 @@ class CropResizePanel(BasePanel):
             return None, str(exc)
         media_w = media_box[2] - media_box[0]
         media_h = media_box[3] - media_box[1]
-        crop_w = crop_box[2] - crop_box[0]
-        crop_h = crop_box[3] - crop_box[1]
+        bleed_w = bleed_box[2] - bleed_box[0]
+        bleed_h = bleed_box[3] - bleed_box[1]
         self._sync_media_pct(media_w, media_h, pw, ph)
         if self._media_target is not None:
             self._show_media_margins(edges)
         self.media.set_size(media_w, media_h)
-        self.sheet.set_size(crop_w, crop_h)
+        self.sheet.set_size(bleed_w, bleed_h)
         try:
             press = self._press_settings().layout(
-                crop_w, crop_h, pw, ph, edges, origin=origin,
+                bleed_w, bleed_h, pw, ph, edges, origin=origin,
                 source_offset=source_offset,
                 outer_sheet=(0.0, 0.0, media_w, media_h))
         except ValueError as exc:
@@ -726,12 +726,12 @@ class CropResizePanel(BasePanel):
         if image is None:
             return self._pending_preview(avail_w, avail_h, zoom, source[1], size,
                                          source, page_idx, press,
-                                         media_box, crop_box)
+                                         media_box, bleed_box)
         return self._render_sheet(image, pw, ph, media_w, media_h, cw_px, ch_px,
-                                  press, crop_box, sharp)
+                                  press, sharp)
 
     def _render_sheet(self, image, pw, ph, width, height, px_w, px_h, press,
-                      crop_box, sharp):
+                      sharp):
         media = (0.0, 0.0, width, height)
         bleed, trim, placement, marks = press
         result = QPixmap(px_w, px_h)
@@ -751,9 +751,9 @@ class CropResizePanel(BasePanel):
         for x0, y0, x1, y1 in marks:
             painter.drawLine(QPointF(x0 * sx, (height - y0) * sy),
                              QPointF(x1 * sx, (height - y1) * sy))
-        boxes = {"MediaBox": media, "CropBox": crop_box,
+        boxes = {"MediaBox": media, "CropBox": media,
                  "BleedBox": bleed, "TrimBox": trim}
-        if media == crop_box == bleed == trim:
+        if media == bleed == trim:
             painter.setPen(QPen(QColor(_TV['acc']), 2))
             painter.drawRect(screen(media).adjusted(1, 1, -1, -1))
             info = f"{width / MM_TO_PT:.1f} × {height / MM_TO_PT:.1f} mm"
