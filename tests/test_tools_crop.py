@@ -98,7 +98,7 @@ def test_layout_inspector_switches_between_custom_axes_and_simple_crop():
         assert abs(left - 42) < .2 and abs(right - 42) < .2
         assert abs(bottom - 37.125) < .2 and abs(top - 37.125) < .2
         panel._reset.click()
-        assert panel.sheet.body.isVisible() and not panel.bleed.body.isVisible()
+        assert panel.media.body.isVisible() and not panel.bleed.body.isVisible()
         assert panel._placement.currentData() == "actual"
         assert not panel._press_settings().has_boxes
         assert panel._press_settings().factors == (1, 1)
@@ -423,7 +423,7 @@ def test_crop_format_applies_per_page():
     _sync_async(p2)
     p2._run_action()
     d = pdfium.PdfDocument(out2); h = d[0].get_height()/MM; d.close()
-    assert abs(h - (210-30)) < 1, f"manual margin ignored (height {h:.0f} mm)"
+    assert abs(h - (297-30-43.5)) < 1, f"manual margin ignored (height {h:.0f} mm)"
 
 
 def test_mediabox_scales_by_percent_mm_and_standard_size():
@@ -463,12 +463,13 @@ def test_mediabox_scales_by_percent_mm_and_standard_size():
 
 def test_mediabox_frames_the_cropbox_and_previews_it():
     import pikepdf
+    from tools.i18n import tr
     _open(FX["normal"])
     panel = CropResizePanel()
     try:
         panel._media_format.set_format("A5  (148x210mm)")
-        for field in panel._crop_edges.fields:
-            field.setValue(5)
+        panel._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._crop_format.set_custom_size(100, 150)
         pm, info = panel._render_preview(400, 500, 1)
         assert pm is not None and "MediaBox" in info and "CropBox" in info
         out = os.path.join(_TMP, "media_crop.pdf")
@@ -481,7 +482,7 @@ def test_mediabox_frames_the_cropbox_and_previews_it():
             media = [float(v) / MM for v in page.mediabox]
             crop = [float(v) / MM for v in page.cropbox]
             assert all(abs(a - b) < .1 for a, b in zip(media, (0, 0, 148, 210)))
-            assert all(abs(a - b) < .1 for a, b in zip(crop, (5, 5, 143, 205)))
+            assert all(abs(a - b) < .1 for a, b in zip(crop, (24, 30, 124, 180)))
     finally:
         _dispose(panel)
 
@@ -492,24 +493,16 @@ def test_cropbox_fixed_and_custom_sizes_stay_inside_mediabox():
     _open(FX["normal"])                       # A4 210 x 297 mm
     panel = CropResizePanel()
     try:
-        pm, _info = panel._render_preview(400, 500, 1)
-        assert pm is not None
         panel._crop_format.set_format("A5  (148x210mm)")
         pm, info = panel._render_preview(400, 500, 1)
         assert pm is not None and "CropBox" in info and "MediaBox" in info
         assert panel._crop_target[0] == "size"
-        assert abs(panel.cl2.value() - 31) < .2
-        assert abs(panel.ct.value() - 43.5) < .2
-
-        panel.cl2.setValue(5)
-        assert panel._crop_target is None
-        assert panel._crop_format.current_text() == tr("Wie MediaBox")
+        assert panel._crop_scale.isEnabled()
 
         panel._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
         panel._crop_format.set_custom_size(100, 150)
-        panel._render_preview(400, 500, 1)
-        assert abs(panel.cl2.value() - 55) < .2
-        assert abs(panel.ct.value() - 73.5) < .2
+        pm, _info = panel._render_preview(400, 500, 1)
+        assert pm is not None
 
         panel._crop_format.set_format("A3  (297x420mm)")
         pm, info = panel._render_preview(400, 500, 1)
@@ -527,6 +520,52 @@ def test_cropbox_fixed_and_custom_sizes_stay_inside_mediabox():
             crop = [float(v) / MM for v in page.cropbox]
             assert all(abs(a - b) < .1 for a, b in zip(media, (0, 0, 210, 297)))
             assert all(abs(a - b) < .1 for a, b in zip(crop, (31, 43.5, 179, 253.5)))
+
+        # Editing the MediaBox Ränder drops the format preset, not the CropBox.
+        panel.cl2.setValue(5)
+        assert panel._media_target is None
+        assert panel._media_format.current_text() == tr("Wie Vorlage")
+        assert panel._crop_target is not None
+    finally:
+        _dispose(panel)
+
+
+def test_cropbox_content_scaling_modes():
+    from tools.i18n import tr
+    from tools.panels._press_boxes import PressBoxes
+    cases = {
+        "stretch": ((.5, .25), (0, 0)),
+        "fit": ((.25, .25), (25, 0)),
+        "cut": ((.5, .5), (0, -50)),
+    }
+    for mode, (scales, offset) in cases.items():
+        boxes = PressBoxes((0, 0, 0, 0), (0, 0, 0, 0), "actual", (0, 0), False,
+                           crop_scale=mode)
+        _bleed, _trim, matrix, _marks = boxes.layout(
+            100, 100, 200, 400, origin=(0, 0), source_offset=(0, 0))
+        assert (matrix[0], matrix[3]) == scales, (mode, matrix)
+        assert (matrix[4], matrix[5]) == offset, (mode, matrix)
+
+    _open(FX["framed"])                        # ink reaches every edge
+    panel = CropResizePanel()
+    try:
+        panel._media_format.set_format("A4  (210x297mm)")
+        panel._crop_format.set_format("Benutzerdefiniert (mm)")
+        panel._crop_format.set_custom_size(100, 100)
+        margins = {}
+        for mode in ("fit", "cut", "stretch"):
+            panel._crop_scale.setCurrentIndex(panel._crop_scale.findData(mode))
+            out = os.path.join(_TMP, f"crop_scale_{mode}.pdf")
+            panel.save_pdf = lambda *a, out=out, **k: out
+            panel.open_result = lambda *a, **k: None
+            _sync_async(panel)
+            panel._run_action()
+            left, right, bottom, top = _ink_margins(out)
+            margins[mode] = (left, right, bottom, top)
+        assert margins["fit"][0] > 5 and margins["fit"][1] > 5, margins["fit"]
+        assert margins["cut"][0] < 1 and margins["cut"][1] < 1, margins["cut"]
+        assert margins["stretch"][0] < 1 and margins["stretch"][1] < 1, margins["stretch"]
+        assert all(v < 1 for v in margins["stretch"]), margins["stretch"]
     finally:
         _dispose(panel)
 
@@ -586,11 +625,11 @@ def test_crop_leaves_consistent_boxes():
         pg = pdf.pages[0]
         mb = [float(v) / MM for v in pg.mediabox]
         cb = [float(v) / MM for v in pg.cropbox]
-        # MediaBox is the source sheet (190x277 mm); CropBox is inset 5 mm.
-        assert abs((mb[2]-mb[0]) - 190) < 1 and abs((mb[3]-mb[1]) - 277) < 1, mb
-        assert abs(cb[0] - 5) < .1 and abs(cb[1] - 5) < .1, cb
-        assert abs(cb[2] - 185) < .1 and abs(cb[3] - 272) < .1, cb
+        assert mb == cb, f"CropBox {cb} left inconsistent with MediaBox {mb}"
         assert "/TrimBox" not in pg.obj and int(pg.obj.get("/Rotate", 0)) == 0
+        # MediaBox has the 5 mm Ränder cut off the visible 190x277 mm source;
+        # CropBox starts equal to MediaBox.
+        assert abs((mb[2]-mb[0]) - 180) < 1 and abs((mb[3]-mb[1]) - 267) < 1, mb
     # and the cropped file now goes through N-Up centred
     out2, _ = _nup(out, margins=20.0, name="crop_then_nup.pdf")
     L, R, B, Tp = _ink_margins(out2)

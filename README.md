@@ -321,11 +321,14 @@ cut marks print. The coloured guides stay on screen.
 
 1. In **MediaBox**, choose the stock or enter custom millimetres, or type a
    percentage to scale the sheet relative to the source page. The percentage
-   readout follows mm and stock changes. This is the base size everything else
-   is placed on.
-2. In **CropBox**, choose a fixed or custom size to centre the visible page
-   inside the MediaBox, or enter margins to cut in from its edges. The CropBox
-   only cuts; it can never be larger than the MediaBox.
+   readout follows mm and stock changes. The **Ränder** fields cut the
+   MediaBox from the source page (+ crops, − extends the paper). This is the
+   base size everything else is placed on.
+2. In **CropBox**, choose a fixed or custom size to centre a smaller crop
+   inside the MediaBox. **Scale content** decides how the page fills that
+   crop: **Scale proportionally** leaves white bands where proportions differ,
+   **Scale and crop** fills every edge and cuts the overflow, and **Scale and
+   stretch** distorts to fit exactly.
 3. In **Artwork and bleed**, choose how the artwork fits. Use **Fit inside
    trim with a safe margin** for edge-to-edge text. This can leave white
    space. **Fill BleedBox and crop** covers the bleed area and may cut away

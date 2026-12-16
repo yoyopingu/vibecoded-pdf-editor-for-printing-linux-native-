@@ -44,22 +44,15 @@ def test_rotation_reaches_the_tools():
         f"rotated page measures {w1:.0f}x{h1:.0f}, expected {h0:.0f}x{w0:.0f}"
 
     # Geometry may already be cached, and Crop reads a cold page in a job.
-    # Check the actual sheet and the source each preview used, including after
+    # Check the actual boxes and the source each preview used, including after
     # a rotation when the file on disk still has the original orientation.
     crop = CropResizePanel()
     crop._crop_format.set_format("A5  (148x210mm)")
     crop._crop_format.landscape.setChecked(True)
-    tw, th = crop._crop_format.target_size_pt()
-    crop._render_preview(400, 500, 1.0)
-    from tools.panels._shared import MM_TO_PT
-    l = crop.cl2.value() * MM_TO_PT
-    r = crop.cr.value() * MM_TO_PT
-    t = crop.ct.value() * MM_TO_PT
-    b = crop.cb2.value() * MM_TO_PT
-    assert abs(l - (w1 - tw) / 2) < 0.1
-    assert abs(t - (h1 - th) / 2) < 0.1
-    assert abs(b - t) < 0.1 and abs(r - l) < 0.1
-    assert abs(t - (w1 - tw) / 2) > 1, "fixture must rotate the sheet"
+    pm, info = crop._render_preview(400, 500, 1.0)
+    assert pm is not None
+    assert "MediaBox 297.0 × 210.0 mm" in info, info
+    assert "CropBox 210.0 × 148.0 mm" in info, info
     assert crop._preview_source(st.current_pdf, 0) == (st.current_pdf, 0, 90), \
         "crop preview missed the page-manager rotation"
     from tools.render.caches import cached_screen_page

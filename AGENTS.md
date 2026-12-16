@@ -207,18 +207,20 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   tool preview, so Ctrl+0 / Ctrl+1 act on the visible N-Up or Crop/Scale sheet
   instead of the hidden viewer. `PreviewPane` in `tools/panels/_shared.py`
   owns fit and physical-size zoom for those sheets. Do not add a conflict.
-- Scale/Crop has no mouse drawing and no crop undo stack. MediaBox is the
-  outer base sheet, sized by its section (percentage of the source page, mm
-  dimensions, or a standard paper size; the percentage stays synced with
-  mm/standard-size changes). CropBox is inside it: a fixed/custom size centres
-  that area, or margins cut inwards; it can never be larger than the MediaBox.
-  BleedBox sits inside CropBox, TrimBox inside BleedBox. Preview and export
-  share the box, placement and cut-mark geometry. Cut marks align with TrimBox
-  and begin outside BleedBox. Preflight measures declared bleed from BleedBox,
-  excluding the slug used for marks. Document box overlays are screen-only.
-  Keep sheet size, artwork placement and finished size in one layout. A fixed
-  trim with added bleed derives BleedBox outwards, so hidden sheet insets must
-  not also shrink it.
+- Scale/Crop has no mouse drawing and no crop undo stack. MediaBox comes
+  first and is the outer base sheet: its section holds the standard/custom
+  size, synced percentage/readout and signed Ränder (+ cuts, − extends the
+  paper); editing Ränder drops the format preset. CropBox comes second and
+  has the fixed/custom size selector plus content scaling modes (proportional
+  fit, scale-and-crop, scale-and-stretch) applied when a crop size is chosen.
+  CropBox centred inside MediaBox can never exceed it. BleedBox sits inside
+  CropBox, TrimBox inside BleedBox. Preview and export share the box,
+  placement and cut-mark geometry. Cut marks align with TrimBox and begin
+  outside BleedBox. Preflight measures declared bleed from BleedBox, excluding
+  the slug used for marks. Document box overlays are screen-only. Keep sheet
+  size, artwork placement and finished size in one layout. A fixed trim with
+  added bleed derives BleedBox outwards, so hidden sheet insets must not also
+  shrink it.
 - The viewer's rough-crop tool is the icon in `DocumentNavigation` (hidden in
   shared `PreviewPane`s). `PdfPageCanvas` turns the drag into fractions of the
   displayed page; `SinglePageView` writes a one-page temp PDF with the cut

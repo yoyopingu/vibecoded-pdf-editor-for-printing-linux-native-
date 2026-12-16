@@ -148,16 +148,16 @@ class CropResizePanel(BasePanel):
                                              self._preview_index + direction)))
 
     def build_ui(self, layout):
-        self.sheet = BoxSection(tr("Beschnitt"), "CropBox")
         self.media = BoxSection(tr("Papierformat"), "MediaBox")
+        self.sheet = BoxSection(tr("Beschnitt"), "CropBox")
         self.bleed = BoxSection(tr("Motiv und Anschnitt"), "BleedBox")
         self.trim = BoxSection(tr("Endformat"), "TrimBox")
-        self.sections = (self.sheet, self.media, self.bleed, self.trim)
+        self.sections = (self.media, self.sheet, self.bleed, self.trim)
         self._section_group = QButtonGroup(self)
         for section in self.sections:
             self._section_group.addButton(section.button)
             layout.addWidget(section)
-        self.sheet.button.setChecked(True)
+        self.media.button.setChecked(True)
 
         self._build_sheet_controls()
         self._build_media_controls()
@@ -182,6 +182,7 @@ class CropResizePanel(BasePanel):
         self._scope.addWidget(self._sel_info)
 
         self._crop_format.changed.connect(self._crop_format_changed)
+        self._crop_scale.currentIndexChanged.connect(self._update_preview)
         self._crop_edges.changed.connect(self._manual_margin_edited)
         self._media_format.changed.connect(self._media_changed)
         self._media_pct.valueChanged.connect(self._on_media_pct_edited)
@@ -201,14 +202,22 @@ class CropResizePanel(BasePanel):
     def _build_sheet_controls(self):
         self._crop_format = PaperFormatSelector(before=[tr("Wie MediaBox")])
         self.sheet.form.addWidget(self._crop_format)
-        self._crop_edges = Insets(tr("Ränder"))
-        self.cl2, self.ct, self.cr, self.cb2 = self._crop_edges.fields
-        self.sync_cb = self._crop_edges.link
-        self.sheet.form.addWidget(self._crop_edges)
-        self._crop_hint = QLabel(tr("Die CropBox wird innerhalb der MediaBox zugeschnitten."))
-        self._crop_hint.setWordWrap(True)
-        self._crop_hint.setObjectName("dimLabel")
-        self.sheet.form.addWidget(self._crop_hint)
+        self._crop_scale = QComboBox()
+        self._crop_scale.setAccessibleName(tr("Inhalt skalieren"))
+        for label, key in (
+            (tr("Proportional skalieren"), "fit"),
+            (tr("Skalieren und beschneiden"), "cut"),
+            (tr("Skalieren und strecken"), "stretch"),
+        ):
+            self._crop_scale.addItem(label, key)
+        self._crop_scale.setToolTip(tr("Wie der Seiteninhalt in die gewählte CropBox eingepasst wird."))
+        self._crop_scale.setEnabled(False)
+        self._crop_scale_row = QWidget()
+        scale = QHBoxLayout(self._crop_scale_row)
+        scale.setContentsMargins(0, 0, 0, 0)
+        scale.addWidget(QLabel(tr("Inhalt skalieren")))
+        scale.addWidget(self._crop_scale, 1)
+        self.sheet.form.addWidget(self._crop_scale_row)
 
     def _build_media_controls(self):
         self._media_format = PaperFormatSelector(before=[tr("Wie Vorlage")])
@@ -226,6 +235,13 @@ class CropResizePanel(BasePanel):
         row.addWidget(self._media_pct)
         self.media.form.addWidget(self._media_row)
         self._media_pct.setToolTip(tr("Skaliert die MediaBox relativ zur Ausgangsseite."))
+        self._crop_edges = Insets(tr("Ränder"), signed=True)
+        self.cl2, self.ct, self.cr, self.cb2 = self._crop_edges.fields
+        self.sync_cb = self._crop_edges.link
+        self.media.form.addWidget(self._crop_edges)
+        self._crop_hint = QLabel(tr("+ schneidet ab, − erweitert das Papier."))
+        self._crop_hint.setObjectName("dimLabel")
+        self.media.form.addWidget(self._crop_hint)
 
     def _build_artwork_controls(self):
         self._placement = QComboBox()
@@ -309,20 +325,13 @@ class CropResizePanel(BasePanel):
         size = self._crop_format.target_size_pt()
         self._crop_target = ("size", size) if size is not None else None
         self._crop_format.landscape.setVisible(size is not None)
-        if size is None:
-            for field in self._crop_edges.fields:
-                with QSignalBlocker(field):
-                    field.setValue(0)
-            self._crop_edges.sync_fields()
-        else:
-            space = self._media_size_for_preview()
-            if space is not None:
-                media_w, media_h = space
-                cw, ch = size
-                self._show_crop_margins((
-                    (media_h - ch) / 2, (media_h - ch) / 2,
-                    (media_w - cw) / 2, (media_w - cw) / 2))
+        self._crop_scale.setEnabled(size is not None)
         self._update_preview()
+
+    def _crop_scale_mode(self):
+        if self._crop_target is None:
+            return None
+        return self._crop_scale.currentData()
 
     def _media_size_for_preview(self):
         size = self._current_preview_size()
@@ -330,15 +339,18 @@ class CropResizePanel(BasePanel):
             return None
         pw, ph = size
         if self._media_target is None:
-            return pw, ph
+            t, b, l, r = (mm * MM_TO_PT for mm in self._margins_mm())
+            return pw - l - r, ph - t - b
         kind, value = self._media_target
         return (pw * value, ph * value) if kind == "percent" else value
 
-    def _show_crop_margins(self, edges):
+    def _show_media_margins(self, edges):
         for field, pts in zip((self.ct, self.cb2, self.cl2, self.cr), edges):
+            mm = pts / MM_TO_PT
             with QSignalBlocker(field):
-                field.setMaximum(max(field.maximum(), pts / MM_TO_PT))
-                field.setValue(max(0.0, pts / MM_TO_PT))
+                field.setMinimum(min(field.minimum(), mm))
+                field.setMaximum(max(field.maximum(), mm))
+                field.setValue(mm)
         self._crop_edges.sync_fields()
 
     def _placement_changed(self):
@@ -383,7 +395,8 @@ class CropResizePanel(BasePanel):
             trim_size=trim_size,
             safety=self._safe_margin.value() * MM_TO_PT,
             factors=tuple(field.value() / 100 for field in self._factors),
-            trim_offset=trim_offset)
+            trim_offset=trim_offset,
+            crop_scale=self._crop_scale_mode())
 
     def _show_log(self):
         self.log.setVisible(not self.log.document().isEmpty())
@@ -465,6 +478,9 @@ class CropResizePanel(BasePanel):
                 selector.landscape.hide()
         with QSignalBlocker(self._media_pct):
             self._media_pct.setValue(100)
+        with QSignalBlocker(self._crop_scale):
+            self._crop_scale.setCurrentIndex(0)
+        self._crop_scale.setEnabled(False)
         for editor in (self._crop_edges, self._bleed_insets, self._trim_insets):
             editor.link.setChecked(False)
             for field in editor.fields:
@@ -479,7 +495,7 @@ class CropResizePanel(BasePanel):
         self._placement.setCurrentIndex(0)
         self.keep_ratio.setChecked(True)
         self._press_marks.setChecked(False)
-        self.sheet.button.setChecked(True)
+        self.media.button.setChecked(True)
         self._trim_format_changed()
         self._update_preview()
         self.log.clear_log()
@@ -489,7 +505,25 @@ class CropResizePanel(BasePanel):
         size = self._media_format.target_size_pt()
         self._media_target = ("size", size) if size is not None else None
         self._media_format.landscape.setVisible(size is not None)
+        if size is None:
+            for field in self._crop_edges.fields:
+                with QSignalBlocker(field):
+                    field.setValue(0)
+            self._crop_edges.sync_fields()
+        else:
+            self._sync_media_margins()
         self._update_preview()
+
+    def _sync_media_margins(self):
+        source = self._current_preview_size()
+        target = self._media_size_for_preview()
+        if source is None or target is None:
+            return
+        pw, ph = source
+        mw, mh = target
+        self._show_media_margins((
+            (ph - mh) / 2, (ph - mh) / 2,
+            (pw - mw) / 2, (pw - mw) / 2))
 
     def _on_media_pct_edited(self, val):
         """Scale the MediaBox relative to the source page by a percentage.
@@ -503,9 +537,7 @@ class CropResizePanel(BasePanel):
         if size is not None:
             pw, ph = size
             self._show_media_mm(pw * val / 100.0, ph * val / 100.0)
-        # The old percentage control resized the page around the artwork too;
-        # fitting the artwork keeps a percentage change a scale, not a crop.
-        self._placement.setCurrentIndex(self._placement.findData("fit"))
+            self._sync_media_margins()
         self._update_preview()
 
     def _current_preview_size(self):
@@ -549,11 +581,11 @@ class CropResizePanel(BasePanel):
         return (self.ct.value(), self.cb2.value(), self.cl2.value(), self.cr.value())
 
     def _manual_margin_edited(self, *_):
-        if self._crop_target is not None:
-            self._crop_target = None
-            with QSignalBlocker(self._crop_format):
-                self._crop_format.reset()
-                self._crop_format.landscape.hide()
+        if self._media_target is not None:
+            self._media_target = None
+            with QSignalBlocker(self._media_format):
+                self._media_format.reset()
+                self._media_format.landscape.hide()
         self._update_preview()
 
     def _get_target_pages(self):
@@ -663,7 +695,7 @@ class CropResizePanel(BasePanel):
             if media_box is None or crop_box is None:
                 margins = tuple(mm * MM_TO_PT for mm in self._margins_mm())
                 try:
-                    media_box, crop_box, _origin, _edges = resolve_boxes(
+                    media_box, crop_box, _origin, _edges, _source_offset = resolve_boxes(
                         pw, ph, margins, self._media_target, self._crop_target)
                 except ValueError:
                     media_box = crop_box = (0.0, 0.0, pw, ph)
@@ -737,7 +769,7 @@ class CropResizePanel(BasePanel):
         pw, ph = size
         margins_pt = tuple(mm * MM_TO_PT for mm in self._margins_mm())
         try:
-            media_box, crop_box, origin, edges = resolve_boxes(
+            media_box, crop_box, origin, edges, source_offset = resolve_boxes(
                 pw, ph, margins_pt, self._media_target, self._crop_target)
         except ValueError as exc:
             for section in self.sections:
@@ -748,13 +780,14 @@ class CropResizePanel(BasePanel):
         crop_w = crop_box[2] - crop_box[0]
         crop_h = crop_box[3] - crop_box[1]
         self._sync_media_pct(media_w, media_h, pw, ph)
-        if self._crop_target is not None:
-            self._show_crop_margins(edges)
+        if self._media_target is not None:
+            self._show_media_margins(edges)
         self.media.set_size(media_w, media_h)
         self.sheet.set_size(crop_w, crop_h)
         try:
             press = self._press_settings().layout(
-                crop_w, crop_h, pw, ph, edges, origin=origin)
+                crop_w, crop_h, pw, ph, edges, origin=origin,
+                source_offset=source_offset)
         except ValueError as exc:
             self.bleed.size_label.setText("—")
             self.trim.size_label.setText("—")

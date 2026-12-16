@@ -12,44 +12,44 @@ from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_inv, _mat_mu
 from tools.panels._cropmarks import _crop_mark_stream
 
 
-def resolve_boxes(pw, ph, margins, media_target, crop_target=None):
+def resolve_boxes(pw, ph, media_margins, media_target, crop_target=None):
     """Resolve MediaBox and CropBox for one page, in output coordinates.
 
-    MediaBox is the base: no target means the source page at 100 %, a
-    ("percent", factor) scales the source page, ("size", (w, h)) is absolute.
-    CropBox sits inside MediaBox: a crop target ("size", (w, h)) centres that
-    finished crop area, otherwise the manual (top, bottom, left, right) margins
-    cut inwards. ``margins`` are points. Returns
-    (media_box, crop_box, origin, margins).
+    MediaBox is the base sheet: without a target its size is the source page
+    minus the signed (top, bottom, left, right) Ränder; a target is
+    ("percent", factor) of the source or ("size", (w, h)) absolute, and its
+    centred margins are derived from the source page. CropBox sits inside
+    MediaBox: a crop target ("size", (w, h)) centres that area, otherwise
+    CropBox equals MediaBox. Returns
+    (media_box, crop_box, origin, resolved_media_margins, source_offset).
     """
-    top, bottom, left, right = margins
+    top, bottom, left, right = media_margins
     if media_target is None:
-        width, height = pw, ph
+        width, height = pw - left - right, ph - top - bottom
     else:
         kind, value = media_target
         if kind == "percent":
             width, height = pw * value, ph * value
         else:
             width, height = value
+        left = right = (pw - width) / 2
+        top = bottom = (ph - height) / 2
+        media_margins = (top, bottom, left, right)
     if width < 1 or height < 1:
-        raise ValueError(tr("Das Medienformat ist zu klein."))
+        raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
     media = (0.0, 0.0, width, height)
+    source_offset = (-left, -bottom)
     if crop_target is not None:
         cw, ch = crop_target[1]
         if cw > width + 0.001 or ch > height + 0.001:
             raise ValueError(tr("Die CropBox passt nicht in die MediaBox."))
-        left = right = (width - cw) / 2
-        top = bottom = (height - ch) / 2
-        margins = (top, bottom, left, right)
-        crop = (left, bottom, width - right, height - top)
-        return media, crop, (left, bottom), margins
-    if left < 0 or right < 0 or top < 0 or bottom < 0:
-        raise ValueError(tr("Die CropBox darf die MediaBox nicht überschreiten."))
-    crop_width, crop_height = width - left - right, height - top - bottom
-    if crop_width < 1 or crop_height < 1:
-        raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
-    crop = (left, bottom, width - right, height - top)
-    return media, crop, (left, bottom), margins
+        x, y = (width - cw) / 2, (height - ch) / 2
+        crop = (x, y, x + cw, y + ch)
+        origin = (x, y)
+    else:
+        crop = media
+        origin = (0.0, 0.0)
+    return media, crop, origin, media_margins, source_offset
 
 
 @dataclass(frozen=True)
@@ -63,6 +63,7 @@ class PressBoxes:
     safety: float = 0
     factors: tuple = (1, 1)
     trim_offset: tuple = None
+    crop_scale: str = None
 
     @property
     def has_boxes(self):
@@ -70,7 +71,7 @@ class PressBoxes:
                     or any(self.offset) or self.placement in ("safe", "custom", "fill"))
 
     def layout(self, width, height, source_width, source_height,
-               margins=(0, 0, 0, 0), origin=(0, 0)):
+               margins=(0, 0, 0, 0), origin=(0, 0), source_offset=None):
         sheet = (origin[0], origin[1], origin[0] + width, origin[1] + height)
         bleed = _inset(sheet, self.bleed)
         trim = _inset(bleed, self.trim)
@@ -106,24 +107,41 @@ class PressBoxes:
             frame = _inset(trim, (mx, my, mx, my))
             if frame[2] <= frame[0] or frame[3] <= frame[1]:
                 raise ValueError(tr("Abstand und Versatz sind zu groß für das Endformat."))
-        sx = (frame[2] - frame[0]) / source_width
-        sy = (frame[3] - frame[1]) / source_height
-        if self.placement in ("fit", "safe"):
-            sx = sy = min(sx, sy)
-        elif self.placement == "fill":
-            sx = sy = max(sx, sy)
-        elif self.placement == "actual":
-            sx = sy = 1.0
-        elif self.placement == "custom":
-            sx, sy = self.factors
-        dx = (frame[0] + frame[2] - source_width * sx) / 2 + self.offset[0]
-        dy = (frame[1] + frame[3] - source_height * sy) / 2 - self.offset[1]
-        if self.placement == "actual":
-            # At 100% a hand-drawn CropBox must keep its source position.
-            # The symmetric part of the margins only changes sheet size.
-            top, bottom, left, right = margins
-            dx += (right - left) / 2
-            dy += (top - bottom) / 2
+        if self.crop_scale and self.placement == "actual":
+            # Scale the page contents into the chosen CropBox: stretch ignores
+            # proportions, cut covers the CropBox (overflow trimmed), fit
+            # contains it (white bands on the short axis).
+            sx = width / source_width
+            sy = height / source_height
+            if self.crop_scale == "cut":
+                sx = sy = max(sx, sy)
+            elif self.crop_scale == "fit":
+                sx = sy = min(sx, sy)
+            dx = sheet[0] + (width - source_width * sx) / 2 + self.offset[0]
+            dy = sheet[1] + (height - source_height * sy) / 2 - self.offset[1]
+        else:
+            sx = (frame[2] - frame[0]) / source_width
+            sy = (frame[3] - frame[1]) / source_height
+            if self.placement in ("fit", "safe"):
+                sx = sy = min(sx, sy)
+            elif self.placement == "fill":
+                sx = sy = max(sx, sy)
+            elif self.placement == "actual":
+                sx = sy = 1.0
+            elif self.placement == "custom":
+                sx, sy = self.factors
+            if self.placement == "actual" and source_offset is not None:
+                # At 100% the source keeps its position inside MediaBox, which
+                # is the source page shifted by the MediaBox Ränder.
+                dx = source_offset[0] + self.offset[0]
+                dy = source_offset[1] - self.offset[1]
+            else:
+                dx = (frame[0] + frame[2] - source_width * sx) / 2 + self.offset[0]
+                dy = (frame[1] + frame[3] - source_height * sy) / 2 - self.offset[1]
+                if self.placement == "actual":
+                    top, bottom, left, right = margins
+                    dx += (right - left) / 2
+                    dy += (top - bottom) / 2
         matrix = (sx, 0, 0, sy, dx, dy)
         if (dx >= bleed[2] or dy >= bleed[3] or dx + sx * source_width <= bleed[0]
                 or dy + sy * source_height <= bleed[1]):
@@ -214,12 +232,13 @@ def write_press_boxes(src, out, positions, margins, media_target, crop_target, s
                 if positions is not None and index not in positions:
                     continue
                 pw, ph = _visible_size(page)
-                media, crop, origin, edges = resolve_boxes(
+                media, crop, origin, edges, source_offset = resolve_boxes(
                     pw, ph, margins, media_target, crop_target)
                 width, height = media[2] - media[0], media[3] - media[1]
                 crop_width, crop_height = crop[2] - crop[0], crop[3] - crop[1]
                 bleed, trim, placement, marks = settings.layout(
-                    crop_width, crop_height, pw, ph, edges, origin=origin)
+                    crop_width, crop_height, pw, ph, edges, origin=origin,
+                    source_offset=source_offset)
                 visible = _visible_box(page)
                 display = _display_matrix(visible, _inherited_rotate(page))
                 matrix = _mat_mul(display, placement)

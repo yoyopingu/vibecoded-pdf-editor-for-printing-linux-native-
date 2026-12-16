@@ -43,12 +43,16 @@ _EN: dict[str, str] = {
     "Beschnitt": "Crop",
     "Papierformat": "Paper size",
     "Wie MediaBox": "Same as MediaBox",
-    "Die CropBox wird innerhalb der MediaBox zugeschnitten.":
-        "The CropBox is cut inside the MediaBox.",
+    "+ schneidet ab, − erweitert das Papier.":
+        "+ crops, − extends the paper.",
+    "Inhalt skalieren": "Scale content",
+    "Proportional skalieren": "Scale proportionally",
+    "Skalieren und beschneiden": "Scale and crop",
+    "Skalieren und strecken": "Scale and stretch",
+    "Wie der Seiteninhalt in die gewählte CropBox eingepasst wird.":
+        "How page content is fitted into the chosen CropBox.",
     "Die CropBox passt nicht in die MediaBox.":
         "The CropBox does not fit inside the MediaBox.",
-    "Die CropBox darf die MediaBox nicht überschreiten.":
-        "The CropBox cannot extend beyond the MediaBox.",
     "Skaliert die MediaBox relativ zur Ausgangsseite.":
         "Scales the MediaBox relative to the original page.",
     "Das Medienformat ist zu klein.": "The media size is too small.",
