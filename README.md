@@ -319,13 +319,16 @@ Print to PDF continues to produce portrait or landscape sheets per source page.
 the three section headers match the outlines on the preview. Only selected
 cut marks print. The coloured guides stay on screen.
 
-1. In **Paper size**, choose the stock or enter custom dimensions. This sets
-   the MediaBox and CropBox.
-2. In **Artwork and bleed**, choose how the artwork fits. Use **Fit inside
+1. In **CropBox**, enter the margins to cut from the visible page (or draw a
+   rectangle). The crop only cuts; the MediaBox section sets the sheet.
+2. In **MediaBox**, choose the stock or enter custom millimetres, or type a
+   percentage to scale the sheet relative to the source page. The percentage
+   readout follows mm and stock changes.
+3. In **Artwork and bleed**, choose how the artwork fits. Use **Fit inside
    trim with a safe margin** for edge-to-edge text. This can leave white
    space. **Fill BleedBox and crop** covers the bleed area and may cut away
    content. **Custom scale** allows separate horizontal and vertical scales.
-3. In **Finished size**, select the size after cutting. For A4 with 3 mm
+4. In **Finished size**, select the size after cutting. For A4 with 3 mm
    bleed, choose A4, enable **Add bleed to the finished size**, tick **All
    equal**, and enter 3 mm. The resulting BleedBox is 216 × 303 mm. Use
    larger stock to leave space for **Add crop marks**. The marks align with
@@ -340,9 +343,9 @@ processed pages.
 In **Crop / Scale**, click **Draw crop rectangle** and drag over the preview.
 The full source page is shown while drawing, with live output width and height
 in the status bar; releasing the mouse sets the four
-crop margins and previews the result. A rectangle may start outside the page
-image; the area it reaches beyond the page extends the paper, as negative
-margins do. Drag in either direction, press **Esc**
+crop margins and previews the result. A drag may begin outside the page image,
+but the rectangle is clamped to the visible page and only cuts. Drag in either
+direction, press **Esc**
 to cancel, or adjust the margin fields for precision. **Ctrl+Z** undoes a drawn
 rectangle; **Ctrl+Shift+Z** or **Ctrl+Y** redoes it. Click **Run** to save the
 cropped PDF. The existing page selection and **All PDF pages** option determine

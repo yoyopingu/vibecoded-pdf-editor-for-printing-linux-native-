@@ -40,7 +40,11 @@ def tr(text: str) -> str:
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
     "PDF-Seitenrahmen in der Dokumentansicht anzeigen": "Show PDF page boxes in the document view",
+    "Beschnitt": "Crop",
     "Papierformat": "Paper size",
+    "Skaliert die MediaBox relativ zur Ausgangsseite.":
+        "Scales the MediaBox relative to the original page.",
+    "Das Medienformat ist zu klein.": "The media size is too small.",
     "Motiv und Anschnitt": "Artwork and bleed",
     "Endformat": "Finished size",
     "Wie Vorlage": "Original size",

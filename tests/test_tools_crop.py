@@ -24,8 +24,8 @@ def test_finished_size_with_bleed_and_safe_margin_on_custom_stock():
     panel._tool_splitter.setSizes([340, 660])
     panel.show()
     try:
-        panel._sheet_format.set_format(tr("Benutzerdefiniert (mm)"))
-        panel._sheet_format.set_custom_size(230, 320)
+        panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._media_format.set_custom_size(230, 320)
         panel.bleed.button.click()
         panel._placement.setCurrentIndex(panel._placement.findData("safe"))
         panel._safe_margin.setValue(4)
@@ -104,7 +104,7 @@ def test_layout_inspector_switches_between_custom_axes_and_simple_crop():
         assert panel._placement.currentData() == "actual"
         assert not panel._press_settings().has_boxes
         assert panel._press_settings().factors == (1, 1)
-        assert _wait_for(lambda: panel._sheet_format.isVisible())
+        assert _wait_for(lambda: panel._crop_edges.isVisible())
     finally:
         _dispose(panel)
 
@@ -119,7 +119,7 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
     state.page_model.rotations[state.page_model.order[0]] = 90
     panel = CropResizePanel()
     try:
-        panel._sheet_format.set_format("A5")
+        panel._media_format.set_format("A5")
         for field, inset in zip(panel._bleed_edges, (10, 8, 15, 12)):
             field.setValue(inset)
         for field, inset in zip(panel._trim_edges, (5, 3, 3, 3)):
@@ -348,7 +348,7 @@ def test_crop_preview_reads_reordered_pages_without_flattening_the_document():
     try:
         preview, _info = panel._render_preview(300, 420, 1.0,
                                                async_load=True)
-        panel._set_margins_for_size(500.0, 700.0)
+        panel._media_format.set_format("A5  (148x210mm)")
         assert preview is not None
         assert panel._preview_source(FX["normal"], 0) == (FX["normal"], 4, 0)
     finally:
@@ -370,11 +370,11 @@ def test_crop_format_modes():
         mb = PdfReader(out).pages[0].mediabox
         return round(float(mb.width)/MM), round(float(mb.height)/MM)
     from tools.i18n import tr
-    custom = lambda p: (p._sheet_format.set_format(tr("Benutzerdefiniert (mm)")),
-                        p._sheet_format.set_custom_size(150, 200))
+    custom = lambda p: (p._media_format.set_format(tr("Benutzerdefiniert (mm)")),
+                        p._media_format.set_custom_size(150, 200))
     w, h = run(custom)                         # custom size resizes
     assert abs(w-150) <= 1 and abs(h-200) <= 1
-    w, h = run(lambda p: p._sheet_format.set_format("A5  (148x210mm)"))
+    w, h = run(lambda p: p._media_format.set_format("A5  (148x210mm)"))
     assert abs(w-148) <= 1 and abs(h-210) <= 1
 
 
@@ -402,7 +402,7 @@ def test_crop_format_applies_per_page():
     _open(FX["mixed"])
     p = CropResizePanel(); p.apply_all.setChecked(True)
     p._placement.setCurrentIndex(p._placement.findData("fit"))
-    p._sheet_format.set_format("A5  (148x210mm)")
+    p._media_format.set_format("A5  (148x210mm)")
     out = os.path.join(_TMP, "crop_fmt.pdf")
     p.save_pdf = lambda *a, **k: out; p.open_result = lambda path, t="": None
     _sync_async(p)
@@ -417,15 +417,75 @@ def test_crop_format_applies_per_page():
     for i in range(3):
         L, R, B, Tp = _ink_margins(out, i)
         assert abs(L-R) < 0.4 and abs(B-Tp) < 0.4, f"page {i+1} not centred"
-    # a manual edit after picking the format must still win
+    # a manual crop margin cuts the chosen media sheet
     p2 = CropResizePanel(); p2.apply_all.setChecked(True); p2._placement.setCurrentIndex(p2._placement.findData("actual"))
-    p2._sheet_format.set_format("A5  (148x210mm)"); p2.ct.setValue(30.0)
+    p2._media_format.set_format("A5  (148x210mm)"); p2.ct.setValue(30.0)
     out2 = os.path.join(_TMP, "crop_fmt2.pdf")
     p2.save_pdf = lambda *a, **k: out2; p2.open_result = lambda path, t="": None
     _sync_async(p2)
     p2._run_action()
     d = pdfium.PdfDocument(out2); h = d[0].get_height()/MM; d.close()
-    assert abs(h - (297-30-43.5)) < 1, f"manual margin ignored (height {h:.0f} mm)"
+    assert abs(h - (210-30)) < 1, f"manual margin ignored (height {h:.0f} mm)"
+
+
+def test_mediabox_scales_by_percent_mm_and_standard_size():
+    from tools.i18n import tr
+    _open(FX["normal"])                       # A4 210 x 297 mm
+    panel = CropResizePanel()
+    try:
+        panel._media_format.set_format("A5  (148x210mm)")
+        pm, _info = panel._render_preview(400, 500, 1)
+        assert pm is not None
+        expected = 100.0 * ((148 * 210) / (210 * 297)) ** 0.5
+        assert abs(panel._media_pct.value() - expected) < .5, panel._media_pct.value()
+
+        panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._media_format.set_custom_size(105, 148.5)
+        panel._render_preview(400, 500, 1)
+        assert abs(panel._media_pct.value() - 50) < .5, panel._media_pct.value()
+
+        panel._media_pct.setValue(40.0)
+        panel._render_preview(400, 500, 1)
+        assert panel._media_target == ("percent", 0.4)
+        assert abs(panel._media_format.width_mm.value() - 84) < .2
+        assert abs(panel._media_format.height_mm.value() - 118.8) < .2
+        out = os.path.join(_TMP, "media_pct.pdf")
+        panel.apply_all.setChecked(True)
+        panel.save_pdf = lambda *a, **k: out
+        panel.open_result = lambda *a, **k: None
+        _sync_async(panel)
+        panel._run_action()
+        page = PdfReader(out).pages[0]
+        assert abs(float(page.mediabox.width) / MM - 84) < .5
+        assert abs(float(page.mediabox.height) / MM - 118.8) < .5
+        assert abs(float(page.cropbox.width) / MM - 84) < .5
+    finally:
+        _dispose(panel)
+
+
+def test_mediabox_frames_the_cropbox_and_previews_it():
+    import pikepdf
+    _open(FX["normal"])
+    panel = CropResizePanel()
+    try:
+        panel._media_format.set_format("A5  (148x210mm)")
+        for field in panel._crop_edges.fields:
+            field.setValue(5)
+        pm, info = panel._render_preview(400, 500, 1)
+        assert pm is not None and "MediaBox" in info and "CropBox" in info
+        out = os.path.join(_TMP, "media_crop.pdf")
+        panel.save_pdf = lambda *a, **k: out
+        panel.open_result = lambda *a, **k: None
+        _sync_async(panel)
+        panel._run_action()
+        with pikepdf.open(out) as pdf:
+            page = pdf.pages[0]
+            media = [float(v) / MM for v in page.mediabox]
+            crop = [float(v) / MM for v in page.cropbox]
+            assert all(abs(a - b) < .1 for a, b in zip(media, (0, 0, 148, 210)))
+            assert all(abs(a - b) < .1 for a, b in zip(crop, (5, 5, 143, 205)))
+    finally:
+        _dispose(panel)
 
 
 def test_crop_rejects_over_trim():
@@ -520,8 +580,8 @@ def test_crop_format_can_be_landscape():
     def sheet(landscape):
         _open(FX["framed"])
         p = CropResizePanel(); p.log.log = lambda *a, **k: None
-        p._sheet_format.set_format("A5  (148x210mm)")
-        p._sheet_format.landscape.setChecked(landscape)
+        p._media_format.set_format("A5  (148x210mm)")
+        p._media_format.landscape.setChecked(landscape)
         out = os.path.join(_TMP, f"crop_landscape_{landscape}.pdf")
         p.save_pdf = lambda *a, **k: out
         cap = {}
@@ -547,10 +607,10 @@ def test_querformat_is_off_for_entries_that_are_not_a_sheet():
     from tools.panels.nup import NUpPanel
     from tools.i18n import tr
     c = CropResizePanel()
-    c._sheet_format.set_format(tr("Wie Vorlage"))
-    assert not c._sheet_format.landscape.isEnabled()
-    c._sheet_format.set_format("A4  (210x297mm)")
-    assert c._sheet_format.landscape.isEnabled()
+    c._media_format.set_format(tr("Wie Vorlage"))
+    assert not c._media_format.landscape.isEnabled()
+    c._media_format.set_format("A4  (210x297mm)")
+    assert c._media_format.landscape.isEnabled()
 
     n = NUpPanel()
     n.out_fmt.set_format(n.AUTO_FORMAT)
@@ -559,25 +619,20 @@ def test_querformat_is_off_for_entries_that_are_not_a_sheet():
     assert n.out_fmt.landscape.isEnabled()
 
 
-def test_a_format_is_effective_while_its_geometry_read_is_pending():
-    """An immediate export must honour an edit even on a slow source page."""
-    src = os.path.join(_TMP, "crop_pending_format.pdf")
-    shutil.copyfile(FX["normal"], src)
-    _open(src)
+def test_a_format_is_effective_without_reading_page_geometry():
+    """An immediate export honours the chosen MediaBox format without needing
+    a cold page's geometry read — it is an absolute target, not a crop recipe."""
+    _open(FX["normal"])
     panel = CropResizePanel()
     panel.log.log = lambda *a, **k: None
-    started, release = Event(), Event()
     original = crop_resize.page_size_pt
 
-    def delayed(path, index):
-        started.set()
-        assert release.wait(5), "test geometry read was never released"
-        return original(path, index)
+    def blocked(path, index):
+        raise AssertionError("a format export must not read page geometry")
 
-    crop_resize.page_size_pt = delayed
+    crop_resize.page_size_pt = blocked
     try:
-        panel._sheet_format.set_format("A5  (148x210mm)")
-        assert _wait_for(started.is_set)
+        panel._media_format.set_format("A5  (148x210mm)")
         out = os.path.join(_TMP, "crop_pending_format_out.pdf")
         panel.save_pdf = lambda *_: out
         panel.open_result = lambda *_: None
@@ -587,7 +642,6 @@ def test_a_format_is_effective_while_its_geometry_read_is_pending():
         assert abs(float(page.mediabox.width) / MM - 148) < 1
         assert abs(float(page.mediabox.height) / MM - 210) < 1
     finally:
-        release.set()
         crop_resize.page_size_pt = original
         panel.deleteLater()
 
@@ -690,7 +744,7 @@ def test_cropping_follows_the_page_manager_after_pages_are_deleted():
     p = CropResizePanel(); p.log.log = lambda *a, **k: None
     p.apply_all.setChecked(False)
     model.selected = set(model.order)
-    p._sheet_format.set_format("A5  (148x210mm)")
+    p._media_format.set_format("A5  (148x210mm)")
 
     out = os.path.join(_TMP, "del_out.pdf")
     p.save_pdf = lambda *a, **k: out
@@ -728,7 +782,7 @@ def test_cropping_acts_on_the_page_that_is_selected_not_the_one_beneath_it():
 
     p = CropResizePanel(); p.log.log = lambda *a, **k: None
     p.apply_all.setChecked(False)
-    p._sheet_format.set_format("A5  (148x210mm)")
+    p._media_format.set_format("A5  (148x210mm)")
     out = os.path.join(_TMP, "reorder_out.pdf")
     p.save_pdf = lambda *a, **k: out
     p.open_result = lambda *a, **k: None
@@ -802,7 +856,7 @@ def test_growing_a_cropped_page_does_not_restore_what_was_hidden():
     _open(src)
     p = CropResizePanel(); p.apply_all.setChecked(True)
     p.log.log = lambda *a, **k: None
-    p._sheet_format.set_format("A5  (148x210mm)")
+    p._media_format.set_format("A5  (148x210mm)")
     p._placement.setCurrentIndex(p._placement.findData("fit"))
     out = os.path.join(_TMP, "hidden_crop_out.pdf")
     p.save_pdf = lambda *a, **k: out

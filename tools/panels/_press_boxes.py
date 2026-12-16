@@ -12,13 +12,34 @@ from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_inv, _mat_mu
 from tools.panels._cropmarks import _crop_mark_stream
 
 
-def sheet_margins(pw, ph, target, manual):
-    """Resolve the same sheet instruction independently on every input page."""
-    if target is None:
-        return manual
-    width, height = target
-    vertical, horizontal = (ph - height) / 2, (pw - width) / 2
-    return vertical, vertical, horizontal, horizontal
+def resolve_boxes(pw, ph, margins, media_target):
+    """Resolve MediaBox and CropBox for one page, in output coordinates.
+
+    ``margins`` is (top, bottom, left, right) in points. With no media target
+    the media box follows the crop box (the original behaviour). A target is
+    ("percent", factor) of the source page or ("size", (width, height)).
+    Returns (media_box, crop_box, origin, margins).
+    """
+    top, bottom, left, right = margins
+    if media_target is None:
+        width, height = pw - left - right, ph - top - bottom
+        if width < 1 or height < 1:
+            raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
+        box = (0.0, 0.0, width, height)
+        return box, box, (0.0, 0.0), margins
+    kind, value = media_target
+    if kind == "percent":
+        width, height = pw * value, ph * value
+    else:
+        width, height = value
+    if width < 1 or height < 1:
+        raise ValueError(tr("Das Medienformat ist zu klein."))
+    crop_width, crop_height = width - left - right, height - top - bottom
+    if crop_width < 1 or crop_height < 1:
+        raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
+    media = (0.0, 0.0, width, height)
+    crop = (left, bottom, width - right, height - top)
+    return media, crop, (left, bottom), margins
 
 
 @dataclass(frozen=True)
@@ -38,16 +59,17 @@ class PressBoxes:
         return bool(any(self.bleed) or any(self.trim) or self.trim_size or self.marks
                     or any(self.offset) or self.placement in ("safe", "custom", "fill"))
 
-    def layout(self, width, height, source_width, source_height, margins=(0, 0, 0, 0)):
-        sheet = (0, 0, width, height)
+    def layout(self, width, height, source_width, source_height,
+               margins=(0, 0, 0, 0), origin=(0, 0)):
+        sheet = (origin[0], origin[1], origin[0] + width, origin[1] + height)
         bleed = _inset(sheet, self.bleed)
         trim = _inset(bleed, self.trim)
         if self.trim_offset is not None:
             # A job specified as "A4 plus 3 mm" fixes the finished size and
             # grows bleed outwards. Centre the finished piece on each sheet.
             tw, th = self.trim_size
-            x = (width - tw) / 2 + self.trim_offset[0]
-            y = (height - th) / 2 - self.trim_offset[1]
+            x = (sheet[0] + sheet[2] - tw) / 2 + self.trim_offset[0]
+            y = (sheet[1] + sheet[3] - th) / 2 - self.trim_offset[1]
             trim = (x, y, x + tw, y + th)
             bleed = _inset(trim, tuple(-edge for edge in self.trim))
         elif self.trim_size is not None:
@@ -56,7 +78,8 @@ class PressBoxes:
             y = (bleed[1] + bleed[3] - th) / 2
             trim = (x, y, x + tw, y + th)
         if (min(bleed[2] - bleed[0], bleed[3] - bleed[1]) < 1
-                or min(bleed[0], bleed[1], width - bleed[2], height - bleed[3]) < -0.001):
+                or min(bleed[0] - sheet[0], bleed[1] - sheet[1],
+                       sheet[2] - bleed[2], sheet[3] - bleed[3]) < -0.001):
             raise ValueError(tr("Die BleedBox passt nicht in die CropBox."))
         if (min(trim[2] - trim[0], trim[3] - trim[1]) < 1
                 or any(delta < -0.001 for delta in (
@@ -102,8 +125,8 @@ class PressBoxes:
             # bleed. Shorten it on tight stock and retain a stroke-width inset.
             for tx, bx, sign in ((trim[0], bleed[0], -1), (trim[2], bleed[2], 1)):
                 for ty, by, vertical in ((trim[1], bleed[1], -1), (trim[3], bleed[3], 1)):
-                    x = _mark_span(bx, width, sign)
-                    y = _mark_span(by, height, vertical)
+                    x = _mark_span(bx, sheet[0], sheet[2], sign)
+                    y = _mark_span(by, sheet[1], sheet[3], vertical)
                     segments.extend(((x[0], ty, x[1], ty), (tx, y[0], tx, y[1])))
         return bleed, trim, matrix, segments
 
@@ -113,9 +136,9 @@ def _inset(box, edges):
     return box[0] + left, box[1] + bottom, box[2] - right, box[3] - top
 
 
-def _mark_span(edge, extent, direction):
+def _mark_span(edge, low, high, direction):
     start = edge + direction * 2
-    limit = 0.3 if direction < 0 else extent - 0.3
+    limit = (low + 0.3) if direction < 0 else (high - 0.3)
     length = min(7, (limit - start) * direction)
     if length < 1:
         raise ValueError(tr("Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen."))
@@ -181,13 +204,11 @@ def write_press_boxes(src, out, positions, margins, target, settings, report):
                 if positions is not None and index not in positions:
                     continue
                 pw, ph = _visible_size(page)
-                edges = sheet_margins(pw, ph, target, margins)
-                top, bottom, left, right = edges
-                width, height = pw - left - right, ph - top - bottom
-                if width < 1 or height < 1:
-                    raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
+                media, crop, origin, edges = resolve_boxes(pw, ph, margins, target)
+                width, height = media[2] - media[0], media[3] - media[1]
+                crop_width, crop_height = crop[2] - crop[0], crop[3] - crop[1]
                 bleed, trim, placement, marks = settings.layout(
-                    width, height, pw, ph, edges)
+                    crop_width, crop_height, pw, ph, edges, origin=origin)
                 visible = _visible_box(page)
                 display = _display_matrix(visible, _inherited_rotate(page))
                 matrix = _mat_mul(display, placement)
@@ -202,6 +223,7 @@ def write_press_boxes(src, out, positions, margins, target, settings, report):
                 # original page's user-space unit.
                 if "/UserUnit" in page.obj:
                     del page.obj["/UserUnit"]
+                page.obj["/CropBox"] = pikepdf.Array(crop)
                 if settings.has_boxes:
                     page.obj["/BleedBox"] = pikepdf.Array(bleed)
                     page.obj["/TrimBox"] = pikepdf.Array(trim)

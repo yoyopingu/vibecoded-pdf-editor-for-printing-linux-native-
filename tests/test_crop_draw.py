@@ -113,7 +113,7 @@ def test_draw_crop_clamps_to_preview_and_escape_or_click_preserves_fields():
             start = _point(rect, .25, .25)
             raw_end = _point(rect, 1.2, 1.2)
             _drag(panel, start, raw_end)
-            end = panel._crop_point(raw_end)
+            end = panel._crop_point(raw_end, rect)
             chosen = QRectF(QPointF(start), end).normalized()
             top, bottom, left, right = panel._margins_mm()
             factor = 72 / 25.4
@@ -124,37 +124,31 @@ def test_draw_crop_clamps_to_preview_and_escape_or_click_preserves_fields():
     apply_theme_globally('dark')
 
 
-def test_draw_crop_can_start_outside_the_page_and_extend_the_sheet():
+def test_draw_crop_can_start_outside_the_page_but_only_cuts():
     _open(FX['normal'])
     source = PdfReader(FX['normal']).pages[0].mediabox
     panel = CropResizePanel(); panel.resize(1100, 800); panel.show()
     try:
         panel.draw_crop.setChecked(True)
         rect, pw, ph = _ready(panel)
-        # Fit leaves room around the page in the preview. Start in that space
-        # and finish outside the opposite corner: the rectangle covers more
-        # paper than the source, which are negative margins like the fields.
+        # Fit leaves room around the page in the preview. Pressing there still
+        # starts a drag, but the rectangle is clamped to the page and only cuts:
+        # it never grows a CropBox beyond the visible page.
         assert rect.left() > 2 and rect.top() > 2, 'fixture has no space around the page'
         start = QPoint(4, 4)
-        end = QPoint(panel._preview.width() - 4, panel._preview.height() - 4)
-        assert start.x() < rect.left() and end.x() > rect.right()
-        assert start.y() < rect.top() and end.y() > rect.bottom()
+        end = _point(rect, .75, .75)
         _drag(panel, start, end)
         top, bottom, left, right = panel._margins_mm()
-        assert top < 0 and bottom < 0 and left < 0 and right < 0
-        factor = 72 / 25.4
-        assert abs(-top * factor - (rect.top() - start.y()) * ph / rect.height()) < 2
-        assert abs(-left * factor - (rect.left() - start.x()) * pw / rect.width()) < 2
-        assert abs(-bottom * factor - (end.y() - rect.bottom()) * ph / rect.height()) < 2
-        assert abs(-right * factor - (end.x() - rect.right()) * pw / rect.width()) < 2
-        out = os.path.join(_TMP, 'mouse-crop-extended.pdf')
+        assert top == left == 0
+        assert bottom > 0 and right > 0
+        out = os.path.join(_TMP, 'mouse-crop-cut.pdf')
         panel.save_pdf = lambda *a, **k: out
         panel.open_result = lambda *a, **k: None
         _sync_async(panel)
         panel._run_action()
         mb = PdfReader(out).pages[0].mediabox
-        assert float(mb.width) > float(source.width)
-        assert float(mb.height) > float(source.height)
+        assert float(mb.width) < float(source.width)
+        assert float(mb.height) < float(source.height)
     finally:
         panel.close(); panel.deleteLater(); _app.processEvents()
 
@@ -250,9 +244,8 @@ def test_crop_undo_restores_format_fitting_and_clears_on_document_change():
         panel.draw_crop.setChecked(True)
         _ready(panel)
         panel.draw_crop.setChecked(False)
-        panel._sheet_format.set_format('A5  (148x210mm)')
+        panel._media_format.set_format('A5  (148x210mm)')
         panel._placement.setCurrentIndex(panel._placement.findData("fit"))
-        assert _wait_for(lambda: panel._pending_target is None)
         before = panel._crop_settings()
         panel.draw_crop.setChecked(True)
         rect, *_ = _ready(panel)
@@ -323,7 +316,7 @@ def test_crop_drag_reports_live_output_size_without_pdf_work():
                                     Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
                                     Qt.KeyboardModifier.NoModifier)
                 _app.sendEvent(panel._preview, event)
-                clipped = panel._crop_point(QPointF(end))
+                clipped = panel._crop_point(QPointF(end), rect)
                 width = abs(start.x() - clipped.x()) * pw / rect.width() / MM_TO_PT
                 height = abs(start.y() - clipped.y()) * ph / rect.height() / MM_TO_PT
                 assert panel._preview_info.text() == tr('Ausgabe: {p0:.1f} × {p1:.1f} mm').format(
