@@ -14,7 +14,7 @@ from tests.support import (FX, MM, _TMP, _ink_margins, _nup,
                            _dispose, _open, _open_single_view, _sync_async, _wait_for)
 
 
-def test_finished_size_with_bleed_and_safe_margin_on_custom_stock():
+def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
     from tools.i18n import tr
     from tests.support import _app
 
@@ -26,10 +26,6 @@ def test_finished_size_with_bleed_and_safe_margin_on_custom_stock():
     try:
         panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
         panel._media_format.set_custom_size(230, 320)
-        panel.bleed.button.click()
-        panel._placement.setCurrentIndex(panel._placement.findData("safe"))
-        panel._safe_margin.setValue(4)
-        assert panel._safe_row.isVisible() and not panel._custom_scale.isVisible()
         panel.trim.button.click()
         panel._trim_format.set_format("A4")
         panel._grow_bleed.setChecked(True)
@@ -40,11 +36,10 @@ def test_finished_size_with_bleed_and_safe_margin_on_custom_stock():
         panel._press_marks.setChecked(True)
         _app.processEvents()
         assert panel._tool_scroll.horizontalScrollBar().maximum() == 0
-        assert panel.trim.body.isVisible() and not panel.bleed.body.isVisible()
+        assert panel.trim.body.isVisible() and not panel.sheet.body.isVisible()
         assert panel._trim_position.isVisible() and panel._press_marks.isVisible()
-        assert "216.00 × 303.00" in panel.bleed.size_label.text()
-        assert "210.00 × 297.00" in panel.trim.size_label.text()
         assert _wait_for(lambda: "TrimBox" in panel._preview_info.text())
+        assert "210.00 × 297.00" in panel.trim.size_label.text()
         out = os.path.join(_TMP, "trim_bleed.pdf")
         opened = []
         panel.save_pdf = lambda *_: out
@@ -65,8 +60,8 @@ def test_finished_size_with_bleed_and_safe_margin_on_custom_stock():
         panel._run_action()
         assert _wait_for(lambda: opened == [out])
         left, right, bottom, top = _ink_margins(out)
-        assert abs(left - 16) < .2 and abs(right - 12) < .2
-        assert bottom >= 17 - .2 and top >= 14 - .2
+        assert abs(left - 10) < .5 and abs(right - 10) < .5
+        assert abs(bottom - 11.5) < .5 and abs(top - 11.5) < .5
         panel._trim_offsets[0].setValue(8)
         image, reason = panel._render_preview(320, 420, 1)
         assert image is None and "BleedBox" in reason
@@ -74,41 +69,26 @@ def test_finished_size_with_bleed_and_safe_margin_on_custom_stock():
         _dispose(panel)
 
 
-def test_layout_inspector_switches_between_custom_axes_and_simple_crop():
+def test_crop_sections_show_sheet_size_and_bleedbox_labels():
+    from tools.i18n import tr
+
     _open(FX["framed"])
     panel = CropResizePanel()
-    panel.resize(1024, 740)
-    panel.show()
     try:
-        panel.bleed.button.click()
-        panel._placement.setCurrentIndex(panel._placement.findData("custom"))
-        assert panel._custom_scale.isVisible() and not panel._safe_row.isVisible()
-        x, y = panel._factors
-        y.setValue(75)
-        assert x.value() == 75
-        panel.keep_ratio.setChecked(False)
-        x.setValue(60)
-        assert y.value() == 75
-        out = os.path.join(_TMP, "custom_axes.pdf")
-        panel.save_pdf = lambda *_: out
-        panel.open_result = lambda *_: None
-        _sync_async(panel)
-        panel._run_action()
-        left, right, bottom, top = _ink_margins(out)
-        assert abs(left - 42) < .2 and abs(right - 42) < .2
-        assert abs(bottom - 37.125) < .2 and abs(top - 37.125) < .2
+        assert [section.tag.text() for section in panel.sections] == [
+            tr("Blattgröße"), "BleedBox", "TrimBox"]
+        assert panel.sections[1].caption.text() == tr("Beschnitt")
+        assert not hasattr(panel, "bleed")
         panel._reset.click()
-        assert panel.media.body.isVisible() and not panel.bleed.body.isVisible()
-        assert panel._placement.currentData() == "actual"
+        assert panel.media.button.isChecked() and not panel.sheet.button.isChecked()
         assert not panel._press_settings().has_boxes
-        assert panel._press_settings().factors == (1, 1)
-        assert _wait_for(lambda: panel._crop_edges.isVisible())
     finally:
         _dispose(panel)
 
 
 def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
     import pikepdf
+    from tools.i18n import tr
     from tools.pagebox import read_display_boxes
     from tools.panels._prepress import page_bleed
 
@@ -118,12 +98,10 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
     panel = CropResizePanel()
     try:
         panel._media_format.set_format("A5")
-        for field, inset in zip(panel._bleed_edges, (10, 8, 15, 12)):
-            field.setValue(inset)
+        panel._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._crop_format.set_custom_size(123, 190)
         for field, inset in zip(panel._trim_edges, (5, 3, 3, 3)):
             field.setValue(inset)
-        panel._offset_fields[0].setValue(4)
-        panel._placement.setCurrentIndex(panel._placement.findData("fill"))
         panel._press_marks.setChecked(True)
         preview, status = panel._render_preview(445, 630, 1)
         assert preview is not None
@@ -140,9 +118,9 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
         panel._run_action()
         with pikepdf.open(out) as output, pikepdf.open(FX["mixed"]) as original:
             page = output.pages[0]
-            close_rect(page.cropbox, (0, 0, 148, 210))
-            close_rect(page.bleedbox, (10, 12, 133, 202))
-            close_rect(page.trimbox, (15, 15, 130, 199))
+            close_rect(page.cropbox, (12.5, 10, 135.5, 200))
+            close_rect(page.bleedbox, (12.5, 10, 135.5, 200))
+            close_rect(page.trimbox, (17.5, 13, 132.5, 197))
             assert int(page.obj.Rotate) == 0
             assert list(output.pages[1].cropbox) == list(original.pages[1].cropbox)
             assert "/TrimBox" not in output.pages[1].obj
@@ -164,8 +142,8 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
 
         assert abs(page_bleed(out)[1][0] - 3) < 0.02
         width, height, boxes = read_display_boxes(out, 0, 90)
-        close_rect((0, 0, width, height), (0, 0, 210, 148))
-        close_rect(boxes["TrimBox"], (15, 18, 199, 133))
+        close_rect((0, 0, width, height), (0, 0, 190, 123))
+        close_rect(boxes["TrimBox"], (3, 3, 187, 118))
     finally:
         _dispose(panel)
 
@@ -192,9 +170,6 @@ def test_press_layout_validates_stock_and_can_position_artwork_off_center():
     try:
         _open(FX["normal"])
         panel._press_marks.setChecked(True)
-        for field in panel._bleed_edges[1:]:
-            field.setValue(8)
-        panel._bleed_edges[0].setValue(0)
         preview, message = panel._render_preview(400, 500, 1)
         assert preview is None and "BleedBox" in message
         out = os.path.join(_TMP, "press_layout_rejected.pdf")
@@ -397,9 +372,11 @@ def test_crop_format_applies_per_page():
     """A Format picked from the dropdown means "make every page this size". With
     mixed page sizes the run used to apply the *previewed* page's millimetres to
     all of them, so the other pages came out a different size and off-centre."""
+    from tools.i18n import tr
     _open(FX["mixed"])
     p = CropResizePanel(); p.apply_all.setChecked(True)
-    p._placement.setCurrentIndex(p._placement.findData("fit"))
+    p._crop_format.set_format(tr("Wie Blattgröße"))
+    p._crop_scale.setCurrentIndex(p._crop_scale.findData("fit"))
     p._media_format.set_format("A5  (148x210mm)")
     out = os.path.join(_TMP, "crop_fmt.pdf")
     p.save_pdf = lambda *a, **k: out; p.open_result = lambda path, t="": None
@@ -416,7 +393,7 @@ def test_crop_format_applies_per_page():
         L, R, B, Tp = _ink_margins(out, i)
         assert abs(L-R) < 0.4 and abs(B-Tp) < 0.4, f"page {i+1} not centred"
     # a manual crop margin cuts the chosen media sheet
-    p2 = CropResizePanel(); p2.apply_all.setChecked(True); p2._placement.setCurrentIndex(p2._placement.findData("actual"))
+    p2 = CropResizePanel(); p2.apply_all.setChecked(True)
     p2._media_format.set_format("A5  (148x210mm)"); p2.ct.setValue(30.0)
     out2 = os.path.join(_TMP, "crop_fmt2.pdf")
     p2.save_pdf = lambda *a, **k: out2; p2.open_result = lambda path, t="": None
@@ -506,7 +483,7 @@ def test_cropbox_fixed_and_custom_sizes_stay_inside_mediabox():
 
         panel._crop_format.set_format("A3  (297x420mm)")
         pm, info = panel._render_preview(400, 500, 1)
-        assert pm is None and "CropBox" in info and "MediaBox" in info
+        assert pm is None and "BleedBox" in info and "Blattgröße" in info
 
         panel._crop_format.set_format("A5  (148x210mm)")
         out = os.path.join(_TMP, "crop_format_inside_media.pdf")
@@ -583,7 +560,7 @@ def test_cropbox_unchanged_default_and_same_as_mediabox_scaling():
 
         # Same as MediaBox scales the content into the sheet using the chosen
         # mode. The source is framed edge to edge on a different aspect ratio.
-        panel._crop_format.set_format(tr("Wie MediaBox"))
+        panel._crop_format.set_format(tr("Wie Blattgröße"))
         assert panel._crop_target == ("media", None)
         assert panel._crop_scale.isEnabled()
         results = {}
@@ -624,7 +601,6 @@ def test_mediabox_scale_shows_added_whitespace():
     has to paint that area as paper, not as the dark canvas colour."""
     _open(FX["normal"])
     p = CropResizePanel(); p.apply_all.setChecked(True)
-    p._placement.setCurrentIndex(p._placement.findData("actual"))
     p._media_format.set_format("Benutzerdefiniert (mm)")
     p._media_format.set_custom_size(300, 420)
     pm, _ = p._render_preview(500, 650, 1.0)
@@ -646,7 +622,6 @@ def test_crop_leaves_consistent_boxes():
     import pikepdf
     _open(FX["framed_cropbox"])
     p = CropResizePanel(); p.apply_all.setChecked(True)
-    p._placement.setCurrentIndex(p._placement.findData("actual"))
     for w, v in ((p.ct, 5.0), (p.cb2, 5.0), (p.cl2, 5.0), (p.cr, 5.0)): w.setValue(v)
     out = os.path.join(_TMP, "crop_boxes.pdf")
     p.save_pdf = lambda *a, **k: out; p.open_result = lambda path, t="": None
@@ -673,7 +648,7 @@ def test_crop_trims_the_edge_you_see():
     millimetres off the wrong side."""
     _open(FX["framed_rot90"])
     d = pdfium.PdfDocument(FX["framed_rot90"]); w0, h0 = d[0].get_width(), d[0].get_height(); d.close()
-    p = CropResizePanel(); p.apply_all.setChecked(True); p._placement.setCurrentIndex(p._placement.findData("actual"))
+    p = CropResizePanel(); p.apply_all.setChecked(True)
     p.cl2.setValue(30.0)                                  # 30 mm off the left
     out = os.path.join(_TMP, "crop_rot.pdf")
     p.save_pdf = lambda *a, **k: out; p.open_result = lambda path, t="": None
@@ -966,11 +941,13 @@ def test_growing_a_cropped_page_does_not_restore_what_was_hidden():
         r, g, b = rgb
         return r > 200 and b > 200 and g < 40
 
+    from tools.i18n import tr
     _open(src)
     p = CropResizePanel(); p.apply_all.setChecked(True)
     p.log.log = lambda *a, **k: None
     p._media_format.set_format("A5  (148x210mm)")
-    p._placement.setCurrentIndex(p._placement.findData("fit"))
+    p._crop_format.set_format(tr("Wie Blattgröße"))
+    p._crop_scale.setCurrentIndex(p._crop_scale.findData("fit"))
     out = os.path.join(_TMP, "hidden_crop_out.pdf")
     p.save_pdf = lambda *a, **k: out
     p.open_result = lambda *a, **k: None

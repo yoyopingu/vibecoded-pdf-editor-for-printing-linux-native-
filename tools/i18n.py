@@ -40,22 +40,23 @@ def tr(text: str) -> str:
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
     "PDF-Seitenrahmen in der Dokumentansicht anzeigen": "Show PDF page boxes in the document view",
-    "Beschnitt": "Crop",
+    "Beschnitt": "Bleed",
     "Papierformat": "Paper size",
+    "Blattgröße": "Sheet size",
     "Unverändert": "Unchanged",
-    "Wie MediaBox": "Same as MediaBox",
+    "Wie Blattgröße": "Same as sheet size",
     "+ schneidet ab, − erweitert das Papier.":
         "+ crops, − extends the paper.",
     "Inhalt skalieren": "Scale content",
     "Proportional skalieren": "Scale proportionally",
     "Skalieren und beschneiden": "Scale and crop",
     "Skalieren und strecken": "Scale and stretch",
-    "Wie der Seiteninhalt in die gewählte CropBox eingepasst wird.":
-        "How page content is fitted into the chosen CropBox.",
-    "Die CropBox passt nicht in die MediaBox.":
-        "The CropBox does not fit inside the MediaBox.",
-    "Skaliert die MediaBox relativ zur Ausgangsseite.":
-        "Scales the MediaBox relative to the original page.",
+    "Wie der Seiteninhalt in die gewählte BleedBox eingepasst wird.":
+        "How page content is fitted into the chosen BleedBox.",
+    "Die BleedBox passt nicht in die Blattgröße.":
+        "The BleedBox does not fit inside the sheet size.",
+    "Skaliert die Blattgröße relativ zur Ausgangsseite.":
+        "Scales the sheet size relative to the original page.",
     "Das Medienformat ist zu klein.": "The media size is too small.",
     "Grob zuschneiden": "Quick crop",
     "Zuschnitt anwenden?": "Apply this crop?",
@@ -86,7 +87,8 @@ _EN: dict[str, str] = {
     "Versatz rechts": "Offset right",
     "Versatz unten": "Offset down",
     "Schnittmarken außerhalb der BleedBox": "Cut marks outside the BleedBox",
-    "Die BleedBox passt nicht in die CropBox.": "The BleedBox does not fit inside the CropBox.",
+    "Die BleedBox liegt außerhalb der gewählten Fläche.":
+        "The BleedBox lies outside the chosen area.",
     "Die TrimBox passt nicht in die BleedBox.": "The TrimBox does not fit inside the BleedBox.",
     "Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen.":
         "Leave at least 1.2 mm around the BleedBox for cut marks.",

@@ -148,11 +148,10 @@ class CropResizePanel(BasePanel):
                                              self._preview_index + direction)))
 
     def build_ui(self, layout):
-        self.media = BoxSection(tr("Papierformat"), "MediaBox")
-        self.sheet = BoxSection(tr("Beschnitt"), "CropBox")
-        self.bleed = BoxSection(tr("Motiv und Anschnitt"), "BleedBox")
+        self.media = BoxSection(tr("Papierformat"), "MediaBox", tr("Blattgröße"))
+        self.sheet = BoxSection(tr("Beschnitt"), "BleedBox")
         self.trim = BoxSection(tr("Endformat"), "TrimBox")
-        self.sections = (self.media, self.sheet, self.bleed, self.trim)
+        self.sections = (self.media, self.sheet, self.trim)
         self._section_group = QButtonGroup(self)
         for section in self.sections:
             self._section_group.addButton(section.button)
@@ -161,7 +160,6 @@ class CropResizePanel(BasePanel):
 
         self._build_sheet_controls()
         self._build_media_controls()
-        self._build_artwork_controls()
         self._build_trim_controls()
         for selector in (self._crop_format, self._media_format, self._trim_format):
             selector.landscape.hide()
@@ -186,21 +184,17 @@ class CropResizePanel(BasePanel):
         self._crop_edges.changed.connect(self._manual_margin_edited)
         self._media_format.changed.connect(self._media_changed)
         self._media_pct.valueChanged.connect(self._on_media_pct_edited)
-        self._placement.currentIndexChanged.connect(self._placement_changed)
-        self._safe_margin.valueChanged.connect(self._update_preview)
-        self._bleed_insets.changed.connect(self._update_preview)
-        for field in self._offset_fields + self._trim_offsets:
+        for field in self._trim_offsets:
             field.valueChanged.connect(self._update_preview)
         self._trim_format.changed.connect(self._trim_format_changed)
         self._grow_bleed.toggled.connect(self._trim_format_changed)
         self._trim_insets.changed.connect(self._update_preview)
         self._press_marks.toggled.connect(self._update_preview)
         self.apply_all.toggled.connect(self._update_preview)
-        self._custom_scale.hide()
-        self._safe_row.hide()
 
     def _build_sheet_controls(self):
-        self._crop_format = PaperFormatSelector(before=[tr("Unverändert"), tr("Wie MediaBox")])
+        self._crop_format = PaperFormatSelector(
+            before=[tr("Unverändert"), tr("Wie Blattgröße")])
         self.sheet.form.addWidget(self._crop_format)
         self._crop_scale = QComboBox()
         self._crop_scale.setAccessibleName(tr("Inhalt skalieren"))
@@ -210,7 +204,7 @@ class CropResizePanel(BasePanel):
             (tr("Skalieren und strecken"), "stretch"),
         ):
             self._crop_scale.addItem(label, key)
-        self._crop_scale.setToolTip(tr("Wie der Seiteninhalt in die gewählte CropBox eingepasst wird."))
+        self._crop_scale.setToolTip(tr("Wie der Seiteninhalt in die gewählte BleedBox eingepasst wird."))
         self._crop_scale.setEnabled(False)
         self._crop_scale_row = QWidget()
         scale = QHBoxLayout(self._crop_scale_row)
@@ -234,7 +228,7 @@ class CropResizePanel(BasePanel):
         row.addWidget(QLabel(tr("Skalierung")))
         row.addWidget(self._media_pct)
         self.media.form.addWidget(self._media_row)
-        self._media_pct.setToolTip(tr("Skaliert die MediaBox relativ zur Ausgangsseite."))
+        self._media_pct.setToolTip(tr("Skaliert die Blattgröße relativ zur Ausgangsseite."))
         self._crop_edges = Insets(tr("Ränder"), signed=True)
         self.cl2, self.ct, self.cr, self.cb2 = self._crop_edges.fields
         self.sync_cb = self._crop_edges.link
@@ -242,56 +236,6 @@ class CropResizePanel(BasePanel):
         self._crop_hint = QLabel(tr("+ schneidet ab, − erweitert das Papier."))
         self._crop_hint.setObjectName("dimLabel")
         self.media.form.addWidget(self._crop_hint)
-
-    def _build_artwork_controls(self):
-        self._placement = QComboBox()
-        self._placement.setAccessibleName(tr("Motiv"))
-        for label, key in (
-            (tr("Originalgröße (100 %)"), "actual"),
-            (tr("In die BleedBox einpassen"), "fit"),
-            (tr("BleedBox füllen und zuschneiden"), "fill"),
-            (tr("Auf BleedBox strecken"), "stretch"),
-            (tr("Mit Sicherheitsabstand einpassen"), "safe"),
-            (tr("Eigene Skalierung"), "custom"),
-        ):
-            self._placement.addItem(label, key)
-        self.bleed.form.addWidget(self._placement)
-        self._safe_margin = measurement(tr("Abstand zur Schnittkante"))
-        self._safe_margin.setValue(3)
-        self._safe_margin.setFixedWidth(106)
-        self._safe_row = QWidget()
-        safe = QHBoxLayout(self._safe_row)
-        safe.setContentsMargins(0, 0, 0, 0)
-        safe.addWidget(QLabel(tr("Abstand zur Schnittkante")))
-        safe.addWidget(self._safe_margin)
-        self.bleed.form.addWidget(self._safe_row)
-
-        self._custom_scale = QWidget()
-        custom = QVBoxLayout(self._custom_scale)
-        custom.setContentsMargins(0, 0, 0, 0)
-        axes = (tr("Breite"), tr("Höhe"))
-        self._factors = tuple(measurement(axis, 0.1, 2000) for axis in axes)
-        for field in self._factors:
-            field.setValue(100)
-            field.setSuffix(" %")
-            field.valueChanged.connect(self._factor_edited)
-        custom.addLayout(field_pair(axes, self._factors))
-        self.keep_ratio = QCheckBox(tr("Proportionen beibehalten"))
-        self.keep_ratio.setChecked(True)
-        self.keep_ratio.toggled.connect(self._link_factors)
-        custom.addWidget(self.keep_ratio)
-        self.bleed.form.addWidget(self._custom_scale)
-        self._bleed_insets = Insets(tr("Abstände zur CropBox"))
-        self._bleed_edges = self._bleed_insets.fields
-        self.bleed.form.addWidget(self._bleed_insets)
-        self._derived_hint = QLabel(tr("Die BleedBox folgt dem Endformat und dem Anschnitt."))
-        self._derived_hint.setWordWrap(True)
-        self._derived_hint.setObjectName("dimLabel")
-        self.bleed.form.addWidget(self._derived_hint)
-        self._derived_hint.hide()
-        offsets = (tr("Versatz rechts"), tr("Versatz unten"))
-        self._offset_fields = tuple(measurement(label, -2000) for label in offsets)
-        self.bleed.form.addLayout(field_pair(offsets, self._offset_fields))
 
     def _build_trim_controls(self):
         self._trim_format = PaperFormatSelector(before=[tr("Abstände zur BleedBox")])
@@ -324,8 +268,8 @@ class CropResizePanel(BasePanel):
         """React to fixed/custom CropBox size choices."""
         special = self._crop_format.special()
         size = self._crop_format.target_size_pt()
-        if special == tr("Wie MediaBox"):
-            # The MediaBox itself is the crop area; the content scaling mode
+        if special == tr("Wie Blattgröße"):
+            # The sheet itself is the BleedBox area; the content scaling mode
             # decides how the page is fitted into it.
             self._crop_target = ("media", None)
         elif size is not None:
@@ -361,30 +305,11 @@ class CropResizePanel(BasePanel):
                 field.setValue(mm)
         self._crop_edges.sync_fields()
 
-    def _placement_changed(self):
-        mode = self._placement.currentData()
-        self._custom_scale.setVisible(mode == "custom")
-        self._safe_row.setVisible(mode == "safe")
-        self._update_preview()
-
-    def _factor_edited(self, value):
-        if self.keep_ratio.isChecked():
-            for field in self._factors:
-                with QSignalBlocker(field):
-                    field.setValue(value)
-        self._update_preview()
-
-    def _link_factors(self, linked):
-        if linked:
-            self._factor_edited(self._factors[0].value())
-
     def _trim_format_changed(self):
         manual = self._trim_format.target_size_pt() is None
         derived = not manual and self._grow_bleed.isChecked()
         self._grow_bleed.setVisible(not manual)
         self._trim_position.setVisible(derived)
-        self._bleed_insets.setVisible(not derived)
-        self._derived_hint.setVisible(derived)
         self._trim_insets.setVisible(manual or derived)
         self._trim_format.landscape.setVisible(not manual)
         self._update_preview()
@@ -395,14 +320,12 @@ class CropResizePanel(BasePanel):
         if trim_size and self._grow_bleed.isChecked():
             trim_offset = tuple(field.value() * MM_TO_PT for field in self._trim_offsets)
         return PressBoxes(
-            bleed=self._bleed_insets.points(),
+            bleed=(0.0, 0.0, 0.0, 0.0),
             trim=self._trim_insets.points(),
-            placement=self._placement.currentData(),
-            offset=tuple(field.value() * MM_TO_PT for field in self._offset_fields),
+            placement="actual",
+            offset=(0.0, 0.0),
             marks=self._press_marks.isChecked(),
             trim_size=trim_size,
-            safety=self._safe_margin.value() * MM_TO_PT,
-            factors=tuple(field.value() / 100 for field in self._factors),
             trim_offset=trim_offset,
             crop_scale=self._crop_scale_mode())
 
@@ -489,19 +412,14 @@ class CropResizePanel(BasePanel):
         with QSignalBlocker(self._crop_scale):
             self._crop_scale.setCurrentIndex(0)
         self._crop_scale.setEnabled(False)
-        for editor in (self._crop_edges, self._bleed_insets, self._trim_insets):
+        for editor in (self._crop_edges, self._trim_insets):
             editor.link.setChecked(False)
             for field in editor.fields:
                 with QSignalBlocker(field):
                     field.setValue(0)
-        for field in self._offset_fields + self._trim_offsets:
+        for field in self._trim_offsets:
             field.setValue(0)
         self._grow_bleed.setChecked(False)
-        for field in self._factors:
-            field.setValue(100)
-        self._safe_margin.setValue(3)
-        self._placement.setCurrentIndex(0)
-        self.keep_ratio.setChecked(True)
         self._press_marks.setChecked(False)
         self.media.button.setChecked(True)
         self._trim_format_changed()
@@ -795,13 +713,13 @@ class CropResizePanel(BasePanel):
         try:
             press = self._press_settings().layout(
                 crop_w, crop_h, pw, ph, edges, origin=origin,
-                source_offset=source_offset)
+                source_offset=source_offset,
+                outer_sheet=(0.0, 0.0, media_w, media_h))
         except ValueError as exc:
-            self.bleed.size_label.setText("—")
             self.trim.size_label.setText("—")
             return None, str(exc)
-        for section, box in zip((self.bleed, self.trim), press[:2]):
-            section.set_size(box[2] - box[0], box[3] - box[1])
+        trim_box = press[1]
+        self.trim.set_size(trim_box[2] - trim_box[0], trim_box[3] - trim_box[1])
         fit = min(avail_w / media_w, avail_h / media_h)
         cs = self._pane.page_scale(fit, zoom)
         cw_px = max(1, int(media_w * cs))

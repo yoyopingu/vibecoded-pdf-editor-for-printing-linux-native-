@@ -319,23 +319,19 @@ Print to PDF continues to produce portrait or landscape sheets per source page.
 the three section headers match the outlines on the preview. Only selected
 cut marks print. The coloured guides stay on screen.
 
-1. In **MediaBox**, choose the stock or enter custom millimetres, or type a
-   percentage to scale the sheet relative to the source page. The percentage
-   readout follows mm and stock changes. The **Ränder** fields cut the
-   MediaBox from the source page (+ crops, − extends the paper). This is the
-   base size everything else is placed on.
-2. In **CropBox**, **Unchanged** (the default) leaves the sheet as it is,
-   **Same as MediaBox** uses the whole sheet as the crop area, and a fixed or
-   custom size centres a smaller crop inside the MediaBox. **Scale content**
-   decides how the page fills that area: **Scale proportionally** leaves white
-   bands where proportions differ, **Scale and crop** fills every edge and cuts
-   the overflow, and **Scale and stretch** distorts to fit exactly. Scaling is
-   off for **Unchanged**.
-3. In **Artwork and bleed**, choose how the artwork fits. Use **Fit inside
-   trim with a safe margin** for edge-to-edge text. This can leave white
-   space. **Fill BleedBox and crop** covers the bleed area and may cut away
-   content. **Custom scale** allows separate horizontal and vertical scales.
-4. In **Finished size**, select the size after cutting. For A4 with 3 mm
+1. In **Paper size / Sheet size**, choose the stock or enter custom
+   millimetres, or type a percentage to scale the sheet relative to the source
+   page. The percentage readout follows mm and stock changes. The **Ränder**
+   fields cut the sheet from the source page (+ crops, − extends the paper).
+   This is the base size everything else is placed on.
+2. In **BleedBox**, **Unchanged** (the default) leaves the area equal to the
+   sheet, **Same as sheet size** uses the whole sheet as the BleedBox area, and
+   a fixed or custom size centres a smaller BleedBox inside the sheet.
+   **Scale content** decides how the page fills that area: **Scale
+   proportionally** leaves white bands where proportions differ, **Scale and
+   crop** fills every edge and cuts the overflow, and **Scale and stretch**
+   distorts to fit exactly. Scaling is off for **Unchanged**.
+3. In **Finished size**, select the size after cutting. For A4 with 3 mm
    bleed, choose A4, enable **Add bleed to the finished size**, tick **All
    equal**, and enter 3 mm. The resulting BleedBox is 216 × 303 mm. Use
    larger stock to leave space for **Add crop marks**. The marks align with

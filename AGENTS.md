@@ -207,22 +207,23 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   tool preview, so Ctrl+0 / Ctrl+1 act on the visible N-Up or Crop/Scale sheet
   instead of the hidden viewer. `PreviewPane` in `tools/panels/_shared.py`
   owns fit and physical-size zoom for those sheets. Do not add a conflict.
-- Scale/Crop has no mouse drawing and no crop undo stack. MediaBox comes
-  first and is the outer base sheet: its section holds the standard/custom
-  size, synced percentage/readout and signed Ränder (+ cuts, − extends the
-  paper); editing Ränder drops the format preset. CropBox comes second and
-  has "Unverändert" (default, no scaling), "Wie MediaBox" (use the sheet as
-  the crop area) and the fixed/custom size selector, plus content scaling
-  modes (proportional fit, scale-and-crop, scale-and-stretch) applied when a
-  crop target is active. CropBox centred inside MediaBox can never exceed it.
-  BleedBox sits inside
-  CropBox, TrimBox inside BleedBox. Preview and export share the box,
-  placement and cut-mark geometry. Cut marks align with TrimBox and begin
-  outside BleedBox. Preflight measures declared bleed from BleedBox, excluding
-  the slug used for marks. Document box overlays are screen-only. Keep sheet
-  size, artwork placement and finished size in one layout. A fixed trim with
-  added bleed derives BleedBox outwards, so hidden sheet insets must not also
-  shrink it.
+- Scale/Crop has no mouse drawing and no crop undo stack. Its first section
+  is the outer base sheet and is labelled **Blattgröße / Sheet size** (the PDF
+  MediaBox): it holds the standard/custom size, synced percentage/readout and
+  signed Ränder (+ cuts, − extends the paper); editing Ränder drops the
+  format preset. The second section is labelled **BleedBox** and carries the
+  former CropBox controls: "Unverändert" (default, no scaling), "Wie
+  Blattgröße" (use the sheet as the BleedBox area) and the fixed/custom size
+  selector, plus content scaling modes (proportional fit, scale-and-crop,
+  scale-and-stretch) applied when a target is active. It is centred inside
+  the sheet and can never exceed it. The old separate BleedBox artwork/inset
+  section is gone; TrimBox sits inside the new BleedBox. Preview and export
+  share box, placement and cut-mark geometry. Cut marks align with TrimBox
+  and begin outside BleedBox; `PressBoxes.layout(..., outer_sheet=...)` lets
+  them use the slug between BleedBox and the outer MediaBox sheet. Preflight
+  measures declared bleed from BleedBox, excluding the slug used for marks.
+  Document box overlays are screen-only. A fixed trim with added bleed derives
+  BleedBox outwards, so hidden sheet insets must not also shrink it.
 - The viewer's rough-crop tool is the icon in `DocumentNavigation` (hidden in
   shared `PreviewPane`s). `PdfPageCanvas` turns the drag into fractions of the
   displayed page; `SinglePageView` asks whether to apply the crop to the

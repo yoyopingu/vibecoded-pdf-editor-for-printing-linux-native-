@@ -44,7 +44,7 @@ def resolve_boxes(pw, ph, media_margins, media_target, crop_target=None):
     if crop_target is not None and crop_target[0] == "size":
         cw, ch = crop_target[1]
         if cw > width + 0.001 or ch > height + 0.001:
-            raise ValueError(tr("Die CropBox passt nicht in die MediaBox."))
+            raise ValueError(tr("Die BleedBox passt nicht in die Blattgröße."))
         x, y = (width - cw) / 2, (height - ch) / 2
         crop = (x, y, x + cw, y + ch)
         origin = (x, y)
@@ -73,8 +73,12 @@ class PressBoxes:
                     or any(self.offset) or self.placement in ("safe", "custom", "fill"))
 
     def layout(self, width, height, source_width, source_height,
-               margins=(0, 0, 0, 0), origin=(0, 0), source_offset=None):
+               margins=(0, 0, 0, 0), origin=(0, 0), source_offset=None,
+               outer_sheet=None):
         sheet = (origin[0], origin[1], origin[0] + width, origin[1] + height)
+        # Marks may use the slug between the BleedBox and the sheet's outer
+        # edge (the MediaBox), while the artwork and trim stay in the box.
+        outer = outer_sheet or sheet
         bleed = _inset(sheet, self.bleed)
         trim = _inset(bleed, self.trim)
         if self.trim_offset is not None:
@@ -93,7 +97,7 @@ class PressBoxes:
         if (min(bleed[2] - bleed[0], bleed[3] - bleed[1]) < 1
                 or min(bleed[0] - sheet[0], bleed[1] - sheet[1],
                        sheet[2] - bleed[2], sheet[3] - bleed[3]) < -0.001):
-            raise ValueError(tr("Die BleedBox passt nicht in die CropBox."))
+            raise ValueError(tr("Die BleedBox liegt außerhalb der gewählten Fläche."))
         if (min(trim[2] - trim[0], trim[3] - trim[1]) < 1
                 or any(delta < -0.001 for delta in (
                     trim[0] - bleed[0], trim[1] - bleed[1],
@@ -155,8 +159,8 @@ class PressBoxes:
             # bleed. Shorten it on tight stock and retain a stroke-width inset.
             for tx, bx, sign in ((trim[0], bleed[0], -1), (trim[2], bleed[2], 1)):
                 for ty, by, vertical in ((trim[1], bleed[1], -1), (trim[3], bleed[3], 1)):
-                    x = _mark_span(bx, sheet[0], sheet[2], sign)
-                    y = _mark_span(by, sheet[1], sheet[3], vertical)
+                    x = _mark_span(bx, outer[0], outer[2], sign)
+                    y = _mark_span(by, outer[1], outer[3], vertical)
                     segments.extend(((x[0], ty, x[1], ty), (tx, y[0], tx, y[1])))
         return bleed, trim, matrix, segments
 
@@ -240,7 +244,8 @@ def write_press_boxes(src, out, positions, margins, media_target, crop_target, s
                 crop_width, crop_height = crop[2] - crop[0], crop[3] - crop[1]
                 bleed, trim, placement, marks = settings.layout(
                     crop_width, crop_height, pw, ph, edges, origin=origin,
-                    source_offset=source_offset)
+                    source_offset=source_offset,
+                    outer_sheet=(media[0], media[1], media[2], media[3]))
                 visible = _visible_box(page)
                 display = _display_matrix(visible, _inherited_rotate(page))
                 matrix = _mat_mul(display, placement)

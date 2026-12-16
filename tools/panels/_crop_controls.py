@@ -90,8 +90,12 @@ class Insets(QWidget):
 
 
 class BoxSection(QWidget):
-    """A keyboard-focusable header keeps the output measurements in view."""
-    def __init__(self, title, name):
+    """A keyboard-focusable header keeps the output measurements in view.
+
+    `name` selects the outline colour and PDF box family; `label` is the
+    visible tag when the tool calls that box something else.
+    """
+    def __init__(self, title, name, label=None):
         super().__init__()
         self.setObjectName("boxSection")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -101,7 +105,8 @@ class BoxSection(QWidget):
         self.button = QPushButton()
         self.button.setObjectName("boxHeader")
         self.button.setCheckable(True)
-        self.button.setAccessibleName(f"{title} · {name}")
+        display = label or name
+        self.button.setAccessibleName(f"{title} · {display}")
         self.button.setCursor(Qt.CursorShape.PointingHandCursor)
         header = QHBoxLayout(self.button)
         header.setContentsMargins(12, 6, 12, 6)
@@ -115,7 +120,7 @@ class BoxSection(QWidget):
         self.caption = QLabel(title)
         self.caption.setObjectName("boxTitle")
         heading.addWidget(self.caption)
-        self.tag = QLabel(name)
+        self.tag = QLabel(display)
         self.tag.setObjectName("boxName")
         heading.addWidget(self.tag)
         header.addLayout(heading)
