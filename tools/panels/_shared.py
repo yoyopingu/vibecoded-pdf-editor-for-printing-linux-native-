@@ -419,6 +419,11 @@ class PaperFormatSelector(QWidget):
         self.width_mm.setValue(width_mm)
         self.height_mm.setValue(height_mm)
 
+    def set_first_special(self, text):
+        """Relabel the automatic size when the same selector changes mode."""
+        self._before[0] = text
+        self.combo.setItemText(0, text)
+
     def reset(self):
         """Back to the first entry, without telling anyone."""
         self.combo.blockSignals(True)

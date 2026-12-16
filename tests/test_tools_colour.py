@@ -1084,10 +1084,10 @@ def test_the_greyscale_sidebar_opens_the_width_it_asks_for():
     both open at 400; this one was the odd one out, and the preview grid paid
     for it."""
     from tools.panels.grayscale import _SIDEBAR_W
-    from tools.panels.nup import NUpPanel
+    from tests.support import _nup_panel
     _open(FX["normal"])
     p = GrayscalePanel(); p.resize(1400, 800); p.show(); _app.processEvents()
-    nup = NUpPanel(); nup.resize(1400, 800); nup.show(); _app.processEvents()
+    nup = _nup_panel(); nup.resize(1400, 800); nup.show(); _app.processEvents()
     try:
         sidebar = p._tool_splitter.sizes()[0]
         assert sidebar == _SIDEBAR_W, f"sidebar opened at {sidebar}, not {_SIDEBAR_W}"

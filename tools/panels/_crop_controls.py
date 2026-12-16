@@ -1,4 +1,4 @@
-"""Editors shared by the three nested rectangles in Scale/Crop."""
+"""Option sections and measurement editors in Scale/Crop."""
 from PyQt6.QtCore import Qt, QSignalBlocker, pyqtSignal
 from PyQt6.QtWidgets import (QCheckBox, QDoubleSpinBox, QGridLayout, QHBoxLayout,
                              QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
@@ -92,8 +92,8 @@ class Insets(QWidget):
 class BoxSection(QWidget):
     """A keyboard-focusable header keeps the output measurements in view.
 
-    `name` selects the outline colour and PDF box family; `label` is the
-    visible tag when the tool calls that box something else.
+    `name` selects the outline colour for PDF boxes. A section without a
+    corresponding box can omit the colour stripe and secondary label.
     """
     def __init__(self, title, name, label=None):
         super().__init__()
@@ -106,21 +106,23 @@ class BoxSection(QWidget):
         self.button.setObjectName("boxHeader")
         self.button.setCheckable(True)
         display = label or name
-        self.button.setAccessibleName(f"{title} · {display}")
+        self.button.setAccessibleName(f"{title} · {display}" if display else title)
         self.button.setCursor(Qt.CursorShape.PointingHandCursor)
         header = QHBoxLayout(self.button)
         header.setContentsMargins(12, 6, 12, 6)
         header.setSpacing(9)
-        stripe = QLabel()
-        stripe.setFixedSize(4, 28)
-        stripe.setStyleSheet(f"background:{BOX_COLOURS[name]};border-radius:2px;")
-        header.addWidget(stripe)
+        if name:
+            stripe = QLabel()
+            stripe.setFixedSize(4, 28)
+            stripe.setStyleSheet(f"background:{BOX_COLOURS[name]};border-radius:2px;")
+            header.addWidget(stripe)
         heading = QVBoxLayout()
         heading.setSpacing(1)
         self.caption = QLabel(title)
         self.caption.setObjectName("boxTitle")
         heading.addWidget(self.caption)
-        self.tag = QLabel(display)
+        self.tag = QLabel(display or "")
+        self.tag.setVisible(bool(display))
         self.tag.setObjectName("boxName")
         heading.addWidget(self.tag)
         header.addLayout(heading)

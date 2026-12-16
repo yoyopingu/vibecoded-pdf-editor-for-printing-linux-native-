@@ -3,8 +3,8 @@ MainWindow: the nav sidebar, and what sits beside it.
 
 The single-page viewer stays on screen for every tool that is only a form.
 Those tools are a slim options column; the page next to it is the ordinary
-viewer, not a preview drawn for that tool. Four tools take the main area
-instead, because the picture they draw is not the source page: N-Up,
+viewer, not a preview drawn for that tool. Three tools take the main area
+instead, because the picture they draw is not the source page:
 Crop/Scale and Booklet show the sheet they are about to produce, and Graustufen shows
 which pages are already grey. A panel that owns that kind of picture builds
 a `_tool_splitter`. Everything else is the column.
@@ -22,7 +22,6 @@ from tools.panels.forms import FormsPanel
 from tools.panels.grayscale import GrayscalePanel
 from tools.panels.export_file import ExportFilePanel
 from tools.panels.impose import ImposePanel
-from tools.panels.nup import NUpPanel
 from tools.panels.ocr import OcrPanel
 from tools.panels.page_numbers import PageNumbersPanel
 from tools.panels.pdfx import PdfxPanel
@@ -33,10 +32,9 @@ from tools.shell.titlebar import NavBtn, TitleBar
 
 
 TOOLS = [
-    ("N-Up Layout",               NUpPanel),
+    ("Zuschneiden / Skalieren",   CropResizePanel),
     ("Broschüre / Ausschießen",   ImposePanel),
     ("Komprimieren",              CompressPanel),
-    ("Zuschneiden / Skalieren",   CropResizePanel),
     ("Seitenzahlen",              PageNumbersPanel),
     ("Datei exportieren",         ExportFilePanel),
     ("Graustufen",                GrayscalePanel),
@@ -189,7 +187,7 @@ class MainWindow(QMainWindow):
         self._stage = QStackedWidget()
         self._tool_column = QStackedWidget()
         self._tool_column.setObjectName("toolColumn")
-        # The same width N-Up, Crop/Scale and Graustufen open their column at
+        # The same width Crop/Scale and Graustufen open their column at
         # (splitter setSizes / _SIDEBAR_W). A box layout sits a widget on its
         # minimum when something else can take the spare width, so this is
         # fixed rather than a minimum: 340 clipped the fields.

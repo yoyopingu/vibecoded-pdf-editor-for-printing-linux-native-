@@ -381,6 +381,7 @@ def build_nup_pdf(src, pages, paper_pts, count, order, border, auto_rotate,
     from pikepdf import Pdf
     from tools.ghostscript import unlink
     from tools.panels._shared import _visible_size
+    from tools.jobs import null_progress
     from tools.panels.nup import _build_nup
 
     src_doc = Pdf.open(src)
@@ -426,7 +427,7 @@ def build_nup_pdf(src, pages, paper_pts, count, order, border, auto_rotate,
     src_pages = _nup_page_list(n_src, count, order)
     try:
         _build_nup(rotated, dest, src_pages, params, count,
-                   lambda _msg: None, border=bool(border))
+                   null_progress(), border=bool(border))
     finally:
         unlink(*work)
 

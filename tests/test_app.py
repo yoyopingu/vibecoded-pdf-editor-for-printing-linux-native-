@@ -5,7 +5,6 @@ import os, sys, time
 from tools.panels.compress import CompressPanel
 from tools.panels.crop_resize import CropResizePanel
 from tools.panels.grayscale import GrayscalePanel
-from tools.panels.nup import NUpPanel
 from tools.panels.impose import ImposePanel
 from tools.panels.page_numbers import PageNumbersPanel
 from tools.app_state import AppState
@@ -252,8 +251,11 @@ def test_dropdowns_show_all_their_options():
         # and the combos the tools actually use
         _app.setStyleSheet(MAIN.STYLE)
         _open(FX["normal"])
-        for panel_cls in (NUpPanel, CropResizePanel, PageNumbersPanel, CompressPanel):
+        for panel_cls in (CropResizePanel, PageNumbersPanel, CompressPanel):
             p = panel_cls(); p.resize(900, 600); p.show(); _app.processEvents()
+            if panel_cls is CropResizePanel:
+                p.nup.button.click()
+                p.nup_enabled.setChecked(True)
             for cb in p.findChildren(QComboBox):
                 if cb.count() < 2: continue
                 visible = _popup_fully_visible(cb)
@@ -304,7 +306,8 @@ def test_preview_canvas_follows_the_theme():
     old = _app.styleSheet()
     try:
         _open(FX["normal"])
-        p = NUpPanel(); p.resize(1000, 700); p.show()
+        p = CropResizePanel(); p.nup_enabled.setChecked(True)
+        p.resize(1000, 700); p.show()
         def corner():
             pm = p._preview.pixmap()
             if pm is None or pm.isNull():
@@ -316,9 +319,7 @@ def test_preview_canvas_follows_the_theme():
         seen = {}
         for theme in ("light", "dark"):
             MAIN.apply_theme_globally(theme)
-            # bottom-right: the sheet is drawn to (w-1, h-1), so the last row
-            # and column are the only backdrop the N-Up preview leaves showing.
-            assert _wait_for(lambda: corner() == _TV["card_bg"]), \
+            assert _wait_for(lambda: corner() == _TV["border"]), \
                 (theme, corner(), _TV["card_bg"])
             seen[theme] = corner()
         assert seen["light"] != seen["dark"], seen
@@ -696,10 +697,9 @@ def test_a_form_tool_keeps_the_page_on_screen():
     """Picking a tool used to replace the document with the form.
 
     Most tools are a few settings. The page they apply to is the ordinary
-    single-page viewer, and the settings are a column beside it. N-Up and
-    Crop/Scale still take the main area, because they draw the sheet they are
-    about to produce. Graustufen does too — its grid is the tool, and it is
-    left alone.
+    single-page viewer, and the settings are a column beside it. Crop/Scale
+    and its N-Up section draw the output sheet in the main area. Graustufen
+    uses that area for its grid.
 
     The page manager remembers which tool was open. That index is the nav
     index: a column tool is never the stage, so reading the stage would say
@@ -708,7 +708,6 @@ def test_a_form_tool_keeps_the_page_on_screen():
     from tools.panels.page_numbers import PageNumbersPanel
     from tools.panels.crop_resize import CropResizePanel
     from tools.panels.grayscale import GrayscalePanel
-    from tools.panels.nup import NUpPanel
 
     win = MAIN.MainWindow()
     try:
@@ -735,8 +734,7 @@ def test_a_form_tool_keeps_the_page_on_screen():
         assert tab._stack.currentWidget() is tab.single, "the tool hid the page"
         assert win._tool_column.isVisible()
         column = win._by_nav[pages]
-        # Same thickness as the columns that were already columns. N-Up asks
-        # its splitter for 400; this one used to open at 460.
+        # Match the split-view tools at 400 px. This column used to open at 460.
         assert column.width() == 400, column.width()
         assert win.viewer.width() > column.width(), (
             win.viewer.width(), column.width())
@@ -751,7 +749,7 @@ def test_a_form_tool_keeps_the_page_on_screen():
             btn.mapTo(column, btn.rect().bottomRight())), \
             "the run button is outside the column"
 
-        for cls in (NUpPanel, CropResizePanel, ImposePanel, GrayscalePanel):
+        for cls in (CropResizePanel, ImposePanel, GrayscalePanel):
             win._switch(at(cls))
             _app.processEvents()
             assert AppState.get().preview_overlay is None, \
@@ -762,6 +760,17 @@ def test_a_form_tool_keeps_the_page_on_screen():
             assert panel._tool_splitter is not None
             assert panel._tool_splitter.sizes()[0] == column.width(), (
                 cls.__name__, panel._tool_splitter.sizes()[0], column.width())
+
+        assert all(btn.text() != "N-Up Layout" for btn in win._btns)
+        win._switch(at(CropResizePanel))
+        combined = win._by_nav[at(CropResizePanel)]
+        pane = combined._pane
+        combined.nup.button.click()
+        combined.nup_enabled.click()
+        assert combined.nup_options.isVisible() and combined._pane is pane
+        assert win.viewer.active_tool_preview is pane
+        combined.nup_enabled.click()
+        assert not combined.nup_options.isVisible()
 
         # Back to the column, into the page manager, and out again.
         win._switch(pages)
@@ -803,17 +812,18 @@ def test_output_sheet_shortcuts_fit_and_show_physical_size():
         dpi = physical_dpi(win)
         assert dpi is not None
 
-        for cls in (NUpPanel, CropResizePanel, ImposePanel):
+        for cls, grid in ((CropResizePanel, True), (CropResizePanel, False), (ImposePanel, False)):
             index = next(i for i, panel in enumerate(win._by_nav)
                          if isinstance(panel, cls))
             win._switch(index)
             panel = win._by_nav[index]
             pane = panel._pane
+            if cls is CropResizePanel:
+                panel.nup_enabled.setChecked(grid)
             assert _wait_for(lambda: pane.label.pixmap() is not None)
-            if cls is NUpPanel:
-                pdf = panel.current_pdf()
-                _, pw, ph, _ = panel._page_dims(pdf)
-                sheet_w = panel._get_layout_params(pw, ph)[0]
+            if grid:
+                source_size = page_size_pt(FX["normal"], 0)
+                sheet_w = panel._nup_settings().sheet_size(*source_size)[0]
             elif cls is ImposePanel:
                 assert _wait_for(lambda: bool(panel._sizes))
                 sheet_w = max(panel._sizes, key=lambda wh: wh[0] * wh[1])[0] * 2

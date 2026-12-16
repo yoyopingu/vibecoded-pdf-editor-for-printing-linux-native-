@@ -45,10 +45,9 @@ Written in Python with PyQt6. The interface ships in German and English
 
 | Tool | What it does |
 | --- | --- |
-| N-Up Layout | several pages onto one sheet; crop marks follow the fitted page edges |
+| Zuschneiden / Skalieren | set stock, bleed, finished size and cut marks, with optional N-Up |
 | Broschüre / Ausschießen | booklet imposition with correct sheet order |
 | Komprimieren | Ghostscript-based size reduction, output validated |
-| Zuschneiden / Skalieren | set stock size, artwork placement, bleed, finished size and cut marks |
 | Seitenzahlen | page numbers |
 | Datei exportieren | save a copy of the open document as PDF, image, vector, Office, or text, with format-specific options |
 | Graustufen | greyscale conversion that refuses to damage a page |
@@ -254,8 +253,8 @@ and the settings, and touches no widget, which is what lets it be tested
 directly: it is the part that has to be right when the shop is billing for the
 output.
 
-**`tools/panels/` — the tools.** One module per sidebar entry — N-Up,
-imposition, compress, crop/scale, page numbers, image↔PDF, greyscale, forms,
+**`tools/panels/` — the tools.** One module per sidebar entry —
+booklet, compress, crop/scale, page numbers, export, greyscale, forms,
 OCR, preflight, PDF/X, colour profile — over shared helpers in `_shared.py`,
 `_verify.py`, `_colour.py`, `_cropmarks.py`, `_icc.py`, `_prepress.py` and
 `_imposition.py`.
@@ -343,6 +342,22 @@ With the default settings, exporting a copy keeps the original page boxes and
 editable forms. When you change the layout, printable form values and stamps
 on the processed pages become part of the artwork so they follow the same
 crop and scale.
+
+### Arrange multiple pages on one sheet
+
+Open **N-Up Layout** inside **Crop / Scale** and enable **Multiple pages per
+sheet**. Choose columns, rows, gaps and source order there. Use **Sheet size**
+for standard stock, custom millimetres, or automatic stock sized from the
+source page and grid. The same margins become the white space around the grid.
+
+The **BleedBox** contains the grid and **Scale content** controls how each page
+fits its cell. Choose proportional fit, fill and crop, stretch, or original
+size. **Finished size** sets the sheet's TrimBox. You can mark the whole sheet
+there and mark each placed piece in **N-Up Layout**. Leave room in the margins
+and gutters for piece marks. Preview navigation steps through the output sheets.
+If there is a Page Manager selection, the grid uses it in displayed order.
+**All PDF pages** includes the entire document, as does leaving the selection
+empty. The same Run button writes the assembled PDF.
 
 ### Crop with the mouse
 

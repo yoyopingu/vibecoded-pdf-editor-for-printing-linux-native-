@@ -127,21 +127,21 @@ def test_the_three_views_use_one_scrollbar():
 
 
 def test_tool_previews_share_the_document_scrollbar_and_status_strip():
-    from tools.panels.nup import NUpPanel
+    from tests.support import _nup_panel
     from tools.panels.crop_resize import CropResizePanel
     from tools.panels.grayscale import GrayscalePanel
 
-    panels = (NUpPanel(), CropResizePanel(), GrayscalePanel())
+    panels = (_nup_panel(), CropResizePanel(), GrayscalePanel())
     try:
         nup, crop, grey = panels
-        for panel, bar in ((nup, nup._sheet_bar), (crop, crop._page_bar)):
+        for panel, bar in ((nup, nup._page_bar), (crop, crop._page_bar)):
             assert isinstance(bar, SlimScrollBar), type(bar).__name__
             assert bar.width() == SLIM_W
             assert isinstance(panel._pane.navigation, DocumentNavigation)
             assert isinstance(panel._pane.status, PreviewStatusBar)
         nup._set_sheet_range(3)
         nup._pane.navigation.next.click()
-        assert nup._sheet_bar.value() == 1
+        assert nup._page_bar.value() == 1
         assert nup._pane.navigation.page.text() == "2"
         nup._pane.navigation.zoom_in.click()
         assert nup._pane.zoom > 1

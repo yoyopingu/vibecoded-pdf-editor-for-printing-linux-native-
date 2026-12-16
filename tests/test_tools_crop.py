@@ -803,7 +803,6 @@ def test_crop_format_can_be_landscape():
 def test_querformat_is_off_for_entries_that_are_not_a_sheet():
     """'Wie Vorlage' in Crop and 'Wie Quellseite × Raster' in N-Up are not paper,
     so there is nothing to turn and the box says so."""
-    from tools.panels.nup import NUpPanel
     from tools.i18n import tr
     c = CropResizePanel()
     c._media_format.set_format(tr("Wie Vorlage"))
@@ -811,11 +810,11 @@ def test_querformat_is_off_for_entries_that_are_not_a_sheet():
     c._media_format.set_format("A4  (210x297mm)")
     assert c._media_format.landscape.isEnabled()
 
-    n = NUpPanel()
-    n.out_fmt.set_format(n.AUTO_FORMAT)
-    assert not n.out_fmt.landscape.isEnabled()
-    n.out_fmt.set_format("A4  (210x297mm)")
-    assert n.out_fmt.landscape.isEnabled()
+    c.nup_enabled.setChecked(True)
+    c._media_format.set_format(tr("Wie Quellseite × Raster  (automatisch)"))
+    assert not c._media_format.landscape.isEnabled()
+    c._media_format.set_format("A4  (210x297mm)")
+    assert c._media_format.landscape.isEnabled()
 
 
 def test_a_format_is_effective_without_reading_page_geometry():

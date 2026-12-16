@@ -50,8 +50,7 @@ class PressBoxes:
         return bool(any(self.bleed) or any(self.trim) or self.trim_size or self.marks
                     or any(self.offset) or self.placement in ("safe", "custom", "fill"))
 
-    def on_sheet(self, width, height, source_width, source_height, margins, bleed_target):
-        """Fit the bleed area inside the sheet before laying out trim and ink."""
+    def bleed_frame(self, width, height, bleed_target):
         bw, bh = width, height
         if bleed_target is not None and bleed_target[0] == "size":
             bw, bh = bleed_target[1]
@@ -59,14 +58,16 @@ class PressBoxes:
                 raise ValueError(tr("Die BleedBox passt nicht in die Blattgröße."))
             # A standard size can differ from a source sheet by PDF rounding.
             bw, bh = min(bw, width), min(bh, height)
-        origin = ((width - bw) / 2, (height - bh) / 2)
+        return bw, bh, ((width - bw) / 2, (height - bh) / 2)
+
+    def on_sheet(self, width, height, source_width, source_height, margins, bleed_target):
+        """Fit the bleed area inside the sheet before laying out trim and ink."""
+        bw, bh, origin = self.bleed_frame(width, height, bleed_target)
         return self.layout(bw, bh, source_width, source_height, margins,
                            origin=origin, source_offset=(-margins[2], -margins[1]),
                            outer_sheet=(0.0, 0.0, width, height))
 
-    def layout(self, width, height, source_width, source_height,
-               margins=(0, 0, 0, 0), origin=(0, 0), source_offset=None,
-               outer_sheet=None):
+    def box_geometry(self, width, height, origin, outer_sheet=None):
         sheet = (origin[0], origin[1], origin[0] + width, origin[1] + height)
         # Marks may use the slug between the BleedBox and the sheet's outer
         # edge (the MediaBox), while the artwork and trim stay in the box.
@@ -101,6 +102,21 @@ class PressBoxes:
                     bleed[2] - trim[2], bleed[3] - trim[3]))):
             raise ValueError(tr("Die TrimBox passt nicht in die BleedBox."))
 
+        segments = []
+        if self.marks:
+            # Align to trim but put the entire stroke in the slug, outside
+            # bleed. Shorten it on tight stock and retain a stroke-width inset.
+            for tx, bx, sign in ((trim[0], bleed[0], -1), (trim[2], bleed[2], 1)):
+                for ty, by, vertical in ((trim[1], bleed[1], -1), (trim[3], bleed[3], 1)):
+                    x = _mark_span(bx, outer[0], outer[2], sign)
+                    y = _mark_span(by, outer[1], outer[3], vertical)
+                    segments.extend(((x[0], ty, x[1], ty), (tx, y[0], tx, y[1])))
+        return bleed, trim, segments
+
+    def layout(self, width, height, source_width, source_height,
+               margins=(0, 0, 0, 0), origin=(0, 0), source_offset=None,
+               outer_sheet=None):
+        bleed, trim, segments = self.box_geometry(width, height, origin, outer_sheet)
         frame = bleed
         if self.placement == "safe":
             # Keep even edge-to-edge artwork inside the finished cut. Offsets
@@ -120,8 +136,8 @@ class PressBoxes:
                 sx = sy = max(sx, sy)
             elif self.crop_scale == "fit":
                 sx = sy = min(sx, sy)
-            dx = sheet[0] + (width - source_width * sx) / 2 + self.offset[0]
-            dy = sheet[1] + (height - source_height * sy) / 2 - self.offset[1]
+            dx = origin[0] + (width - source_width * sx) / 2 + self.offset[0]
+            dy = origin[1] + (height - source_height * sy) / 2 - self.offset[1]
         else:
             sx = (frame[2] - frame[0]) / source_width
             sy = (frame[3] - frame[1]) / source_height
@@ -150,15 +166,6 @@ class PressBoxes:
                 or dy + sy * source_height <= bleed[1]):
             raise ValueError(tr("Das Motiv liegt außerhalb der BleedBox."))
 
-        segments = []
-        if self.marks:
-            # Align to trim but put the entire stroke in the slug, outside
-            # bleed. Shorten it on tight stock and retain a stroke-width inset.
-            for tx, bx, sign in ((trim[0], bleed[0], -1), (trim[2], bleed[2], 1)):
-                for ty, by, vertical in ((trim[1], bleed[1], -1), (trim[3], bleed[3], 1)):
-                    x = _mark_span(bx, outer[0], outer[2], sign)
-                    y = _mark_span(by, outer[1], outer[3], vertical)
-                    segments.extend(((x[0], ty, x[1], ty), (tx, y[0], tx, y[1])))
         return bleed, trim, matrix, segments
 
 

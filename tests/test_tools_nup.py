@@ -10,8 +10,8 @@ from tools.jobs import null_progress
 from tools.app_state import AppState
 import pypdfium2 as pdfium
 from tools.panels.impose import ImposePanel, _booklet_sides
-from tools.panels.nup import NUpPanel, _build_nup, _nup_sheet_count, _nup_sheet_pages
-from tests.support import FX, MM, _BK_GREY, _TMP, _app, _ink_margins, _nup, _open, _sync_async
+from tools.panels.nup import _build_nup, _nup_sheet_count, _nup_sheet_pages
+from tests.support import FX, MM, _BK_GREY, _TMP, _app, _ink_margins, _nup, _nup_panel, _open, _sync_async
 
 
 def _booklet_halves(path):
@@ -58,7 +58,7 @@ def _impose(path, open_first=True, **kw):
 def test_nup_source_modes():
     _open(FX["normal"])      # 5 pages
     def sheets(mode):
-        p = NUpPanel(); p.cols.setValue(2); p.rows.setValue(2); p.src_combo.setCurrentIndex(mode)
+        p = _nup_panel(); p.cols.setValue(2); p.rows.setValue(2); p.src_combo.setCurrentIndex(mode)
         out = os.path.join(_TMP, f"nup{mode}.pdf"); p.save_pdf = lambda *a, **k: out
         cap = {}; p.open_result = lambda path, t="": cap.update(p=path); _sync_async(p)
         p._run_action(); return len(PdfReader(cap["p"]).pages)
@@ -76,32 +76,32 @@ def test_nup_switches_source_modes_on_a_long_document():
         doc.showPage()
     doc.save()
     _open(source)
-    panel = NUpPanel()
+    panel = _nup_panel()
     try:
         panel.cols.setValue(2)
         panel.rows.setValue(2)
-        panel._page_image = lambda *_: None
+        panel._grid_image = lambda *_: None
         out = os.path.join(_TMP, "long-nup-output.pdf")
         panel.save_pdf = lambda *_: out
         panel.open_result = lambda *_: None
         _sync_async(panel)
         shown = []
-        with patch("tools.panels.nup.paint_page_number",
+        with patch("tools.panels.crop_resize.paint_page_number",
                    side_effect=lambda _p, _r, page: shown.append(page + 1)):
             for mode, sheets, first, last in (
                 (1, 513, [1, 1, 1, 1], [513, 513, 513, 513]),
                 (0, 129, [1, 2, 3, 4], [513]),
                 (2, 129, [1, 130, 259, 388], [129, 258, 387]),
             ):
-                panel._sheet_bar.setValue(0)
+                panel._page_bar.setValue(0)
                 panel.src_combo.setCurrentIndex(mode)
                 shown.clear()
                 panel._render_preview(400, 400, 1.0)
                 assert shown == first, (mode, shown)
-                assert panel._sheet_total == sheets
+                assert panel._page_bar.property("page_total") == sheets
 
                 shown.clear()
-                panel._sheet_bar.setValue(sheets - 1)
+                panel._page_bar.setValue(sheets - 1)
                 panel._render_preview(400, 400, 1.0)
                 assert shown == last, (mode, shown)
 
@@ -141,7 +141,7 @@ def test_nup_cut_stack_export_and_preview():
             writer.add_page(page)
         writer.write(source)
         _open(source)
-        p = NUpPanel()
+        p = _nup_panel()
         try:
             p.cols.setValue(2); p.rows.setValue(1)
             p.src_combo.setCurrentIndex(2)
@@ -156,15 +156,15 @@ def test_nup_cut_stack_export_and_preview():
                          sheet + sheets + 1 if sheet + sheets < count else "blank")
                         for sheet in range(sheets)]
             assert actual == expected, (count, actual, expected)
-            p._page_image = lambda *a: None
+            p._grid_image = lambda *a: None
             for sheet in range(sheets):
                 p._sheet_index = sheet
                 shown = []
-                with patch("tools.panels.nup.paint_page_number",
+                with patch("tools.panels.crop_resize.paint_page_number",
                            side_effect=lambda _p, _r, page: shown.append(page + 1)):
                     p._render_preview(400, 400, 1.0)
                 assert shown == [page for page in expected[sheet] if page != "blank"]
-                assert p._sheet_total == sheets
+                assert p._page_bar.property("page_total") == sheets
             AppState.get().current_page = count - 1
             assert p._sheet_index == (count - 1) % sheets
         finally:
@@ -174,7 +174,7 @@ def test_nup_cut_stack_export_and_preview():
 
 def test_nup_preview_differs_by_mode():
     _open(FX["normal"])
-    nup = NUpPanel(); nup.cols.setValue(2); nup.rows.setValue(2)
+    nup = _nup_panel(); nup.cols.setValue(2); nup.rows.setValue(2)
     nup.resize(900, 600); nup.show(); _app.processEvents()
     def h(mode):
         nup.src_combo.setCurrentIndex(mode)
@@ -191,28 +191,28 @@ def test_nup_preview_differs_by_mode():
 def test_nup_preview_navigates_output_sheets():
     """The sheet track previews every sheet the export will produce."""
     _open(FX["normal"])  # five pages, hence two 2x2 sheets
-    p = NUpPanel()
+    p = _nup_panel()
     p.cols.setValue(2); p.rows.setValue(2)
     shown = []
-    p._page_image = lambda _path, page, _width: shown.append(page) or None
+    p._grid_image = lambda source, *_: shown.append(source[1]) or None
 
     p._render_preview(400, 400, 1.0)
-    assert p._sheet_total == 2 and p._sheet_bar.maximum() == 1
+    assert p._page_bar.property("page_total") == 2 and p._page_bar.maximum() == 1
     assert set(shown) == {0, 1, 2, 3}
     shown.clear()
-    p._sheet_bar.setValue(1)
+    p._page_bar.setValue(1)
     p._render_preview(400, 400, 1.0)
     assert shown == [4] and p._sheet_index == 1
-    assert "2" in p._sheet_status.text()
+    assert "2" in p._page_status.text()
 
     p.src_combo.setCurrentIndex(1)
     p._render_preview(400, 400, 1.0)
-    assert p._sheet_total == 5 and p._sheet_bar.maximum() == 4
+    assert p._page_bar.property("page_total") == 5 and p._page_bar.maximum() == 4
     shown.clear()
-    p._sheet_bar.setValue(4)
+    p._page_bar.setValue(4)
     p._render_preview(400, 400, 1.0)
-    assert shown == [4]
-    p._step_sheet(-1)
+    assert shown == [4, 4, 4, 4]
+    p._step_preview_page(-1)
     assert p._sheet_index == 3
     AppState.get().current_page = 2
     assert p._sheet_index == 2, "source selection should locate its repeat sheet"
@@ -268,9 +268,9 @@ def test_nup_rejects_impossible_margins():
     """Margins wider than the sheet must be reported, not silently squeezed into
     a 1 pt slot in the corner."""
     _open(FX["framed"])
-    p = NUpPanel()
-    p.out_fmt.set_format("A4  (210x297mm)")
-    p.margin_l.setValue(120.0); p.margin_r.setValue(120.0)
+    p = _nup_panel()
+    p._media_format.set_format("A4  (210x297mm)")
+    p.cl2.setValue(120.0); p.cr.setValue(120.0)
     p.save_pdf = lambda *a, **k: os.path.join(_TMP, "never.pdf")
     _sync_async(p)
     try:
@@ -410,12 +410,12 @@ def test_nup_at_full_scale_does_not_resize_the_page():
     must come out 210×297 mm — the same test at the default setting would show
     them enlarged to fill their quarter."""
     _open(FX["normal"])
-    p = NUpPanel()
+    p = _nup_panel()
     p.cols.setValue(2); p.rows.setValue(2)
-    p.out_fmt.set_format("A2  (420x594mm)")
-    for w in (p.margin_t, p.margin_b, p.margin_l, p.margin_r): w.setValue(0.0)
+    p._media_format.set_format("A2  (420x594mm)")
+    for w in p._crop_edges.fields: w.setValue(0.0)
     p.gap_h.setValue(0.0); p.gap_v.setValue(0.0)
-    p.full_scale.setChecked(True)
+    p._crop_scale.setCurrentIndex(p._crop_scale.findData("actual"))
     out = os.path.join(_TMP, "nup_full_scale.pdf")
     p.save_pdf = lambda *a, **k: out
     cap = {}; p.open_result = lambda path, t="": cap.update(p=path); _sync_async(p)
@@ -426,12 +426,9 @@ def test_nup_at_full_scale_does_not_resize_the_page():
         # The placement matrix is `s 0 0 s tx ty cm`; at 100 % every s is 1.
         import pikepdf
         with pikepdf.open(cap["p"]) as pdf:
-            ops = b"".join(bytes(s.read_bytes()) for s in
-                           ([pdf.pages[0].obj["/Contents"]]
-                            if not isinstance(pdf.pages[0].obj["/Contents"], pikepdf.Array)
-                            else list(pdf.pages[0].obj["/Contents"])))
-        scales = [ln.split()[1] for ln in ops.decode("latin-1").splitlines()
-                  if ln.startswith("q ") and " cm " in ln]
+            scales = [float(operands[0]) for operands, operator
+                          in pikepdf.parse_content_stream(pdf.pages[0])
+                          if str(operator) == "cm"]
         assert scales and all(abs(float(s) - 1.0) < 1e-6 for s in scales), \
             f"pages were resized at 100 %: {scales}"
     finally:
@@ -443,12 +440,12 @@ def test_nup_at_full_scale_refuses_a_sheet_that_is_too_small():
     the size that would work — and the preview has to say the same thing rather
     than drawing something the run would refuse."""
     _open(FX["normal"])
-    p = NUpPanel()
+    p = _nup_panel()
     p.cols.setValue(2); p.rows.setValue(2)
-    p.out_fmt.set_format("A4  (210x297mm)")
-    for w in (p.margin_t, p.margin_b, p.margin_l, p.margin_r): w.setValue(0.0)
+    p._media_format.set_format("A4  (210x297mm)")
+    for w in p._crop_edges.fields: w.setValue(0.0)
     p.gap_h.setValue(0.0); p.gap_v.setValue(0.0)
-    p.full_scale.setChecked(True)
+    p._crop_scale.setCurrentIndex(p._crop_scale.findData("actual"))
     p.save_pdf = lambda *a, **k: os.path.join(_TMP, "never_full.pdf")
     _sync_async(p)
     try:
@@ -464,7 +461,7 @@ def test_nup_at_full_scale_refuses_a_sheet_that_is_too_small():
     assert info == msg, f"preview and run disagree:\n  run     {msg!r}\n  preview {info!r}"
 
     # …and the same job on a big enough sheet goes through, preview included.
-    p.out_fmt.set_format("A2  (420x594mm)")
+    p._media_format.set_format("A2  (420x594mm)")
     assert p._render_preview(400, 400, 1.0)[0] is not None, "A2 should be fine"
 
 
@@ -473,12 +470,11 @@ def test_nup_auto_format_is_never_rejected_at_full_scale():
     100 % it fits by construction. Slot and page arrive at the same number by
     two different routes, and a rounding difference must not reject the job."""
     _open(FX["normal"])
-    p = NUpPanel()
+    p = _nup_panel()
     p.cols.setValue(3); p.rows.setValue(2)
-    p.out_fmt.set_format(p.AUTO_FORMAT)
-    for w in (p.margin_t, p.margin_b, p.margin_l, p.margin_r): w.setValue(7.5)
+    for w in p._crop_edges.fields: w.setValue(7.5)
     p.gap_h.setValue(4.0); p.gap_v.setValue(4.0)
-    p.full_scale.setChecked(True)
+    p._crop_scale.setCurrentIndex(p._crop_scale.findData("actual"))
     out = os.path.join(_TMP, "nup_auto_full.pdf")
     p.save_pdf = lambda *a, **k: out
     cap = {}; p.open_result = lambda path, t="": cap.update(p=path); _sync_async(p)

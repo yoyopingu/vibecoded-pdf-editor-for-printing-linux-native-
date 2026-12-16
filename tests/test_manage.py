@@ -25,7 +25,6 @@ def test_rotation_reaches_the_tools():
     view, but either way its geometry has to include the page-manager turn."""
     from tools._base import ensure_view_snapshot
     from tools.panels.crop_resize import CropResizePanel
-    from tools.panels.nup import NUpPanel
     tab, panel = _manage(3, "rot_tools.pdf")
     st = AppState.get()
     w0, h0 = _pdfium_dims(st.current_pdf)
@@ -61,10 +60,13 @@ def test_rotation_reaches_the_tools():
     assert image is not None and image.width() > image.height(), \
         "crop preview drew the source page before its rotation"
 
-    nup = NUpPanel()
-    nup._render_preview(400, 500, 1.0)
-    assert nup._dims_cache[(flat, st.current_page)][1:3] == (w1, h1), \
+    crop.nup_enabled.setChecked(True)
+    displayed = []
+    crop._grid_image = lambda source, size, *_: displayed.append((source, size))
+    crop._render_preview(400, 500, 1.0)
+    assert ((st.current_pdf, 0, 90), (w1, h1)) in displayed, \
         "N-Up preview measured the unrotated file"
+
 
 
 def test_rotation_reaches_the_preview():

@@ -471,7 +471,7 @@ class GrayscalePanel(BasePanel):
         splitter.setSizes([_SIDEBAR_W, 10_000])
         outer.addWidget(splitter)
 
-        # Follow light/dark theme switches (see NUpPanel._apply_theme).
+        # Follow light/dark theme switches with the other split-view tools.
         _register_themed(self)
         self._apply_theme()
 

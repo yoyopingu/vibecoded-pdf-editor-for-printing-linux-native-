@@ -189,10 +189,11 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   adding a blank does not rebuild the document or invalidate existing rasters.
   Orientation selection reads displayed page geometry in an owned job.
 - A tool that is only a form is a slim options column beside the single-page
-  viewer (`BasePanel._setup`). It does not get its own preview pane. N-Up,
-  Crop/Scale and Broschüre show their output sheets, and Graustufen keeps its
-  own grid — those four build a `_tool_splitter` and take the main area. Do not
-  fold Graustufen into the column; that preview is the tool.
+  viewer (`BasePanel._setup`). It does not get its own preview pane.
+  Crop/Scale (including N-Up) and Broschüre show their output sheets, and
+  Graustufen keeps its own grid. Those three build a `_tool_splitter` and take
+  the main area. Do not fold Graustufen into the column; that preview is the
+  tool.
 - New widgets use `_TV` / `apply_theme_globally`. Check light and dark.
 - Language selection saves the next launch's preference and shows an information
   dialog. Keep the current session and its translation language intact; never
@@ -206,7 +207,7 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   sheet size launched with the previous value still in the field.
 - Thumbnail-grid shortcuts live in `tools/viewer/shortcuts.py`; global zoom
   routing is in `tools/viewer/panel.py`. `MainWindow._switch()` sets the active
-  tool preview, so Ctrl+0 / Ctrl+1 act on the visible N-Up or Crop/Scale sheet
+  tool preview, so Ctrl+0 / Ctrl+1 act on the visible Crop/Scale sheet
   instead of the hidden viewer. `PreviewPane` in `tools/panels/_shared.py`
   owns fit and physical-size zoom for those sheets. Do not add a conflict.
 - Scale/Crop has no mouse drawing and no crop undo stack. Its first section
@@ -244,11 +245,18 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   cancels the active crop before the global viewer key filter returns to
   single view.
 - Paper sizes come from `tools/paper.py`. No local size table.
-- N-Up crop marks follow each occupied page's placed visible rectangle after
+- N-Up is an optional section of Scale/Crop. The existing stock selector sets
+  the output sheet, the margins surround the grid inside BleedBox, and TrimBox
+  and sheet marks describe the whole sheet. Use the same placement control for
+  each grid cell, including the N-Up-only 100% option. Export and preview use
+  the same layout, and preview reads the visible PageModel sources directly
+  in an owned metadata job. The grid previews only the active output sheet.
+- N-Up piece marks follow each occupied page's placed visible rectangle after
   fitting/centering, using `_nup_page_rect` in preview and export. Grid cells
   can contain unused padding and must not determine trim edges. Read each
   visible source's dimensions in a batched owned job for mixed-size previews;
-  blank padding slots have no crop marks.
+  blank padding slots have no crop marks. Piece marks must stay clear of
+  neighbouring artwork and remain inside the sheet.
 - N-Up's single-sided cut-and-stack source mode puts consecutive page runs
   into slot piles in reading order (left to right, then top to bottom).
   Preview and export share `_nup_sheet_pages`; retain blank padding so uneven
@@ -379,8 +387,9 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   `/NeedAppearances`, and a naive page subset drops `/AcroForm`. Both used
   to print empty boxes.
 
-Sidebar **N-Up Layout** and **Broschüre / Ausschießen** stay. The dialog's
-imposition is print-time only.
+**N-Up Layout** lives in **Zuschneiden / Skalieren**, and **Broschüre /
+Ausschießen** has its own sidebar entry. The dialog's imposition is print-time
+only.
 
 ## Tests, the heap fault
 

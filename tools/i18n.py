@@ -1249,6 +1249,20 @@ _EN: dict[str, str] = {
     "Name:    {p0}\nTitel:   {p1}\nInfo:    {p2}": "Name:    {p0}\nTitle:   {p1}\nInfo:    {p2}",
     # Tool names, window controls, plugin subtitle (tr'd at use-site)
     "N-Up Layout": "N-Up Layout",
+    "Mehrere Seiten pro Blatt": "Multiple pages per sheet",
+    "Ohne Auswahl werden alle Seiten angeordnet.": "With no selection, all pages are arranged.",
+    "Reihenfolge der Quellseiten": "Source page order",
+    "Spalten": "Columns",
+    "Zeilen": "Rows",
+    "Horizontaler Abstand": "Horizontal gap",
+    "Vertikaler Abstand": "Vertical gap",
+    "Schnittmarken für das Blatt": "Add sheet crop marks",
+    "Schnittmarken je Motiv": "Add crop marks per piece",
+    "Ränder innerhalb der BleedBox, außerhalb des Rasters.":
+        "Margins inside the BleedBox and around the grid.",
+    "Skaliert die automatische Rastergröße.": "Scales the automatic grid sheet size.",
+    "Wie der Seiteninhalt in das Rasterfeld eingepasst wird.":
+        "How page content is fitted into its grid cell.",
     "Plugin-Manager": "Plugin Manager",
     "Minimieren": "Minimize",
     "Maximieren": "Maximize",

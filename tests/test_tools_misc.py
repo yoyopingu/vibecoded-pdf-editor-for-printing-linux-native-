@@ -17,7 +17,6 @@ from tools.panels.crop_resize import CropResizePanel
 from tools.panels.forms import FormsPanel
 from tools.panels.impose import ImposePanel
 from tools.panels.pdfx import PdfxPanel
-from tools.panels.nup import NUpPanel
 from tools.panels.page_numbers import PageNumbersPanel
 from tests.support import FX, _TMP, _app, _open, _pdfium_page_text, _sync_async
 
@@ -73,7 +72,7 @@ def test_run_async_base():
 
 def test_preview_visibility_guard():
     _open(FX["color"])
-    nup = NUpPanel(); nup.src_combo.setCurrentIndex(0)
+    nup = CropResizePanel(); nup.nup_enabled.setChecked(True)
     stack = QStackedWidget(); other = QStackedWidget()
     stack.addWidget(nup); stack.addWidget(other)
     stack.setCurrentWidget(other); stack.resize(900, 600); stack.show(); _app.processEvents()
@@ -393,13 +392,14 @@ def test_the_heavy_tools_hand_their_work_to_a_worker():
     from tools.panels.colour_profile import ColourProfilePanel
     from tools.panels.pdfx import PdfxPanel
     from tools.panels.impose import ImposePanel
-    from tools.panels.nup import NUpPanel
 
     _open(FX["color"])
     handed_off = []
     for cls in (CompressPanel, ColourProfilePanel, PdfxPanel,
-                ImposePanel, NUpPanel):
+                ImposePanel, CropResizePanel):
         p = cls()
+        if cls is CropResizePanel:
+            p.nup_enabled.setChecked(True)
         p.save_pdf = lambda *a, **k: os.path.join(_TMP, f"hand_{cls.__name__}.pdf")
         p.open_result = lambda *a, **k: None
         p.log.log = lambda *a, **k: None

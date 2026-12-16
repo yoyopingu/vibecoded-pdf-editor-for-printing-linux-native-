@@ -43,7 +43,7 @@ from tools.jobs import null_progress, cancel_owner
 from tools.app_state import AppState
 from tools.render.document_cache import PDFIUM_LOCK
 from tools.viewer.model import PageModel
-from tools.panels.nup import NUpPanel
+from tools.panels.crop_resize import CropResizePanel
 
 # Not used here, and not removable: the entry-point module pulls in
 # PyQt6.QtNetwork, and loading that extension module later — once the render
@@ -214,15 +214,22 @@ def _ink_margins(path, i=0, scale=4):
     return (l/scale/MM, (W-r)/scale/MM, (H-b)/scale/MM, t/scale/MM)
 
 
+def _nup_panel():
+    panel = CropResizePanel()
+    panel.nup_enabled.setChecked(True)
+    return panel
+
+
 def _nup(src, *, cols=1, rows=1, fmt="A4  (210x297mm)", margins=20.0,
          gaps=0.0, name="nup_c.pdf"):
     """Run the real N-Up panel over `src` and return the output path."""
     _open(src)
-    p = NUpPanel()
+    p = _nup_panel()
     p.cols.setValue(cols); p.rows.setValue(rows)
     # None means the sheet is sized from the source page and the grid.
-    p.out_fmt.set_format(p.AUTO_FORMAT if fmt is None else fmt)
-    for w in (p.margin_t, p.margin_b, p.margin_l, p.margin_r): w.setValue(margins)
+    if fmt is not None:
+        p._media_format.set_format(fmt)
+    for w in p._crop_edges.fields: w.setValue(margins)
     p.gap_h.setValue(gaps); p.gap_v.setValue(gaps)
     out = os.path.join(_TMP, name); p.save_pdf = lambda *a, **k: out
     cap = {}; p.open_result = lambda path, t="": cap.update(p=path); _sync_async(p)
