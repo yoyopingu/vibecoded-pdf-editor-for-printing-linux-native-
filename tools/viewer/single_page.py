@@ -18,11 +18,13 @@ goes looking.
 """
 import logging
 import math
+import os
+import weakref
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-                             QApplication,
-                             QSizePolicy)
+                             QApplication, QCheckBox, QDialog, QLabel,
+                             QPushButton, QSizePolicy)
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QRect, QEvent
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtGui import QPixmap, QUndoCommand, QUndoStack
 from PyQt6 import sip
 from tools.colorspace import (cached_page_colorspaces, describe,
                               document_revision, page_colorspaces,
@@ -52,6 +54,56 @@ from tools.theme import _TV, _register_themed
 # question of what is useful.
 MAX_ZOOM = 40.0
 MIN_ZOOM = 0.1
+
+
+class _QuickCropDialog(QDialog):
+    """Ask whether the drawn crop applies only to this page or all pages."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Grob zuschneiden"))
+        self.setModal(True)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(tr("Zuschnitt anwenden?")))
+        self.all_pages = QCheckBox(tr("Auf alle Seiten anwenden"))
+        layout.addWidget(self.all_pages)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        self.cancel_btn = QPushButton(tr("Abbrechen"))
+        self.ok_btn = QPushButton(tr("Ausführen"))
+        self.ok_btn.setDefault(True)
+        self.cancel_btn.clicked.connect(self.reject)
+        self.ok_btn.clicked.connect(self.accept)
+        buttons.addWidget(self.cancel_btn)
+        buttons.addWidget(self.ok_btn)
+        layout.addLayout(buttons)
+
+
+class _QuickCropCommand(QUndoCommand):
+    def __init__(self, view, model, before, after):
+        super().__init__(tr("Grob zuschneiden"))
+        self._view = weakref.ref(view)
+        self._model = model
+        self._before = before
+        self._after = after
+
+    def _apply(self, mapping):
+        for uid, value in mapping.items():
+            if value is None:
+                self._model.foreign_src.pop(uid, None)
+            else:
+                self._model.foreign_src[uid] = value
+        view = self._view()
+        if view is not None and not sip.isdeleted(view):
+            view.refresh()
+
+    def undo(self):
+        self._apply(self._before)
+
+    def redo(self):
+        self._apply(self._after)
+        if any(value is not None for value in self._after.values()):
+            AppState.get().status_message.emit(tr("Seite grob zugeschnitten."))
 
 
 class SinglePageView(QWidget):
@@ -131,6 +183,7 @@ class SinglePageView(QWidget):
         # 20 mm into the sheet through a zoom, a scroll and a page turn.
         self._guides: dict = {}
         self._rulers_on = False
+        self._quick_crop_undo = QUndoStack(self)
         self._setup()
         AppState.get().page_boxes_changed.connect(self._set_page_boxes_visible)
         _register_themed(self)
@@ -1042,6 +1095,7 @@ class SinglePageView(QWidget):
 
     def load(self, pdf_path, model):
         self._clear_page_boxes()
+        self._quick_crop_undo.clear()
         # Cancel any in-flight pre-render tasks from previous file
         for t in self._prerender_tasks:
             t.cancel()
@@ -1619,24 +1673,44 @@ class SinglePageView(QWidget):
         if self._crop_btn.isChecked():
             self._crop_btn.setChecked(False)
 
+    def _ask_quick_crop_scope(self):
+        dlg = _QuickCropDialog(self)
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return None
+            return dlg.all_pages.isChecked()
+        finally:
+            dlg.deleteLater()
+
     def _apply_quick_crop(self, fx0, fy0, fx1, fy1):
         self._crop_btn.setChecked(False)
         if not self.model or not self.pdf_path:
             return
         if not (0 <= self._current < len(self.model.order)):
             return
-        uid = self.model.order[self._current]
-        src_path, orig = self.model.page_source(uid, self.pdf_path)
-        rot = self.model.get_rotation(uid)
+        apply_all = self._ask_quick_crop_scope()
+        if apply_all is None:
+            return
+        uids = (list(self.model.order) if apply_all
+                else [self.model.order[self._current]])
+        before = {uid: self.model.foreign_src.get(uid) for uid in uids}
+        after = {}
+        created = []
         try:
-            dest = crop_page_file(src_path, orig, rot, (fx0, fy0, fx1, fy1))
+            for uid in uids:
+                src_path, orig = self.model.page_source(uid, self.pdf_path)
+                rot = self.model.get_rotation(uid)
+                dest = crop_page_file(src_path, orig, rot, (fx0, fy0, fx1, fy1))
+                created.append(dest)
+                after[uid] = (dest, 0)
         except Exception as exc:
+            for path in created:
+                try: os.unlink(path)
+                except OSError: pass
             AppState.get().status_message.emit(
                 tr("Zuschneiden fehlgeschlagen: {p0}").format(p0=exc))
             return
-        self.model.foreign_src[uid] = (dest, 0)
-        AppState.get().status_message.emit(tr("Seite grob zugeschnitten."))
-        self.refresh()
+        self._quick_crop_undo.push(_QuickCropCommand(self, self.model, before, after))
 
     def next_page(self):
         self._cancel_quick_crop()
@@ -1701,6 +1775,15 @@ class SinglePageView(QWidget):
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
 
         if ctrl:
+            # ── Quick-crop undo (Ctrl+Z / Ctrl+Y) ───────────────────────────
+            if k == Qt.Key.Key_Z and not shift:
+                if self._quick_crop_undo.canUndo():
+                    self._quick_crop_undo.undo()
+                return
+            if k == Qt.Key.Key_Y or (k == Qt.Key.Key_Z and shift):
+                if self._quick_crop_undo.canRedo():
+                    self._quick_crop_undo.redo()
+                return
             # ── Zoom (Acrobat: Ctrl++/Ctrl+-, Ctrl+0=fit, Ctrl+1=100%) ──────
             if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
                 self._zoom_in(); return

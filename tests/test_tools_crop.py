@@ -570,6 +570,37 @@ def test_cropbox_content_scaling_modes():
         _dispose(panel)
 
 
+def test_cropbox_unchanged_default_and_same_as_mediabox_scaling():
+    from tools.i18n import tr
+    _open(FX["framed"])
+    panel = CropResizePanel()
+    try:
+        assert panel._crop_format.current_text() == tr("Unverändert")
+        assert panel._crop_target is None
+        assert not panel._crop_scale.isEnabled()
+        panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._media_format.set_custom_size(210, 150)
+
+        # Same as MediaBox scales the content into the sheet using the chosen
+        # mode. The source is framed edge to edge on a different aspect ratio.
+        panel._crop_format.set_format(tr("Wie MediaBox"))
+        assert panel._crop_target == ("media", None)
+        assert panel._crop_scale.isEnabled()
+        results = {}
+        for mode in ("fit", "cut", "stretch"):
+            panel._crop_scale.setCurrentIndex(panel._crop_scale.findData(mode))
+            out = os.path.join(_TMP, f"crop_same_media_{mode}.pdf")
+            panel.save_pdf = lambda *a, out=out, **k: out
+            _sync_async(panel)
+            panel._run_action()
+            results[mode] = _ink_margins(out)
+        assert results["fit"][0] > 5 and results["fit"][1] > 5, results["fit"]
+        assert results["cut"][0] < 1 and results["cut"][1] < 1, results["cut"]
+        assert all(v < 1 for v in results["stretch"]), results["stretch"]
+    finally:
+        _dispose(panel)
+
+
 def test_crop_rejects_over_trim():
     """Trimming away more than the page must be reported, not clamped to a 1 pt
     page with the content dumped somewhere off it."""

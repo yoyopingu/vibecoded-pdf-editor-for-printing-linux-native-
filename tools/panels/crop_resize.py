@@ -200,7 +200,7 @@ class CropResizePanel(BasePanel):
         self._safe_row.hide()
 
     def _build_sheet_controls(self):
-        self._crop_format = PaperFormatSelector(before=[tr("Wie MediaBox")])
+        self._crop_format = PaperFormatSelector(before=[tr("Unverändert"), tr("Wie MediaBox")])
         self.sheet.form.addWidget(self._crop_format)
         self._crop_scale = QComboBox()
         self._crop_scale.setAccessibleName(tr("Inhalt skalieren"))
@@ -322,10 +322,18 @@ class CropResizePanel(BasePanel):
 
     def _crop_format_changed(self):
         """React to fixed/custom CropBox size choices."""
+        special = self._crop_format.special()
         size = self._crop_format.target_size_pt()
-        self._crop_target = ("size", size) if size is not None else None
+        if special == tr("Wie MediaBox"):
+            # The MediaBox itself is the crop area; the content scaling mode
+            # decides how the page is fitted into it.
+            self._crop_target = ("media", None)
+        elif size is not None:
+            self._crop_target = ("size", size)
+        else:
+            self._crop_target = None
         self._crop_format.landscape.setVisible(size is not None)
-        self._crop_scale.setEnabled(size is not None)
+        self._crop_scale.setEnabled(self._crop_target is not None)
         self._update_preview()
 
     def _crop_scale_mode(self):

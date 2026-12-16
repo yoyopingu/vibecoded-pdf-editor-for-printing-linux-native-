@@ -324,11 +324,13 @@ cut marks print. The coloured guides stay on screen.
    readout follows mm and stock changes. The **Ränder** fields cut the
    MediaBox from the source page (+ crops, − extends the paper). This is the
    base size everything else is placed on.
-2. In **CropBox**, choose a fixed or custom size to centre a smaller crop
-   inside the MediaBox. **Scale content** decides how the page fills that
-   crop: **Scale proportionally** leaves white bands where proportions differ,
-   **Scale and crop** fills every edge and cuts the overflow, and **Scale and
-   stretch** distorts to fit exactly.
+2. In **CropBox**, **Unchanged** (the default) leaves the sheet as it is,
+   **Same as MediaBox** uses the whole sheet as the crop area, and a fixed or
+   custom size centres a smaller crop inside the MediaBox. **Scale content**
+   decides how the page fills that area: **Scale proportionally** leaves white
+   bands where proportions differ, **Scale and crop** fills every edge and cuts
+   the overflow, and **Scale and stretch** distorts to fit exactly. Scaling is
+   off for **Unchanged**.
 3. In **Artwork and bleed**, choose how the artwork fits. Use **Fit inside
    trim with a safe margin** for edge-to-edge text. This can leave white
    space. **Fill BleedBox and crop** covers the bleed area and may cut away
@@ -346,9 +348,11 @@ processed pages.
 ### Crop with the mouse
 
 In the single-page viewer, click the crop icon in the navigation rail and drag
-a rectangle over the page. It cuts the displayed page roughly to that
-rectangle and refreshes the view; press **Esc** to leave the mode or cancel a
-drag. Saving the document keeps the rough crop. For precise crop margins use
+a rectangle over the page. Releasing it asks whether the crop should apply to
+the current page or **all pages**, with **Run** and **Cancel**. It cuts the
+page roughly to that rectangle and refreshes the view; press **Esc** to leave
+the mode or cancel a drag, and **Ctrl+Z** in the viewer undoes the crop.
+Saving the document keeps the rough crop. For precise crop margins use
 **Crop / Scale** instead.
 
 ### Save and convert

@@ -211,9 +211,11 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   first and is the outer base sheet: its section holds the standard/custom
   size, synced percentage/readout and signed Ränder (+ cuts, − extends the
   paper); editing Ränder drops the format preset. CropBox comes second and
-  has the fixed/custom size selector plus content scaling modes (proportional
-  fit, scale-and-crop, scale-and-stretch) applied when a crop size is chosen.
-  CropBox centred inside MediaBox can never exceed it. BleedBox sits inside
+  has "Unverändert" (default, no scaling), "Wie MediaBox" (use the sheet as
+  the crop area) and the fixed/custom size selector, plus content scaling
+  modes (proportional fit, scale-and-crop, scale-and-stretch) applied when a
+  crop target is active. CropBox centred inside MediaBox can never exceed it.
+  BleedBox sits inside
   CropBox, TrimBox inside BleedBox. Preview and export share the box,
   placement and cut-mark geometry. Cut marks align with TrimBox and begin
   outside BleedBox. Preflight measures declared bleed from BleedBox, excluding
@@ -223,10 +225,13 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   shrink it.
 - The viewer's rough-crop tool is the icon in `DocumentNavigation` (hidden in
   shared `PreviewPane`s). `PdfPageCanvas` turns the drag into fractions of the
-  displayed page; `SinglePageView` writes a one-page temp PDF with the cut
-  CropBox via `pagebox.crop_page_file` and points `model.foreign_src` at it, so
-  rendering, saving and printing all see the cut page. Escape cancels the
-  active crop before the global viewer key filter returns to single view.
+  displayed page; `SinglePageView` asks whether to apply the crop to the
+  current page or all pages, writes a one-page temp PDF with the cut CropBox
+  via `pagebox.crop_page_file` and points `model.foreign_src` at it, so
+  rendering, saving and printing all see the cut page. Each application is one
+  `QUndoCommand` on the viewer's stack, reversible with Ctrl+Z/Ctrl+Y. Escape
+  cancels the active crop before the global viewer key filter returns to
+  single view.
 - Paper sizes come from `tools/paper.py`. No local size table.
 - N-Up crop marks follow each occupied page's placed visible rectangle after
   fitting/centering, using `_nup_page_rect` in preview and export. Grid cells

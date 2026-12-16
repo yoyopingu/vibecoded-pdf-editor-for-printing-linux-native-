@@ -42,6 +42,7 @@ _EN: dict[str, str] = {
     "PDF-Seitenrahmen in der Dokumentansicht anzeigen": "Show PDF page boxes in the document view",
     "Beschnitt": "Crop",
     "Papierformat": "Paper size",
+    "Unverändert": "Unchanged",
     "Wie MediaBox": "Same as MediaBox",
     "+ schneidet ab, − erweitert das Papier.":
         "+ crops, − extends the paper.",
@@ -57,6 +58,9 @@ _EN: dict[str, str] = {
         "Scales the MediaBox relative to the original page.",
     "Das Medienformat ist zu klein.": "The media size is too small.",
     "Grob zuschneiden": "Quick crop",
+    "Zuschnitt anwenden?": "Apply this crop?",
+    "Auf alle Seiten anwenden": "Apply to all pages",
+    "Ausführen": "Run",
     "Grob zuschneiden — Rechteck aufziehen, Esc bricht ab":
         "Quick crop — drag a rectangle, Esc cancels",
     "Der Ausschnitt ist zu klein.": "The crop area is too small.",

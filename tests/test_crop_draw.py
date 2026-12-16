@@ -36,8 +36,11 @@ def test_quick_crop_icon_cuts_the_current_page_and_saves_it():
                          pos=_point(sheet, .2, .2))
         QTest.mouseMove(sv._view, _point(sheet, .8, .8))
         assert sv._view._crop_start is not None
+        asked = []
+        sv._ask_quick_crop_scope = lambda: asked.append(True) or False
         QTest.mouseRelease(sv._view, Qt.MouseButton.LeftButton,
                            pos=_point(sheet, .8, .8))
+        assert asked == [True]
         assert not sv._navigation.crop.isChecked()
         assert uid in model.foreign_src
         temp, orig = model.foreign_src[uid]
@@ -58,6 +61,60 @@ def test_quick_crop_icon_cuts_the_current_page_and_saves_it():
         src.close()
         assert abs(w - sw * .6) < max(5, sw * .03)
         assert abs(h - sh * .6) < max(5, sh * .03)
+
+        # Ctrl+Z in the viewer reverses the quick crop.
+        sv._view.setFocus()
+        _app.processEvents()
+        QTest.keyClick(sv._view, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        assert uid not in model.foreign_src
+        assert sv._quick_crop_undo.canRedo()
+        QTest.keyClick(sv._view, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+        assert uid in model.foreign_src
+        _settle(vp, lambda: sv._render_task is None
+                and not getattr(sv, "_showing_provisional", False))
+    finally:
+        _close(vp)
+
+
+def test_quick_crop_dialog_cancels_and_applies_to_all_pages():
+    from tools.viewer.single_page import _QuickCropDialog
+    dlg = _QuickCropDialog()
+    try:
+        assert not dlg.all_pages.isChecked()
+        assert dlg.ok_btn.text() and dlg.cancel_btn.text()
+    finally:
+        dlg.deleteLater()
+        _app.processEvents()
+
+    vp, sv = _open_single_view(FX["normal"])
+    try:
+        tab = vp.tabs.currentWidget()
+        model = tab.model
+        uids = list(model.order)
+        sheet = sv._view._sheet_rect()
+        sv._navigation.crop.setChecked(True)
+        sv._ask_quick_crop_scope = lambda: None          # Cancel
+        QTest.mousePress(sv._view, Qt.MouseButton.LeftButton,
+                         pos=_point(sheet, .2, .2))
+        QTest.mouseMove(sv._view, _point(sheet, .8, .8))
+        QTest.mouseRelease(sv._view, Qt.MouseButton.LeftButton,
+                           pos=_point(sheet, .8, .8))
+        assert not any(uid in model.foreign_src for uid in uids)
+
+        sv._navigation.crop.setChecked(True)
+        sv._ask_quick_crop_scope = lambda: True          # all pages
+        QTest.mousePress(sv._view, Qt.MouseButton.LeftButton,
+                         pos=_point(sheet, .2, .2))
+        QTest.mouseMove(sv._view, _point(sheet, .8, .8))
+        QTest.mouseRelease(sv._view, Qt.MouseButton.LeftButton,
+                           pos=_point(sheet, .8, .8))
+        assert all(uid in model.foreign_src for uid in uids)
+
+        # One undo step reverts every page of the batch.
+        sv._view.setFocus()
+        _app.processEvents()
+        QTest.keyClick(sv._view, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        assert not any(uid in model.foreign_src for uid in uids)
         _settle(vp, lambda: sv._render_task is None
                 and not getattr(sv, "_showing_provisional", False))
     finally:

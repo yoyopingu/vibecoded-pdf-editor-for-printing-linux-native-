@@ -19,9 +19,11 @@ def resolve_boxes(pw, ph, media_margins, media_target, crop_target=None):
     minus the signed (top, bottom, left, right) Ränder; a target is
     ("percent", factor) of the source or ("size", (w, h)) absolute, and its
     centred margins are derived from the source page. CropBox sits inside
-    MediaBox: a crop target ("size", (w, h)) centres that area, otherwise
-    CropBox equals MediaBox. Returns
-    (media_box, crop_box, origin, resolved_media_margins, source_offset).
+    MediaBox: a crop target ("size", (w, h)) centres that area, ("media", None)
+    uses the MediaBox itself as the crop area so content scaling fills the
+    sheet, and no target leaves the CropBox equal to MediaBox unscaled.
+    Returns (media_box, crop_box, origin, resolved_media_margins,
+    source_offset).
     """
     top, bottom, left, right = media_margins
     if media_target is None:
@@ -39,7 +41,7 @@ def resolve_boxes(pw, ph, media_margins, media_target, crop_target=None):
         raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
     media = (0.0, 0.0, width, height)
     source_offset = (-left, -bottom)
-    if crop_target is not None:
+    if crop_target is not None and crop_target[0] == "size":
         cw, ch = crop_target[1]
         if cw > width + 0.001 or ch > height + 0.001:
             raise ValueError(tr("Die CropBox passt nicht in die MediaBox."))
