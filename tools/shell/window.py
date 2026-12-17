@@ -187,6 +187,7 @@ class MainWindow(QMainWindow):
         self._tool_column.hide()
 
         self.viewer = PageViewerPanel()
+        self.viewer.open_requested.connect(self._open_dialog)
         outer.addWidget(self.viewer, 1)
         document_area = QWidget()
         document_row = QHBoxLayout(document_area)

@@ -860,6 +860,60 @@ def test_full_width_workspace_toolbar_switches_views():
         _app.processEvents()
 
 
+def test_document_tab_plus_opens_files_and_follows_the_first_tab():
+    from unittest.mock import patch
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QFileDialog
+    from tools.theme import shell_colours
+
+    win = MAIN.MainWindow()
+    try:
+        win.show()
+        tabs = win.viewer.tabs
+        bar = tabs.tabBar()
+        plus = tabs._open_button
+        strip = bar.parentWidget()
+        _app.processEvents()
+        assert plus.isVisible() and plus.property("emptyStrip")
+        for theme in ("light", "dark"):
+            MAIN.apply_theme_globally(theme)
+            _app.processEvents()
+            accent = QColor(shell_colours(theme)["ACC_PRESSED"])
+            assert plus.grab().toImage().pixelColor(5, 7) == accent
+
+        with patch.object(QFileDialog, "getOpenFileName", side_effect=[
+                (FX["normal"], ""), (FX["single"], ""), ("", "")]) as dialog:
+            plus.click()
+            _app.processEvents()
+            assert tabs.count() == 1 and not plus.property("emptyStrip")
+            assert plus.x() > bar.x() + bar.tabRect(0).center().x()
+            assert plus.grab().toImage().pixelColor(5, 7) != accent
+            first_width = bar.tabRect(0).width()
+
+            plus.click()
+            _app.processEvents()
+            assert tabs.count() == 2
+            assert plus.geometry().right() < bar.x() + bar.tabRect(1).left()
+            first = tabs.widget(0)
+            bar.moveTab(0, 1)
+            _app.processEvents()
+            assert tabs.widget(1) is first
+            assert bar.tabRect(0).width() == first_width > bar.tabRect(1).width()
+            assert plus.geometry().right() < bar.x() + bar.tabRect(1).left()
+            plus.click()
+            assert dialog.call_count == 3 and tabs.count() == 2
+
+        bar.tabCloseRequested.emit(1)
+        bar.tabCloseRequested.emit(0)
+        _app.processEvents()
+        assert plus.isVisible() and plus.property("emptyStrip")
+        assert plus.x() < strip.width() // 2
+    finally:
+        win.close()
+        win.deleteLater()
+        _app.processEvents()
+
+
 def test_document_tabs_stay_in_place_and_switch_documents_inside_a_tool():
     from tools.panels.crop_resize import CropResizePanel
 

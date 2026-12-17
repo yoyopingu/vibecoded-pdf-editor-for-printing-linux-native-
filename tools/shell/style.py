@@ -396,6 +396,18 @@ QWidget#documentTabStrip {{
     background: {_TAB_B};
     border-bottom: 1px solid {_LINE};
 }}
+QPushButton#documentTabOpen {{
+    background: transparent; color: {_TEXT};
+    border: 1px solid transparent; border-radius: 5px;
+    padding: 0; font-size: 19px;
+}}
+QPushButton#documentTabOpen:hover {{ background: {_HOVER}; }}
+QPushButton#documentTabOpen:pressed {{ background: {_SEL}; }}
+QPushButton#documentTabOpen[emptyStrip="true"] {{
+    background: {_ACC_PRS}; color: {_ON_ACC};
+}}
+QPushButton#documentTabOpen[emptyStrip="true"]:hover {{ background: {_ACC}; }}
+QPushButton#documentTabOpen:focus {{ border-color: {_TEXT}; }}
 QStackedWidget#documentPages {{ background: {_TAB_P}; }}
 QTabBar {{
     background: {_TAB_B};
@@ -420,6 +432,10 @@ QTabBar#documentTabBar::tab {{
     margin: 3px 2px 2px; padding: 4px 9px;
     background: transparent; border: 1px solid transparent;
     border-radius: 6px; font-weight: 500;
+}}
+/* The open button sits in the first tab's trailing margin. */
+QTabBar#documentTabBar::tab:first, QTabBar#documentTabBar::tab:only-one {{
+    margin-right: 34px;
 }}
 QTabBar#documentTabBar::tab:hover:!selected {{
     background: {_LHOV}; color: {_TEXT};

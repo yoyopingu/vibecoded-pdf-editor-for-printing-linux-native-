@@ -184,6 +184,7 @@ class PageViewerPanel(QWidget):
     tab_opened = pyqtSignal()  # neuer Tab geöffnet
     tabs_changed = pyqtSignal()  # Tab hinzugefügt/entfernt
     layout_requested = pyqtSignal()
+    open_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -354,6 +355,7 @@ class PageViewerPanel(QWidget):
 
         self.tabs = DocumentTabs()
         bar = self.tabs.tabBar()
+        self.tabs.openRequested.connect(self.open_requested)
         self.tabs.tabCloseRequested.connect(self._close_tab)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         # Cards already drag for reordering. The bar is a second, explicit drop
