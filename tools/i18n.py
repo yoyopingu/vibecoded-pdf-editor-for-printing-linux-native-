@@ -902,6 +902,7 @@ _EN: dict[str, str] = {
     "Diese PDF ist passwortgeschützt.\nBitte zuerst entsperren (Passwort entfernen), dann erneut öffnen.":
         "This PDF is password-protected.\nPlease unlock it first (remove the password), then reopen.",
     "Lineale und Hilfslinien": "Rulers and guides",
+    "Lineale": "Rulers",
     "Hilfslinien dieser Seite entfernen": "Clear guides on page",
     "Alle Hilfslinien entfernen": "Clear all guides",
     '  Datei pruefen':
@@ -1669,6 +1670,9 @@ _EN: dict[str, str] = {
 
     # ── Crop/Scale panel ─────────────────────────────────────────────────────
     "Vorschau": "Preview",
+    "Layout": "Layout",
+    "Text bearbeiten": "Edit text",
+    "Text bearbeiten (noch nicht verfügbar)": "Edit text (not yet available)",
     "Format": "Format",
     "— Kein —": "— None —",
     "Raender  [+ schneiden / - erweitern]": "Margins  [+ crop / - expand]",

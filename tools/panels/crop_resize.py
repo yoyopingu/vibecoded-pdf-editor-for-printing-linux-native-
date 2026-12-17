@@ -69,7 +69,7 @@ class CropResizePanel(BasePanel):
         # supplies the render callback below.
         self._pane = PreviewPane(
             lambda w, h, z: self._render_preview(w, h, z, async_load=True),
-            page_step=self._step_preview_page)
+            page_step=self._step_preview_page, rulers=True)
         self._preview      = self._pane.label   # kept for _apply_theme()
         self._preview_info = self._pane.info
         self._preview_info.setMinimumWidth(1)
@@ -987,6 +987,7 @@ class CropResizePanel(BasePanel):
                 pieces.append((source, slot, layout.place(page, slot) if page else None))
         except ValueError as exc:
             return None, str(exc)
+        self._pane.sheet_size_pt = (width, height)
         cs = self._pane.page_scale(min(avail_w / width, avail_h / height), zoom)
         result = QPixmap(max(1, int(width * cs)), max(1, int(height * cs)))
         result.fill(QColor(PAPER))
@@ -1056,6 +1057,7 @@ class CropResizePanel(BasePanel):
     def _pending_preview(self, avail_w, avail_h, zoom, source_index, sheet=None, press=None):
         if sheet is not None:
             media_w, media_h = sheet
+            self._pane.sheet_size_pt = sheet
             fit = self._pane.page_scale(
                 min(avail_w / media_w, avail_h / media_h), zoom)
             width, height = max(1, int(media_w * fit)), max(1, int(media_h * fit))
@@ -1166,6 +1168,7 @@ class CropResizePanel(BasePanel):
             return None, str(exc)
         if not bypass:
             self._show_page_box_sizes((media_w, media_h), *press[:2])
+        self._pane.sheet_size_pt = (media_w, media_h)
         fit = min(avail_w / media_w, avail_h / media_h)
         cs = self._pane.page_scale(fit, zoom)
         cw_px = max(1, int(media_w * cs))

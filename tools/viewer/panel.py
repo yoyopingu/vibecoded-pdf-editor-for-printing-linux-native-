@@ -8,7 +8,7 @@ large PDF is hundreds of megabytes, so a tab that is gone must not keep one.
 """
 import os, shutil, atexit, logging
 from PyQt6 import sip
-from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFileDialog, QApplication, QLineEdit
+from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFileDialog, QApplication, QLineEdit, QSizePolicy
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QEvent
 from PyQt6.QtGui import QKeySequence, QShortcut
 from tools.app_state import AppState
@@ -21,7 +21,6 @@ from tools.viewer.document_tabs import DocumentTabs
 from tools.viewer.merge import FileCard, FileGrid, MergeOrderWidget
 from tools.viewer.page_grid import PageCard, PageGrid
 from tools.viewer.tab import PdfTab
-from tools.theme import _TOP_BTN_W, _TV, _register_themed
 
 
 class _ViewerKeyFilter(QObject):
@@ -94,6 +93,12 @@ class _ViewerKeyFilter(QObject):
         focused = QApplication.focusWidget()
         if isinstance(focused, QLineEdit):
             return False
+
+        if ctrl and k == Qt.Key.Key_R:
+            pane = self._vp.active_tool_preview
+            if pane is not None and not pane.navigation.rulers.isHidden():
+                pane.navigation.rulers.toggle()
+                return True
 
         # Ctrl+W → close current tab (like browser / Acrobat)
         if ctrl and k == Qt.Key.Key_W:
@@ -178,6 +183,7 @@ class _ViewerKeyFilter(QObject):
 class PageViewerPanel(QWidget):
     tab_opened = pyqtSignal()  # neuer Tab geöffnet
     tabs_changed = pyqtSignal()  # Tab hinzugefügt/entfernt
+    layout_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -236,6 +242,7 @@ class PageViewerPanel(QWidget):
                 show_sb = self.show_sidebar
                 def _on_exit():
                     self._manage_tab = None
+                    self._sync_workspace_buttons()
                     if show_sb:
                         show_sb()
                 try:
@@ -249,17 +256,31 @@ class PageViewerPanel(QWidget):
                     self._manage_tab = None
                     if show_sb:
                         show_sb()  # always restore sidebar on failure
+        self._sync_workspace_buttons()
 
     def _ensure_single_view(self):
         """Esc: immer zur Einzelansicht — Manage verlassen, Viewer zeigen, kein Zurück-Sprung."""
+        self._leave_manage()
         if self.switch_to_viewer:
             self.switch_to_viewer()
+
+    def _leave_manage(self):
         tab = self._current()
         if tab and tab._stack.currentWidget() is not tab.single:
             tab._exit_manage()
             if self.show_sidebar:
                 self.show_sidebar()
         self._pre_manage_idx = None   # Esc bricht den Rücksprung-Pfad ab
+        self._sync_workspace_buttons()
+
+    def _sync_workspace_buttons(self):
+        managing = self._manage_tab is not None
+        self._manage_btn.setChecked(managing)
+        self._preview_btn.setChecked(not managing and not self._layout_btn.isChecked())
+
+    def set_layout_active(self, active):
+        self._layout_btn.setChecked(active)
+        self._sync_workspace_buttons()
 
     def _cycle_tab(self, forward=True):
         """Ctrl+Tab / Ctrl+Shift+Tab: zum nächsten / vorherigen Tab wechseln."""
@@ -284,43 +305,45 @@ class PageViewerPanel(QWidget):
 
         # ── Obere Toolbar ────────────────────────────────────────────────────
         self._top_bar = QWidget()
-        self._top_bar.setObjectName("pvTopBar")
-        self._top_bar.setFixedHeight(46)
+        self._top_bar.setObjectName("workspaceToolbar")
+        self._top_bar.setFixedHeight(34)
         top_bar = self._top_bar
-        _register_themed(self)
         tbl = QHBoxLayout(top_bar)
         tbl.setContentsMargins(12, 0, 12, 0)
-        tbl.setSpacing(8)
+        tbl.setSpacing(4)
 
-        # One primary action on the left, the document-scoped actions grouped on
-        # the right in the *same* weight. "Öffnen" and "Seiten verwalten" used to
-        # both be accent-filled, so the bar had two competing primaries pulling
-        # at opposite ends with a third, differently-styled button beside one of
-        # them.
-        open_btn = QPushButton(tr("Öffnen..."))
-        open_btn.setObjectName("actionBtn")
-        open_btn.setMinimumWidth(_TOP_BTN_W)
-        open_btn.clicked.connect(self._open)
-        tbl.addWidget(open_btn)
-
-        self._viewer_info = QLabel("")
-        self._viewer_info.setObjectName("currentFileLabel")
-        tbl.addWidget(self._viewer_info, 1)
-
-        # The shortcut lives in the tooltip, not in the label: spelled out it made
-        # this button twice the width of every other one in the app.
+        self._preview_btn = QPushButton(tr("Vorschau"))
+        self._preview_btn.clicked.connect(self._ensure_single_view)
         self._manage_btn = QPushButton(tr("Seiten verwalten"))
-        self._manage_btn.setObjectName("secondaryBtn")
-        self._manage_btn.setToolTip(tr("Seiten verwalten") + "  (Strg+Umschalt+O)")
-        self._manage_btn.setMinimumWidth(_TOP_BTN_W)
+        self._manage_btn.setToolTip(tr("Seiten verwalten") + "  (Ctrl+Shift+O)")
         self._manage_btn.setEnabled(False)
         self._manage_btn.clicked.connect(self._manage_current)
-        tbl.addWidget(self._manage_btn)
+        self._layout_btn = QPushButton(tr("Layout"))
+        self._layout_btn.setVisible(False)  # The main window supplies this workspace.
+        self._layout_btn.clicked.connect(self.layout_requested)
+        for button in (self._preview_btn, self._manage_btn, self._layout_btn):
+            button.setObjectName("workspaceButton")
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            tbl.addWidget(button)
+        self._preview_btn.setChecked(True)
+
+        self._viewer_info = QLabel("")
+        self._viewer_info.setObjectName("dimLabel")
+        self._viewer_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        tbl.addSpacing(12)
+        tbl.addWidget(self._viewer_info, 1)
+
+        self._edit_text_btn = QPushButton("✎")
+        self._edit_text_btn.setObjectName("workspacePencil")
+        self._edit_text_btn.setAccessibleName(tr("Text bearbeiten"))
+        self._edit_text_btn.setToolTip(tr("Text bearbeiten (noch nicht verfügbar)"))
+        self._edit_text_btn.setEnabled(False)
+        tbl.addWidget(self._edit_text_btn)
 
         self._print_btn = QPushButton(tr("Drucken"))
-        self._print_btn.setObjectName("secondaryBtn")
-        self._print_btn.setToolTip(tr("Drucken") + "  (Strg+P)")
-        self._print_btn.setMinimumWidth(_TOP_BTN_W)
+        self._print_btn.setObjectName("workspaceButton")
+        self._print_btn.setToolTip(tr("Drucken") + "  (Ctrl+P)")
         self._print_btn.setEnabled(False)
         self._print_btn.clicked.connect(self._print_current)
         tbl.addWidget(self._print_btn)
@@ -340,16 +363,11 @@ class PageViewerPanel(QWidget):
         self.tabs.installEventFilter(self)
 
         layout.addWidget(self.tabs, 1)
-        self._apply_theme()
 
         self._manage_tab = None
         self._toggle_in_progress     = False # reentrancy guard for _toggle_manage
 
         AppState.get().status_message.connect(self._on_status)
-
-    def _apply_theme(self):
-        self._top_bar.setStyleSheet(
-            f"QWidget#pvTopBar{{background:{_TV['sidebar_bg']};border-bottom:1px solid {_TV['border']};}}")
 
     def _on_status(self, msg):
         pass  # Status wird in der Info-Leiste der SinglePageView angezeigt
@@ -845,7 +863,7 @@ class PageViewerPanel(QWidget):
         if tab and isinstance(tab, PdfTab):
             self._manage_btn.setEnabled(True)
             self._print_btn.setEnabled(True)
-            self._viewer_info.setText(os.path.basename(tab.pdf_path))
+            self._viewer_info.clear()
         else:
             self._manage_btn.setEnabled(False)
             self._print_btn.setEnabled(False)
@@ -1037,6 +1055,7 @@ class PageViewerPanel(QWidget):
             old_tab._leave_manage_view()
             old_tab._on_manage_exit = None
             self._manage_tab = None
+            self._sync_workspace_buttons()
             if self.show_sidebar:
                 self.show_sidebar()
 
@@ -1073,7 +1092,7 @@ class PageViewerPanel(QWidget):
             state.current_page = w.single._current
             self._manage_btn.setEnabled(True)
             self._print_btn.setEnabled(True)
-            self._viewer_info.setText(os.path.basename(w.pdf_path))
+            self._viewer_info.clear()
             self.focus_page_view()
         elif isinstance(w, MergeOrderWidget):
             if self.switch_to_viewer:

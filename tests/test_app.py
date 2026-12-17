@@ -763,7 +763,7 @@ def test_a_form_tool_keeps_the_page_on_screen():
             assert panel._tool_splitter.sizes()[0] == column.width(), (
                 cls.__name__, panel._tool_splitter.sizes()[0], column.width())
 
-        assert all(btn.text() != "N-Up Layout" for btn in win._btns)
+        assert all(btn.text() != "N-Up Layout" for _, btn in win._btns)
         win._switch(at(CropResizePanel))
         combined = win._by_nav[at(CropResizePanel)]
         pane = combined._pane
@@ -798,6 +798,64 @@ def test_a_form_tool_keeps_the_page_on_screen():
         assert tab._stack.currentWidget() is tab.single
         assert win.viewer.width() > 400
     finally:
+        win.deleteLater()
+        _app.processEvents()
+
+
+def test_full_width_workspace_toolbar_switches_views():
+    from unittest.mock import patch
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from tools.panels._shared import MM_TO_PT
+
+    win = MAIN.MainWindow()
+    try:
+        win.show()
+        viewer = win.viewer
+        viewer.open_file(FX["normal"])
+        tab = viewer.tabs.currentWidget()
+        strip = viewer.tabs.tabBar().parentWidget()
+        assert not viewer._edit_text_btn.isEnabled()
+        assert viewer._print_btn.isEnabled()
+
+        def check_full_width():
+            _app.processEvents()
+            for bar in (viewer._top_bar, strip):
+                assert bar.isVisible()
+                assert bar.mapTo(win, bar.rect().topLeft()).x() == 0
+                assert bar.width() == win.width()
+
+        check_full_width()
+        viewer._manage_btn.click()
+        check_full_width()
+        assert tab.in_manage_mode() and viewer._manage_btn.isChecked()
+        viewer._layout_btn.click()
+        check_full_width()
+        tool = win._by_nav[win._layout_index]
+        assert isinstance(tool, CropResizePanel)
+        assert win._stage.currentWidget() is tool and not win._sidebar.isVisible()
+        assert viewer._layout_btn.isChecked() and not viewer._manage_btn.isChecked()
+        with patch.object(tab, "_print") as print_document:
+            viewer._print_btn.click()
+            print_document.assert_called_once_with()
+        assert _wait_for(lambda: tool._pane._ruler_top._px_per_mm > 0)
+        pane = tool._pane
+        assert abs(pane._ruler_top._px_per_mm * pane.sheet_size_pt[0]
+                   / MM_TO_PT - pane.label.pixmap().width()) < 0.1
+        QTest.keyClick(pane, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+        assert not pane._ruler_top.isVisible()
+        QTest.keyClick(pane, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+        assert pane._ruler_top.isVisible()
+        viewer._manage_btn.click()
+        assert tab.in_manage_mode() and viewer._manage_btn.isChecked()
+        viewer._manage_btn.click()
+        assert viewer._layout_btn.isChecked() and win._stage.currentWidget() is tool
+        viewer._preview_btn.click()
+        check_full_width()
+        assert viewer._preview_btn.isChecked() and win._sidebar.isVisible()
+        assert tab.single.isVisible()
+    finally:
+        win.close()
         win.deleteLater()
         _app.processEvents()
 

@@ -360,7 +360,23 @@ QSlider::sub-page:horizontal {{ background: {_ACC}; border-radius: 2px; }}
 /* ── Separator ──────────────────────────────────────────── */
 QFrame#separator {{ background: {_LINE}; max-height: 1px; min-height: 1px; }}
 
-/* ── Tabs ───────────────────────────────────────────────── */
+/* ── Workspace toolbar and tabs ─────────────────────────── */
+QWidget#workspaceToolbar {{
+    background: {_TAB_P}; border-bottom: 1px solid {_LINE};
+}}
+QPushButton#workspaceButton, QPushButton#workspacePencil {{
+    background: transparent; color: {_TEXT}; border: 1px solid transparent;
+    border-radius: 5px; padding: 3px 9px;
+}}
+QPushButton#workspaceButton:hover {{ background: {_LHOV}; }}
+QPushButton#workspaceButton:focus {{ border-color: {_ACC}; }}
+QPushButton#workspaceButton:checked {{
+    background: {_SEL}; color: {_TEXT}; border-bottom-color: {_ACC};
+}}
+QPushButton#workspaceButton:disabled, QPushButton#workspacePencil:disabled {{
+    color: {_DIM};
+}}
+QPushButton#workspacePencil {{ padding: 1px 5px; font-size: 19px; }}
 QTabWidget::pane {{
     border: none;
     border-top: 1px solid {_LINE};

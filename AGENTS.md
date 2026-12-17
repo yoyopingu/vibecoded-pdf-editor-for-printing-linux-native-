@@ -193,7 +193,9 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   Crop/Scale (including N-Up) and Broschüre show their output sheets, and
   Graustufen keeps its own grid. `BasePanel.setup_split_view` supplies the
   common options column and preview frame for those three. The toolbar and
-  document tabs stay above the workspace in every tool. A tool switch swaps
+  document tabs span the window above the sidebar and workspace. The toolbar
+  switches between Preview, Manage Pages and Layout. Crop/Scale and its
+  output-sheet rulers live in Layout. A tool switch swaps
   the workspace below them without moving the document tabs or their pages.
   The tab strip shows a pointer preview and insertion marker for page and
   file card drops. Commit the new tab at the advertised slot, and only remove

@@ -163,7 +163,6 @@ class MainWindow(QMainWindow):
         root = QHBoxLayout(body)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        outer.addWidget(body, 1)
 
         # ── Seitenleiste ─────────────────────────────────────────────────────
         sidebar = QWidget()
@@ -187,12 +186,8 @@ class MainWindow(QMainWindow):
         self._tool_column.setFixedWidth(BasePanel.OPTIONS_WIDTH)
         self._tool_column.hide()
 
-        # Page Viewer Button (hervorgehoben)
-        vb = NavBtn(tr("Seiten-Viewer"), viewer=True)
-        vb.clicked.connect(lambda: self._switch(0))
-        sb.addWidget(vb); self._btns.append(vb)
-
         self.viewer = PageViewerPanel()
+        outer.addWidget(self.viewer, 1)
         document_area = QWidget()
         document_row = QHBoxLayout(document_area)
         document_row.setContentsMargins(0, 0, 0, 0)
@@ -201,7 +196,7 @@ class MainWindow(QMainWindow):
         document_row.addWidget(self.viewer.tabs.pages, 1)
         self._document_area = document_area
         self._stage.addWidget(document_area)
-        self.viewer.tabs.set_workspace(self._stage)
+        self.viewer.tabs.set_workspace(body)
         self._by_nav.append(self.viewer)
         self.viewer.tab_opened.connect(lambda: self._switch(0))
         self.viewer.switch_to_viewer   = lambda: self._switch(0)
@@ -211,6 +206,8 @@ class MainWindow(QMainWindow):
         # come back.
         self.viewer.get_main_stack_idx = lambda: self._nav_index
         self.viewer.restore_main_idx   = lambda idx: self._switch(idx)
+        self.viewer._layout_btn.show()
+        self.viewer.layout_requested.connect(self._show_layout)
 
         # Tools
         tl = QLabel("  " + tr("WERKZEUGE"))
@@ -219,11 +216,14 @@ class MainWindow(QMainWindow):
         sb.addWidget(tl)
 
         for i, (label, PanelClass) in enumerate(TOOLS):
-            btn = NavBtn(tr(label))
             idx = i + 1
-            btn.clicked.connect(lambda c, x=idx: self._switch(x))
-            sb.addWidget(btn); self._btns.append(btn)
             self._place_tool(PanelClass)
+            if PanelClass is CropResizePanel:
+                self._layout_index = idx
+                continue
+            btn = NavBtn(tr(label))
+            btn.clicked.connect(lambda c, x=idx: self._switch(x))
+            sb.addWidget(btn); self._btns.append((idx, btn))
 
         # Plugins
         plugins = discover_plugins()
@@ -234,9 +234,9 @@ class MainWindow(QMainWindow):
             pl.setContentsMargins(14, 10, 0, 4); sb.addWidget(pl)
             for plabel, PCls in plugins:
                 btn = NavBtn(plabel.strip())
-                idx = len(self._btns)
+                idx = len(self._by_nav)
                 btn.clicked.connect(lambda c, x=idx: self._switch(x))
-                sb.addWidget(btn); self._btns.append(btn)
+                sb.addWidget(btn); self._btns.append((idx, btn))
                 self._place_tool(PCls)
 
         # ── Version am unteren Rand ───────────────────────────────────────────
@@ -249,13 +249,18 @@ class MainWindow(QMainWindow):
         root.addWidget(sidebar)
         self._sidebar = sidebar   # keep reference for manage-mode hide/show
 
-        root.addWidget(self.viewer, 1)
+        root.addWidget(self._stage, 1)
 
         # Wire sidebar hide/show into the page viewer
         self.viewer.hide_sidebar = lambda: self._sidebar.setVisible(False)
-        self.viewer.show_sidebar = lambda: self._sidebar.setVisible(True)
+        self.viewer.show_sidebar = lambda: self._sidebar.setVisible(
+            self._nav_index != self._layout_index)
 
         self._switch(0)
+
+    def _show_layout(self):
+        self.viewer._leave_manage()
+        self._switch(self._layout_index)
 
     def _place_tool(self, PanelClass):
         """Build one tool and put it where its picture lives.
@@ -277,8 +282,11 @@ class MainWindow(QMainWindow):
         if idx < 0 or idx >= len(self._by_nav):
             return
         self._nav_index = idx
-        for i, btn in enumerate(self._btns):
+        for i, btn in self._btns:
             btn.set_active(i == idx)
+        layout = idx == self._layout_index
+        self.viewer.set_layout_active(layout)
+        self.viewer._sync_sidebar()
         panel = self._by_nav[idx]
         split_view = getattr(panel, "_tool_splitter", None) is not None
         self.viewer.active_tool_preview = getattr(panel, "_pane", None) if split_view else None
