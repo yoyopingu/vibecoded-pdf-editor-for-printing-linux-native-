@@ -324,6 +324,7 @@ class PageViewerPanel(QWidget):
         for button in (self._preview_btn, self._manage_btn, self._layout_btn):
             button.setObjectName("workspaceButton")
             button.setCheckable(True)
+            button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             tbl.addWidget(button)
         self._preview_btn.setChecked(True)
@@ -342,7 +343,8 @@ class PageViewerPanel(QWidget):
         tbl.addWidget(self._edit_text_btn)
 
         self._print_btn = QPushButton(tr("Drucken"))
-        self._print_btn.setObjectName("workspaceButton")
+        self._print_btn.setObjectName("workspacePrint")
+        self._print_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._print_btn.setToolTip(tr("Drucken") + "  (Ctrl+P)")
         self._print_btn.setEnabled(False)
         self._print_btn.clicked.connect(self._print_current)

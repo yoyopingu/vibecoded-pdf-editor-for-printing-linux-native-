@@ -364,19 +364,29 @@ QFrame#separator {{ background: {_LINE}; max-height: 1px; min-height: 1px; }}
 QWidget#workspaceToolbar {{
     background: {_TAB_P}; border-bottom: 1px solid {_LINE};
 }}
-QPushButton#workspaceButton, QPushButton#workspacePencil {{
-    background: transparent; color: {_TEXT}; border: 1px solid transparent;
-    border-radius: 5px; padding: 3px 9px;
+QPushButton#workspaceButton {{
+    background: transparent; color: {_DIM}; border: none;
+    border-bottom: 2px solid transparent; padding: 0 10px;
 }}
-QPushButton#workspaceButton:hover {{ background: {_LHOV}; }}
-QPushButton#workspaceButton:focus {{ border-color: {_ACC}; }}
+QPushButton#workspaceButton:hover {{ color: {_TEXT}; }}
+QPushButton#workspaceButton:focus {{ border-bottom-color: {_IBD}; }}
 QPushButton#workspaceButton:checked {{
-    background: {_SEL}; color: {_TEXT}; border-bottom-color: {_ACC};
+    color: {_TEXT}; border-bottom-color: {_ACC};
 }}
 QPushButton#workspaceButton:disabled, QPushButton#workspacePencil:disabled {{
     color: {_DIM};
 }}
-QPushButton#workspacePencil {{ padding: 1px 5px; font-size: 19px; }}
+QPushButton#workspacePencil {{
+    background: transparent; border: none; padding: 1px 5px; font-size: 19px;
+}}
+QPushButton#workspacePrint {{
+    background: {_ACC_PRS}; color: {_ON_ACC}; font-weight: 600;
+    border: 1px solid transparent; border-radius: 4px; padding: 3px 14px;
+}}
+QPushButton#workspacePrint:hover {{ background: {_ACC}; }}
+QPushButton#workspacePrint:pressed {{ background: {_ACC_PRS}; }}
+QPushButton#workspacePrint:focus {{ border-color: {_TEXT}; }}
+QPushButton#workspacePrint:disabled {{ background: {_TAB_B}; color: {_DIM}; }}
 QTabWidget::pane {{
     border: none;
     border-top: 1px solid {_LINE};
