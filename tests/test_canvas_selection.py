@@ -49,23 +49,23 @@ def test_selection_paints_continuous_stripes_without_filling_between_lines():
         page.fill(Qt.GlobalColor.white)
         canvas.set_page(page, [
             ("A", 40, 35, 50, 50), (" ", 0, 0, 0, 0),
-            ("b", 58, 38, 67, 50), ("\n", 0, 0, 0, 0),
+            ("b", 124, 38, 133, 50), ("\n", 0, 0, 0, 0),
             ("C", 40, 65, 50, 79), ("d", 55, 65, 64, 79),
         ], 0, 0)
         _app.processEvents()
         QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=QPoint(43, 42))
-        QTest.mouseMove(canvas, QPoint(110, 71))
-        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=QPoint(110, 71))
+        QTest.mouseMove(canvas, QPoint(72, 71))
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=QPoint(72, 71))
         assert canvas._selected_text() == "A b\nCd"
         image = canvas.grab().toImage()
         stripe = image.pixelColor(43, 42)
         white = image.pixelColor(30, 42)
         assert stripe != white
-        assert image.pixelColor(54, 42) == stripe
-        assert image.pixelColor(61, 36) == stripe
+        assert image.pixelColor(85, 42) == stripe
+        assert image.pixelColor(128, 36) == stripe
         assert image.pixelColor(52, 72) == stripe
         assert image.pixelColor(51, 57) == white
-        assert image.pixelColor(73, 42) == white
+        assert image.pixelColor(137, 42) == white
     finally:
         canvas.close()
         canvas.deleteLater()

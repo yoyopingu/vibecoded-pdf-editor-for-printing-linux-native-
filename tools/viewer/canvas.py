@@ -17,7 +17,7 @@ from tools.viewer.rulers import GUIDE_COLOUR
 
 
 def _selection_stripes(chars):
-    """Join glyphs on the same line without painting across columns or rows."""
+    """Join selected glyphs across whitespace on the same text line."""
     stripe = previous = None
     axis = None
     for char, x0, y0, x1, y1 in chars:
@@ -36,8 +36,11 @@ def _selection_stripes(chars):
             overlap_y = min(previous.bottom(), y1) - max(previous.top(), y0)
             height = min(previous.height(), box.height())
             width = min(previous.width(), box.width())
-            horizontal = overlap_y >= height * .25 and overlap_x >= -1.5 * height
-            vertical = overlap_x >= width * .25 and overlap_y >= -1.5 * width
+            # PDFs often position each text run independently, so the gap
+            # along a line can be much wider than a glyph. Line breaks
+            # and overlap across the line determine where the stripe ends.
+            horizontal = overlap_y >= height * .25
+            vertical = overlap_x >= width * .25
             if axis is None and (horizontal or vertical):
                 dx = abs(previous.center().x() - box.center().x()) / width
                 dy = abs(previous.center().y() - box.center().y()) / height
