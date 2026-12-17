@@ -425,6 +425,10 @@ _EN: dict[str, str] = {
     "KOMMENTARE UND FORMULARE": "COMMENTS & FORMS",
     "Dokument": "Document",
     "Dokument und Markierungen": "Document and Markups",
+    "Ausgewählte Stempel oder Markierungen konnten nicht für den Druck übernommen werden.":
+        "Some selected stamps or markups could not be included in the print job.",
+    "Der ausgewählte Seiteninhalt konnte nicht für den Druck vorbereitet werden.":
+        "The selected page content could not be prepared for printing.",
     "Dokument und Stempel": "Document and Stamps",
     "Nur Formularfelder": "Form fields only",
     "Was auf das Papier kommt, wie in Adobe Acrobat.\n\n"

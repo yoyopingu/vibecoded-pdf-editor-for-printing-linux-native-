@@ -20,7 +20,8 @@ from tools.printing.progress import PageProgress, page_update
 from tools.render.images import pil_to_qpixmap
 from tools.printing import prefs
 from tools.printing.content import (
-    DOCUMENT, DOCUMENT_AND_MARKUPS, DOCUMENT_AND_STAMPS, FORM_FIELDS_ONLY)
+    DOCUMENT, DOCUMENT_AND_MARKUPS, DOCUMENT_AND_STAMPS, FORM_FIELDS_ONLY,
+    PrintContentError)
 from tools.printing.spool import (PAPER_PRINTER_DEFAULT,
                                   _run_capturing, paper_size_pt, print_via_gs,
                                   prerender_for_qt, paper_sources, queue_defaults)
@@ -2214,13 +2215,8 @@ class PrintDialog(QDialog):
                         page_progress=_report_page)
                     if job.cancelled:
                         return      # the finally below unlinks the temp files
-                    try:
-                        prepare_print_pdf(sub, prep, comments_forms)
-                        tile_src = prep
-                    except Exception:
-                        logging.exception(
-                            "print: could not prepare form fields / comments")
-                        tile_src = sub
+                    prepare_print_pdf(sub, prep, comments_forms)
+                    tile_src = prep
                     pts = paper_size_pt(poster_paper_key)
                     if pts:
                         with PdfReader(tile_src, strict=False) as reader:
@@ -2337,6 +2333,8 @@ class PrintDialog(QDialog):
                             obj._print_finished.emit(print_pages, copies, skipped,
                                                      imposed_skipped)
                         return
+                    except PrintContentError:
+                        raise  # Retrying with Qt would use the same print preparation.
                     except Exception as e:
                         errors.append(f"GS/lp: {e}")
                         _report(tr("GS-Pfad fehlgeschlagen — Versuche Qt-Fallback…"))

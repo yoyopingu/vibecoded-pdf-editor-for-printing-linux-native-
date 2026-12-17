@@ -182,3 +182,86 @@ def test_a_checked_box_prints_checked():
     assert printed > empty + 20, (
         f"checked box printed as empty ({printed} vs unchecked {empty})")
     return f"checked box prints ({printed} dark px vs {empty} empty)"
+
+
+def test_spooled_marks_follow_page_rotation_and_scaling():
+    """The queue receives page artwork with the chosen marks already in it."""
+    import pikepdf
+    from subprocess import CompletedProcess
+    from unittest.mock import patch
+    from tools.printing import spool
+    from tools.printing.content import DOCUMENT_AND_MARKUPS, DOCUMENT_AND_STAMPS
+    from tools.viewer.model import PageModel
+
+    src = os.path.join(_TMP, "print_marks.pdf")
+    out = os.path.join(_TMP, "spooled_marks.pdf")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(360, 240))
+        page.Contents = pdf.make_stream(b"0 0 0 rg 10 10 40 20 re f")
+        page.Annots = pikepdf.Array()
+        for x, subtype, colour in ((60, "/Stamp", b"1 0 0"),
+                                   (130, "/Square", b"0 0 1")):
+            appearance = pdf.make_stream(colour + b" rg 0 0 25 25 re f")
+            appearance.Type = pikepdf.Name.XObject
+            appearance.Subtype = pikepdf.Name.Form
+            appearance.BBox = pikepdf.Array([0, 0, 25, 25])
+            page.Annots.append(pdf.make_indirect(pikepdf.Dictionary(
+                Type=pikepdf.Name.Annot, Subtype=pikepdf.Name(subtype),
+                Rect=[x, 30, x + 25, 55], F=0,
+                AP=pikepdf.Dictionary(N=appearance))))
+        pdf.save(src)
+
+    run = spool._run_capturing
+
+    def capture(cmd, timeout):
+        if cmd[0] == "lp":
+            shutil.copyfile(cmd[-1], out)
+            return CompletedProcess(cmd, 0, "test-job", "")
+        return run(cmd, timeout)
+
+    for mode in (DOCUMENT_AND_MARKUPS, DOCUMENT_AND_STAMPS):
+        with patch.object(spool, "_run_capturing", side_effect=capture):
+            spool.print_via_gs(src, PageModel(1), [0], 1, "auto", False, False,
+                               "long", "test-queue", spool.FIXED, "A4", 2,
+                               lambda _: None, scale_pct=125, comments_forms=mode)
+        with pikepdf.open(out) as pdf:
+            assert not pdf.pages[0].get("/Annots")
+        with pdfium.PdfDocument(out) as doc:
+            page = doc[0]
+            try:
+                bitmap = page.render(draw_annots=False)
+                try:
+                    image = bitmap.to_pil().convert("RGB")
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+        # Landscape 125% layout, then turned into portrait feed axes.
+        assert image.getpixel((185, 287)) == (255, 0, 0)
+        expected = (0, 0, 255) if mode == DOCUMENT_AND_MARKUPS else (255, 255, 255)
+        assert image.getpixel((185, 375)) == expected
+
+
+def test_unrenderable_stamp_stops_the_job_before_spooling():
+    import pikepdf
+    from unittest.mock import patch
+    from tools.printing import spool
+    from tools.printing.content import DOCUMENT_AND_STAMPS, PrintContentError
+    from tools.viewer.model import PageModel
+
+    src = os.path.join(_TMP, "print_stamp_without_appearance.pdf")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page()
+        page.Annots = pikepdf.Array([pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Stamp,
+            Rect=[60, 30, 85, 55], Name=pikepdf.Name("/CustomStamp")))])
+        pdf.save(src)
+    with patch.object(spool, "_run_capturing") as run:
+        try:
+            spool.print_via_gs(src, PageModel(1), [0], 1, "auto", False, False,
+                               "long", "test-queue", spool.FIXED, "A4", 2,
+                               lambda _: None, comments_forms=DOCUMENT_AND_STAMPS)
+        except PrintContentError:
+            run.assert_not_called()
+        else:
+            raise AssertionError("a job with a missing stamp reached the queue")

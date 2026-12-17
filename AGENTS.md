@@ -367,6 +367,10 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   front and back faces, including padding and the selected sheet range.
 - Apply Comments & Forms before imposition, then pass `DOCUMENT` downstream.
   Applying "form fields only" again to an imposed sheet erases its content.
+- Bake selected stamp and markup appearances into the temporary job before
+  any layout transform. Annotations left in /Annots keep their old coordinates
+  and can be dropped by the queue. Report a preparation error if a selected
+  mark cannot be baked, before any file is published or job is spooled.
 - Booklet always fits pages into their half-sheet. Its automatic-rotation
   checkbox controls a quarter turn, not whether fitting is enabled.
 - Booklet reuses `tools/panels/impose.py` (`_booklet_sides`, `_build_impose`).

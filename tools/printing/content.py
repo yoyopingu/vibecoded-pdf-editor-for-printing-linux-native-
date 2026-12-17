@@ -20,6 +20,8 @@ the printer empty, because Ghostscript does not generate appearances.
 Acrobat regenerates them for the print. The same regeneration is done here
 before the file is handed to Ghostscript, and annotations the chosen mode
 would leave off the paper are removed first so they cannot sneak through.
+Selected stamps and other markups are drawn into the same page content as
+the artwork, before any print layout transforms the page.
 """
 import logging
 import os
@@ -27,6 +29,7 @@ import shutil
 import tempfile
 
 from tools.ghostscript import unlink
+from tools.i18n import tr
 from tools.render.document_cache import PDFIUM_LOCK, open_document as _open_pdf
 
 
@@ -36,6 +39,11 @@ DOCUMENT_AND_STAMPS = "document_and_stamps"
 FORM_FIELDS_ONLY = "form_fields_only"
 
 MODES = (DOCUMENT, DOCUMENT_AND_MARKUPS, DOCUMENT_AND_STAMPS, FORM_FIELDS_ONLY)
+
+
+class PrintContentError(RuntimeError):
+    """The selected print content could not be prepared for output."""
+
 
 # PDF annotation flags, 1-based bits in /F. See ISO 32000 Table 165.
 _INVISIBLE = 1 << 0
@@ -152,18 +160,43 @@ def _blank_page_content(pdf, page):
 
 
 def _filter_print_content(src, dest, mode):
-    """Write `src` to `dest` with annotations the mode would not print
-    removed, and return whether any form widgets remain."""
+    """Bake the chosen non-widget annotations and leave forms for PDFium."""
     import pikepdf
     with pikepdf.open(src) as pdf:
+        form_pages = []
+        has_marks = False
         for page in pdf.pages:
             kept = [a for a in _iter_annots(page) if annotation_prints(a, mode)]
-            if kept:
-                page["/Annots"] = pikepdf.Array(kept)
+            widgets = [a for a in kept if _subtype(a) == _WIDGET]
+            marks = [a for a in kept if _subtype(a) != _WIDGET]
+            if widgets:
+                form_pages.append((page, pikepdf.Array(widgets)))
+            if marks:
+                # The operator's print mode selects these even if the PDF
+                # author did not give them a Print flag. This is a job copy.
+                for annot in marks:
+                    annot["/F"] = _flags(annot) | _PRINT
+                page["/Annots"] = pikepdf.Array(marks)
+                has_marks = True
             elif "/Annots" in page:
                 del page["/Annots"]
             if mode == FORM_FIELDS_ONLY:
                 _blank_page_content(pdf, page)
+
+        if has_marks:
+            acro = pdf.Root.get("/AcroForm")
+            # QPDF skips flattening when NeedAppearances is set. Widgets are
+            # temporarily off the pages and PDFium will regenerate them below.
+            if acro is not None and "/NeedAppearances" in acro:
+                del acro["/NeedAppearances"]
+            pdf.flatten_annotations("print")
+            if any(_iter_annots(page) for page in pdf.pages):
+                raise PrintContentError(tr(
+                    "Ausgewählte Stempel oder Markierungen konnten nicht "
+                    "für den Druck übernommen werden."))
+
+        for page, widgets in form_pages:
+            page["/Annots"] = widgets
         has_widgets = _ensure_form_for_print(pdf)
         pdf.save(dest)
     return has_widgets
@@ -208,10 +241,9 @@ def _bake_appearances(src, dest, printing=True):
 def prepare_print_pdf(src, dest, mode=DOCUMENT):
     """A copy of `src` that prints the way Acrobat would in `mode`.
 
-    Annotations the mode leaves out are removed; form field values are
-    baked into the page so Ghostscript and the printer see them. Never
-    raises for a content problem: the original is copied through and the
-    print still goes out, rather than failing the job over a form.
+    The chosen stamps and markups become page artwork before any placement.
+    Form fields regenerate through PDFium, with their stored appearances
+    available as a fallback if regeneration fails.
     """
     if mode not in MODES:
         mode = DOCUMENT
@@ -220,11 +252,12 @@ def prepare_print_pdf(src, dest, mode=DOCUMENT):
     try:
         try:
             has_widgets = _filter_print_content(src, filtered, mode)
-        except Exception:
-            logging.exception("print content: could not filter annotations")
-            if src != dest:
-                shutil.copyfile(src, dest)
-            return dest
+        except PrintContentError:
+            raise
+        except Exception as exc:
+            raise PrintContentError(tr(
+                "Der ausgewählte Seiteninhalt konnte nicht für den Druck "
+                "vorbereitet werden.")) from exc
         if has_widgets:
             try:
                 _bake_appearances(filtered, dest)

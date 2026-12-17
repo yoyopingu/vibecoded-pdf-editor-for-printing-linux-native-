@@ -543,12 +543,8 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
         subset_skipped = write_subset_pdf(pdf_path, model, pages, sub_tmp, page_progress=page_progress)
         kept = [p for p in pages if (p + 1) not in subset_skipped]
         skipped = list(subset_skipped)
-        try:
-            prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
-            render_src = prep_tmp
-        except Exception:
-            logging.exception("Qt render: could not prepare the print file")
-            render_src = sub_tmp
+        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
+        render_src = prep_tmp
 
         if physical and orient_idx == 0:
             fd, oriented_tmp = tempfile.mkstemp(suffix="_qt_oriented.pdf")
@@ -790,12 +786,8 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
         report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
         skipped = write_subset_pdf(pdf_path, model, pages, sub_tmp, page_progress=page_progress)
         kept = [p for p in pages if p + 1 not in skipped]
-        try:
-            prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
-            src = prep_tmp
-        except Exception:
-            logging.exception("print to pdf: could not prepare form fields")
-            src = sub_tmp
+        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
+        src = prep_tmp
 
         gs_bin = ghostscript_binary()
         if gs_bin:
@@ -918,12 +910,8 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
         report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
         skipped = write_subset_pdf(pdf_path, model, pages, sub_tmp, page_progress=page_progress)
         kept = [p for p in pages if p + 1 not in skipped]
-        try:
-            prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
-            print_src = prep_tmp
-        except Exception:
-            logging.exception("print: could not prepare form fields / comments")
-            print_src = sub_tmp
+        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
+        print_src = prep_tmp
 
         fixed_sheet = sheet and (scale_idx == FIXED or orient_idx != 0)
         if fixed_sheet:
