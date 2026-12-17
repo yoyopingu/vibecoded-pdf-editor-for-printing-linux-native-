@@ -412,7 +412,7 @@ def test_page_tab_drop_keeps_source_if_destination_cannot_open():
     tab.model.selected = {uid}
     before = list(tab.model.order)
     real_open = vp._open_result_tab
-    vp._open_result_tab = lambda path, title: None
+    vp._open_result_tab = lambda path, title, **kwargs: None
     try:
         assert not vp._drop_card_on_tab_bar(tab._manage_panel.grid._cards[1])
     finally:
@@ -442,7 +442,7 @@ def test_moving_all_pages_closes_the_empty_source_tab():
 
 
 def test_blank_tab_strip_accepts_file_card_drop():
-    """The blank strip is the QTabWidget, not the narrower QTabBar widget."""
+    """The unoccupied strip accepts drops beyond the document tabs."""
     from PyQt6.QtCore import QEvent, QPointF
     from tools.viewer.panel import PageViewerPanel
 
@@ -503,6 +503,88 @@ def test_blank_tab_strip_accepts_page_card_drop():
     assert uid not in source_tab.model.order
     assert tabs.count() == 2
     vp.deleteLater()
+
+
+def test_drag_preview_tracks_the_pointer_and_inserts_at_the_marked_slot():
+    from PyQt6.QtCore import QEvent, QPointF
+    from tools.viewer.panel import PageViewerPanel
+
+    vp = PageViewerPanel()
+    try:
+        vp.resize(1000, 600)
+        vp.show()
+        vp.open_file(FX["normal"])
+        vp.open_file(FX["single"])
+        tabs, bar = vp.tabs, vp.tabs.tabBar()
+        first, second = tabs.widget(0), tabs.widget(1)
+        tabs.setCurrentWidget(first)
+        vp._toggle_manage()
+        first.model.selected = set(first.model.order[:2])
+        card = first._manage_panel.grid._cards[0]
+        _app.processEvents()
+        preview = tabs._drop_preview
+
+        class DragEvent:
+            def __init__(self, kind, x):
+                self.kind = kind
+                self.x = x
+                self.accepted = False
+
+            def type(self): return self.kind
+            def source(self): return card
+            def position(self): return QPointF(self.x, bar.height() / 2)
+            def acceptProposedAction(self): self.accepted = True
+            def ignore(self): self.accepted = False
+
+        def drag(kind, x):
+            event = DragEvent(kind, x)
+            assert vp.eventFilter(bar, event) and event.accepted
+
+        drag(QEvent.Type.DragEnter, 5)
+        assert preview.isVisible()
+        assert _wait_for(lambda: preview._opacity > 0.9)
+        assert preview._marker == tabs.drop_position(5)[1]
+        assert "2" in preview._label
+        vp.eventFilter(bar, QEvent(QEvent.Type.DragLeave))
+        assert _wait_for(preview.isHidden)
+        assert tabs.count() == 2 and len(first.model.order) == 5
+
+        between = bar.tabRect(1).left() + 8
+        drag(QEvent.Type.DragEnter, 5)
+        drag(QEvent.Type.DragMove, between)
+        assert preview._x == between and preview._marker == bar.tabRect(1).left()
+        assert _wait_for(lambda: preview._opacity > 0.9)
+        drag(QEvent.Type.Drop, between)
+        result = tabs.currentWidget()
+        assert tabs.widget(0) is first and tabs.widget(1) is result and tabs.widget(2) is second
+        assert len(result.model.order) == 2 and len(first.model.order) == 3
+        assert preview.isHidden() or preview._dock is not None
+        assert _wait_for(preview.isHidden)
+    finally:
+        vp.close()
+        vp.deleteLater()
+        _app.processEvents()
+
+
+def test_middle_click_closes_the_clicked_tab_and_keeps_the_active_document():
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from tools.viewer.panel import PageViewerPanel
+
+    vp = PageViewerPanel()
+    try:
+        vp.show()
+        vp.open_file(FX["normal"])
+        vp.open_file(FX["single"])
+        active = vp.tabs.currentWidget()
+        bar = vp.tabs.tabBar()
+        _app.processEvents()
+        QTest.mouseClick(bar, Qt.MouseButton.MiddleButton, pos=bar.tabRect(0).center())
+        assert vp.tabs.count() == 1 and vp.tabs.currentWidget() is active
+    finally:
+        vp.close()
+        vp.deleteLater()
+        _app.processEvents()
 
 
 def test_preview_opens_files_separately():

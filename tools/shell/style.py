@@ -381,10 +381,6 @@ QTabBar::tab {{
     border-right: 1px solid {_LINE};
     min-width: 90px; font-size: 12px;
 }}
-QTabBar#documentTabBar::tab {{
-    min-width: 115px; max-width: 115px;
-    padding: 5px 10px;
-}}
 QTabBar::tab:selected {{
     background: {_TAB_P}; color: {_TEXT};
     font-weight: bold;
@@ -392,6 +388,21 @@ QTabBar::tab:selected {{
 }}
 QTabBar::tab:hover:!selected {{ background: {_HOVER}; color: {_TEXT}; }}
 QTabBar::close-button {{ subcontrol-position: right; }}
+QTabBar#documentTabBar {{ border: none; }}
+QTabBar#documentTabBar::tab {{
+    min-width: 115px; max-width: 115px; min-height: 21px;
+    margin: 3px 2px 2px; padding: 4px 9px;
+    background: transparent; border: 1px solid transparent;
+    border-radius: 6px; font-weight: 500;
+}}
+QTabBar#documentTabBar::tab:hover:!selected {{
+    background: {_LHOV}; color: {_TEXT};
+}}
+QTabBar#documentTabBar::tab:selected {{
+    background: {_TAB_P}; color: {_TEXT};
+    border-color: {_LINE}; border-bottom: 2px solid {_ACC};
+    padding-bottom: 3px;
+}}
 """
 
 

@@ -359,32 +359,54 @@ class PageViewerPanel(QWidget):
         return w if isinstance(w, PdfTab) else None
 
     def eventFilter(self, obj, event):
-        if obj in (self.tabs.tabBar(), self.tabs) and event.type() in (
-                QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
-            source = event.source()
-            if isinstance(source, (FileCard, PageCard)):
-                # Accept entry on the tab host even below the strip. The cursor
-                # can first enter it through the pane before reaching blank
-                # strip space; Qt then sends moves, not a second DragEnter.
-                bar = self.tabs.tabBar()
-                strip = bar.parentWidget()
-                in_strip = (obj is bar or strip.y() <= event.position().y()
-                            < strip.y() + strip.height())
-                if event.type() == QEvent.Type.DragEnter:
-                    event.acceptProposedAction()
-                elif not in_strip:
-                    event.ignore()
-                elif event.type() == QEvent.Type.Drop:
-                    if self._drop_card_on_tab_bar(source):
-                        event.acceptProposedAction()
-                    else:
-                        event.ignore()
-                else:
-                    event.acceptProposedAction()
-                return True
-        return super().eventFilter(obj, event)
+        bar = self.tabs.tabBar()
+        kind = event.type()
+        if obj not in (bar, self.tabs):
+            return super().eventFilter(obj, event)
+        if kind == QEvent.Type.DragLeave:
+            self.tabs.dismiss_drop_preview()
+            return super().eventFilter(obj, event)
+        if kind not in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
+            return super().eventFilter(obj, event)
 
-    def _drop_card_on_tab_bar(self, card):
+        source = event.source()
+        if not isinstance(source, (FileCard, PageCard)):
+            return super().eventFilter(obj, event)
+        strip = bar.parentWidget()
+        position = event.position()
+        in_strip = obj is bar or strip.y() <= position.y() < strip.y() + strip.height()
+        x = position.x() + bar.x() if obj is bar else position.x() - strip.x()
+        if in_strip:
+            if kind == QEvent.Type.Drop:
+                index, _ = self.tabs.drop_position(x)
+                if self._drop_card_on_tab_bar(source, index):
+                    self.tabs.dismiss_drop_preview(self.tabs.currentWidget())
+                    event.acceptProposedAction()
+                    return True
+            else:
+                self.tabs.show_drop_preview(x, self._tab_drop_label(source))
+                event.acceptProposedAction()
+                return True
+        self.tabs.dismiss_drop_preview()
+        # Enter can arrive over the workspace before the cursor reaches the
+        # strip. Accept it so Qt keeps delivering moves to the tab host.
+        if kind == QEvent.Type.DragEnter:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+        return True
+
+    def _tab_drop_label(self, card):
+        if isinstance(card, PageCard):
+            tab = self._current()
+            count = len(tab.model.selected) if tab is not None else 0
+            return tr("1 Seite") if count <= 1 else tr("{p0} Seiten").format(p0=count)
+        tab = self.tabs.currentWidget()
+        selected = tab._grid._selected if isinstance(tab, MergeOrderWidget) else ()
+        count = len(selected) if card.pos in selected else 1
+        return tr("1 Datei") if count == 1 else tr("{p0} Dateien").format(p0=count)
+
+    def _drop_card_on_tab_bar(self, card, index=None):
         """Use the actual drag source, not the positional text MIME payload.
 
         Both grids encode positions as plain text for their own reordering, so
@@ -405,7 +427,7 @@ class PageViewerPanel(QWidget):
                      if 0 <= i < len(grid._paths)]
             if not paths:
                 return False
-            self.show_merge_tab(paths, dedupe=False)
+            self.show_merge_tab(paths, dedupe=False, index=index)
             owner._save_history()
             grid._selected = set(positions)
             grid.remove_selected()
@@ -421,8 +443,10 @@ class PageViewerPanel(QWidget):
                 if (isinstance(tab, PdfTab) and tab._manage_panel is not None
                         and tab._manage_panel.grid is grid
                         and tab._stack.currentWidget() is not tab.single):
-                    if not tab._manage_panel.move_selection_to_new_tab(
-                            self._open_result_tab):
+                    def open_tab(path, title):
+                        return self._open_result_tab(path, title, index=index)
+
+                    if not tab._manage_panel.move_selection_to_new_tab(open_tab):
                         return False
                     if not tab.model.order:
                         self._close_tab(self.tabs.indexOf(tab))
@@ -561,7 +585,7 @@ class PageViewerPanel(QWidget):
         except Exception:
             logging.debug("could not record the last opened file", exc_info=True)
 
-    def _open_result_tab(self, path, title):
+    def _open_result_tab(self, path, title, *, index=None):
         # Reached from AppState.result_ready, i.e. from a tool that just wrote a
         # file. If that file is unreadable this raises inside a slot and takes
         # the process with it — the tool's own error handling never sees it.
@@ -573,7 +597,7 @@ class PageViewerPanel(QWidget):
                 self, tr("Ergebnis konnte nicht geoeffnet werden"),
                 tr('{p0}\n\n{p1}').format(p0=os.path.basename(path), p1=e))
             return
-        idx = self.tabs.addTab(tab, title)
+        idx = self.tabs.addTab(tab, title, index=index)
         self.tabs.setTabToolTip(idx, title)
         self.tabs.setCurrentIndex(idx)
         self.tab_opened.emit()
@@ -648,7 +672,7 @@ class PageViewerPanel(QWidget):
         # exiting manage mode when clicked while already inside it.
         self._toggle_manage()
 
-    def show_merge_tab(self, file_paths, *, dedupe=True):
+    def show_merge_tab(self, file_paths, *, dedupe=True, index=None):
         """Preview for several picked files, shown as a tab in the same style as
         the page manager: sort them, then either merge them into one document or
         open them as separate tabs."""
@@ -674,7 +698,7 @@ class PageViewerPanel(QWidget):
         # whichever merge tab was cancelled first, taking the output another tab
         # was still using with it.
         widget.tmp_dir = tempfile.mkdtemp(prefix="copyshop_")
-        idx = self.tabs.addTab(widget, tr("  📂  Dateien oeffnen  "))
+        idx = self.tabs.addTab(widget, tr("  📂  Dateien oeffnen  "), index=index)
         self.tabs.setCurrentIndex(idx)
         self._manage_btn.setEnabled(False)
         self._print_btn.setEnabled(False)
