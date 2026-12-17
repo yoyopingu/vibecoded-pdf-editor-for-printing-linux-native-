@@ -1083,28 +1083,28 @@ def test_the_greyscale_sidebar_opens_the_width_it_asks_for():
     was asked for, then gave it more each time the window grew. Crop and N-Up
     both open at 400; this one was the odd one out, and the preview grid paid
     for it."""
-    from tools.panels.grayscale import _SIDEBAR_W
+    from tools._base import BasePanel
     from tests.support import _nup_panel
     _open(FX["normal"])
     p = GrayscalePanel(); p.resize(1400, 800); p.show(); _app.processEvents()
     nup = _nup_panel(); nup.resize(1400, 800); nup.show(); _app.processEvents()
     try:
         sidebar = p._tool_splitter.sizes()[0]
-        assert sidebar == _SIDEBAR_W, f"sidebar opened at {sidebar}, not {_SIDEBAR_W}"
+        assert sidebar == BasePanel.OPTIONS_WIDTH, sidebar
         assert sidebar == nup._tool_splitter.sizes()[0], \
             "greyscale no longer opens at the same width as the tools beside it"
-        scroll = p._tool_splitter.widget(0)
-        assert scroll.minimumWidth() == nup._tool_splitter.widget(0).minimumWidth(), \
+        scroll = p._tool_scroll
+        assert scroll.minimumWidth() == nup._tool_scroll.minimumWidth(), \
             "greyscale has taken a sidebar minimum of its own"
         assert not scroll.horizontalScrollBar().isVisible(), \
             "the controls are clipped at this width"
         # Widening the window must feed the preview, not the sidebar.
         p.resize(1800, 800); _app.processEvents()
-        assert p._tool_splitter.sizes()[0] == _SIDEBAR_W, \
+        assert p._tool_splitter.sizes()[0] == BasePanel.OPTIONS_WIDTH, \
             "the sidebar grew with the window instead of the preview"
     finally:
         _dispose(p, nup)
-    return f"opens at {_SIDEBAR_W} px like its siblings, and stays there"
+    return f"opens at {BasePanel.OPTIONS_WIDTH} px like its siblings, and stays there"
 
 
 def test_greyscale_cards_match_page_manager_and_fit_a_narrow_pane():

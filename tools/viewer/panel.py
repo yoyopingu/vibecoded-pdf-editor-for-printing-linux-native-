@@ -8,7 +8,7 @@ large PDF is hundreds of megabytes, so a tab that is gone must not keep one.
 """
 import os, shutil, atexit, logging
 from PyQt6 import sip
-from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QTabWidget, QFileDialog, QApplication, QLineEdit
+from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFileDialog, QApplication, QLineEdit
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QEvent
 from PyQt6.QtGui import QKeySequence, QShortcut
 from tools.app_state import AppState
@@ -17,6 +17,7 @@ from tools.export import export_formats, resolve_export, output_paths, export_do
 from tools.jobs import Cancelled, Progress, submit
 from tools.render.caches import _FullPageCache, _ThumbnailCache, _set_active
 from tools.render.document_cache import release
+from tools.viewer.document_tabs import DocumentTabs
 from tools.viewer.merge import FileCard, FileGrid, MergeOrderWidget
 from tools.viewer.page_grid import PageCard, PageGrid
 from tools.viewer.tab import PdfTab
@@ -62,9 +63,10 @@ class _ViewerKeyFilter(QObject):
             # Qt reports Ctrl+Shift+Tab as Key_Backtab with Ctrl modifier
             zoom_key = k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal,
                              Qt.Key.Key_Minus, Qt.Key.Key_0, Qt.Key.Key_1)
+            preview_visible = (self._vp.tabs.pages.isVisible()
+                               or self._vp.active_tool_preview is not None)
             if ctrl and (k in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab, Qt.Key.Key_W)
-                         or (zoom_key and (self._vp.isVisible()
-                                           or self._vp.active_tool_preview is not None))):
+                         or (zoom_key and preview_visible)):
                 event.accept()
                 return False
             return False
@@ -135,7 +137,7 @@ class _ViewerKeyFilter(QObject):
                 elif k == Qt.Key.Key_1:
                     pane.zoom_actual_size()
                 return True
-            if not self._vp.isVisible():
+            if not self._vp.tabs.pages.isVisible():
                 return False
             tab = self._vp._current()
             if tab:
@@ -181,7 +183,7 @@ class PageViewerPanel(QWidget):
         super().__init__(parent)
         # Callbacks die MainWindow setzt:
         self.switch_to_viewer   = None   # lambda: main._switch(0)
-        self.get_main_stack_idx = None   # lambda: main._stack.currentIndex()
+        self.get_main_stack_idx = None   # lambda: main._nav_index
         self.restore_main_idx   = None   # lambda idx: main._switch(idx)
         self.hide_sidebar       = None   # lambda: sidebar.setVisible(False)
         self.show_sidebar       = None   # lambda: sidebar.setVisible(True)
@@ -325,21 +327,13 @@ class PageViewerPanel(QWidget):
 
         layout.addWidget(top_bar)
 
-        self.tabs = QTabWidget()
-        self.tabs.setTabPosition(QTabWidget.TabPosition.North)
-        self.tabs.setTabsClosable(True)
-        self.tabs.setMovable(True)
+        self.tabs = DocumentTabs()
         bar = self.tabs.tabBar()
-        bar.setObjectName("documentTabBar")
-        bar.setExpanding(False)
-        bar.setElideMode(Qt.TextElideMode.ElideMiddle)
-        bar.setUsesScrollButtons(True)
         self.tabs.tabCloseRequested.connect(self._close_tab)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         # Cards already drag for reordering. The bar is a second, explicit drop
         # target: dropping there creates a tab instead of reordering the grid.
-        # QTabBar only occupies the width of its tabs; its empty continuation
-        # belongs to QTabWidget itself, so both widgets must accept the drag.
+        # Also accept drops on the unoccupied part of the strip.
         bar.setAcceptDrops(True)
         bar.installEventFilter(self)
         self.tabs.setAcceptDrops(True)
@@ -369,13 +363,13 @@ class PageViewerPanel(QWidget):
                 QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
             source = event.source()
             if isinstance(source, (FileCard, PageCard)):
-                # Accept entry on QTabWidget even below the strip. The cursor
+                # Accept entry on the tab host even below the strip. The cursor
                 # can first enter it through the pane before reaching blank
                 # strip space; Qt then sends moves, not a second DragEnter.
-                in_strip = (obj is self.tabs.tabBar() or
-                            self.tabs.tabBar().geometry().top() <=
-                            event.position().y() <=
-                            self.tabs.tabBar().geometry().bottom())
+                bar = self.tabs.tabBar()
+                strip = bar.parentWidget()
+                in_strip = (obj is bar or strip.y() <= event.position().y()
+                            < strip.y() + strip.height())
                 if event.type() == QEvent.Type.DragEnter:
                     event.acceptProposedAction()
                 elif not in_strip:
@@ -549,7 +543,9 @@ class PageViewerPanel(QWidget):
         def _focus():
             widget = self._current()
             if widget is not None and widget.isVisible():
-                widget.single._view.setFocus()
+                view = widget.single._view
+                if view.isVisible():
+                    view.setFocus()
         QTimer.singleShot(0, _focus)
 
     def open_file(self, path):
@@ -1046,6 +1042,8 @@ class PageViewerPanel(QWidget):
             self._viewer_info.setText(os.path.basename(w.pdf_path))
             self.focus_page_view()
         elif isinstance(w, MergeOrderWidget):
+            if self.switch_to_viewer:
+                self.switch_to_viewer()
             self._manage_btn.setEnabled(False)
             self._print_btn.setEnabled(False)
             self._viewer_info.setText(tr("Dateien sortieren, zusammenfuehren oder einzeln oeffnen"))
@@ -1054,6 +1052,12 @@ class PageViewerPanel(QWidget):
             self._manage_btn.setEnabled(False)
             self._print_btn.setEnabled(False)
             self._viewer_info.setText("")
+        if not isinstance(w, PdfTab):
+            _set_active("", 0)
+            state = AppState.get()
+            state.page_model = None
+            state.open_pdf("")
+            state.current_page = 0
         self._sync_sidebar()
 
     def _sync_sidebar(self):

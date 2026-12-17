@@ -191,9 +191,10 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
 - A tool that is only a form is a slim options column beside the single-page
   viewer (`BasePanel._setup`). It does not get its own preview pane.
   Crop/Scale (including N-Up) and Broschüre show their output sheets, and
-  Graustufen keeps its own grid. Those three build a `_tool_splitter` and take
-  the main area. Do not fold Graustufen into the column; that preview is the
-  tool.
+  Graustufen keeps its own grid. `BasePanel.setup_split_view` supplies the
+  common options column and preview frame for those three. The toolbar and
+  document tabs stay above the workspace in every tool. A tool switch swaps
+  the workspace below them without moving the document tabs or their pages.
 - New widgets use `_TV` / `apply_theme_globally`. Check light and dark.
 - Language selection saves the next launch's preference and shows an information
   dialog. Keep the current session and its translation language intact; never

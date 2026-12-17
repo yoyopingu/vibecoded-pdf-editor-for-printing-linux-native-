@@ -7,8 +7,8 @@ from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from tools.render.caches import _ThumbnailCache
 from tools.render.queue import _render_queue, _ThumbTask, _ThumbSignals, _thumb_render_width
 from tools.render.placeholder import paint_page_number, source_page_index
-from tools.theme import STATUS, _TV, _register_themed
-from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QGroupBox, QRadioButton, QScrollArea, QWidget, QSlider, QFrame, QSplitter, QGridLayout
+from tools.theme import STATUS, _TV
+from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QGroupBox, QRadioButton, QScrollArea, QWidget, QSlider, QFrame, QGridLayout
 from PyQt6.QtCore import Qt, QTimer, QEvent
 from PyQt6.QtGui import QPixmap, QPainter, QColor
 from tools.app_state import AppState
@@ -43,14 +43,6 @@ _SCAN_SCALE = 0.4
 # and it is the value test_greyscale_detects_a_tiny_colour_mark is calibrated
 # against — a half-point red mark on A4 has to survive it.
 _DEFAULT_THR = 20
-
-# What the sidebar opens at, matching crop_resize.py and nup.py. The width and
-# the minimum are build_tool_sidebar's to decide, not this tool's — sharing the
-# sidebar is the point of it. This only stops the splitter from drifting: with
-# no stretch factors it handed the sidebar 465 px of the window rather than the
-# 400 it was asked for, so the preview grid — the half of the window this tool
-# exists to show — opened 65 px narrower than in the tools beside it.
-_SIDEBAR_W = 400
 
 # How long the sliders wait after the handle stops before the document is
 # re-classified. Long enough that a drag is one pass rather than forty, short
@@ -372,19 +364,7 @@ class GrayscalePanel(BasePanel):
     SUBTITLE      = "Visuell graue Seiten in echtes DeviceGray umwandeln."
 
     def _setup(self):
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setHandleWidth(4)
-        self._tool_splitter = splitter
-
-        # ── Left: shared standardized sidebar ─────────────────────────────
-        splitter.addWidget(self.build_tool_sidebar())
-
-        # ── Right: preview grid ───────────────────────────────────────────
-        right_w = self.build_tool_right_panel()
+        right_w = self.setup_split_view()
         right_layout = right_w.layout()
 
         zoom_bar = QWidget(); zoom_bar.setFixedHeight(38)
@@ -431,10 +411,7 @@ class GrayscalePanel(BasePanel):
         self._preview_scroll.verticalScrollBar().valueChanged.connect(
             self._sync_grid_navigation)
 
-        placeholder = QLabel(tr("← PDF öffnen um Vorschau zu laden"))
-        placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._gs_placeholder = placeholder
-        self._preview_scroll.setWidget(placeholder)
+        self._show_empty_preview()
         preview_row = QHBoxLayout()
         preview_row.setContentsMargins(0, 0, 0, 0)
         preview_row.setSpacing(0)
@@ -461,25 +438,11 @@ class GrayscalePanel(BasePanel):
             status_bar.add_widget(lbl)
         right_layout.addWidget(status_bar)
 
-        splitter.addWidget(right_w)
-        # Same two lines nup.py has, and for the same reason: without them the
-        # splitter shares out the extra width instead of giving it to the
-        # preview, so the sidebar opened wider than it asked for and grew
-        # further every time the window did.
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([_SIDEBAR_W, 10_000])
-        outer.addWidget(splitter)
-
-        # Follow light/dark theme switches with the other split-view tools.
-        _register_themed(self)
         self._apply_theme()
 
     def _apply_theme(self):
         t = _TV
-        self.apply_split_view_theme()
-        self._tool_splitter.setStyleSheet(
-            f"QSplitter::handle{{background:{t['splitter']};}}")
+        super()._apply_theme()
         self._gs_zoombar.setStyleSheet(
             f"QWidget#greyPreviewHeader{{background:{t['panel_bg']};"
             f"border-bottom:1px solid {t['vdim']};}}")
@@ -783,12 +746,36 @@ class GrayscalePanel(BasePanel):
             self._reclassify()
 
     def _on_pdf_changed(self, path):
-        if path and self.isVisible():
+        if not path:
+            self._rescan_timer.stop()
+            self._page_data.clear()
+            self._scanned_path = ""
+            self._grey_thumb_gen += 1
+            for task in self._grey_thumb_tasks:
+                task.cancel()
+            self._grey_thumb_tasks.clear()
+            self._preview_box = None
+            self._preview_cards.clear()
+            self._show_empty_preview()
+            self._sync_grid_navigation()
+            for label, name in ((self._status_sw, "SW"), (self._status_color, "Farbe"),
+                                (self._status_total, "Gesamt")):
+                label.setText(f"{tr(name)}: —")
+        elif self.isVisible():
             self._rescan_timer.start(300)
+
+    def _show_empty_preview(self):
+        placeholder = QLabel(tr("← PDF öffnen um Vorschau zu laden"))
+        placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        placeholder.setStyleSheet(
+            f"color:{_TV['dim']};font-size:14px;background:{_TV['viewer_bg']};")
+        self._gs_placeholder = placeholder
+        self._preview_scroll.setWidget(placeholder)
 
     def showEvent(self, e):
         super().showEvent(e)
-        if self._scanned_path != self.current_pdf() or not self._page_data:
+        if AppState.get().current_pdf and (
+                self._scanned_path != self.current_pdf() or not self._page_data):
             self._rescan_timer.start(200)
 
     def _rescan(self):
@@ -833,6 +820,7 @@ class GrayscalePanel(BasePanel):
         self._preview_box = container
         container.setStyleSheet(
             f"QWidget#greyPreviewBox{{background:{_TV['viewer_bg']};}}")
+        self._gs_placeholder = None
         self._preview_scroll.setWidget(container)
         self._preview_cards = []
         CARD_W = self._card_w; CARD_H = _card_height(CARD_W)
@@ -1076,7 +1064,8 @@ class GrayscalePanel(BasePanel):
         # The page model already knows the displayed snapshot's count. Opening
         # pdfium here could queue behind a complex render and hold up the very
         # numbered cards that are supposed to appear while work is pending.
-        model = AppState.get().page_model
+        state = AppState.get()
+        model = state.page_model
         if model is not None:
             n = len(model.order)
         else:
@@ -1093,15 +1082,21 @@ class GrayscalePanel(BasePanel):
 
         self._scanning = True
         thr = self.thr.value()
+        document = (state.current_pdf, model)
         self.run_async(
             lambda report: _scan_pages(src, thr, report),
-            on_done=lambda result: self._scan_done(src, result, then),
+            on_done=lambda result: self._scan_done(src, document, result, then),
             on_error=self._scan_failed,
             busy_label="Seiten analysieren …",
         )
 
-    def _scan_done(self, src, result, then=None):
+    def _scan_done(self, src, document, result, then=None):
         self._scanning = False
+        # Document tabs stay usable during a scan. Discard a result for a
+        # different tab, especially a scan requested as part of conversion.
+        state = AppState.get()
+        if document != (state.current_pdf, state.page_model):
+            return
         hists, already_grey = result
         self._page_data[:] = hists
         self._already_grey = already_grey
@@ -1113,7 +1108,10 @@ class GrayscalePanel(BasePanel):
             # signal is already queued behind us, and it re-enables the run
             # button. Starting the conversion before that lands would have it
             # re-enabled while the conversion is running.
-            QTimer.singleShot(0, then)
+            def continue_conversion():
+                if document == (state.current_pdf, state.page_model):
+                    then()
+            QTimer.singleShot(0, continue_conversion)
 
     def _scan_failed(self, exc):
         # Always clear it: an error escaping the scan used to leave the flag

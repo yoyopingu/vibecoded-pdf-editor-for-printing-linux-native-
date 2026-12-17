@@ -366,6 +366,11 @@ QTabWidget::pane {{
     border-top: 1px solid {_LINE};
     background: {_TAB_P};
 }}
+QWidget#documentTabStrip {{
+    background: {_TAB_B};
+    border-bottom: 1px solid {_LINE};
+}}
+QStackedWidget#documentPages {{ background: {_TAB_P}; }}
 QTabBar {{
     background: {_TAB_B};
     border-bottom: 1px solid {_LINE};

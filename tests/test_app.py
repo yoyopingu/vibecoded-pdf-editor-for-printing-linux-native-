@@ -729,7 +729,8 @@ def test_a_form_tool_keeps_the_page_on_screen():
         assert AppState.get().preview_overlay is not None, \
             "the page-number column did not preview its output"
         tab = win.viewer.tabs.currentWidget()
-        assert win.viewer.isVisible() and win._stage.currentWidget() is win.viewer
+        assert win.viewer.isVisible() and win.viewer.tabs.pages.isVisible()
+        assert win._stage.currentWidget() is win._document_area
         assert tab._stack.currentWidget() is tab.single, "the tool hid the page"
         assert win._tool_column.isVisible()
         column = win._by_nav[pages]
@@ -756,6 +757,8 @@ def test_a_form_tool_keeps_the_page_on_screen():
             panel = win._by_nav[at(cls)]
             assert win._stage.currentWidget() is panel, cls.__name__
             assert not win._tool_column.isVisible(), cls.__name__
+            assert win.viewer._top_bar.isVisible() and win.viewer.tabs.tabBar().isVisible()
+            assert not win.viewer.tabs.pages.isVisible()
             assert panel._tool_splitter is not None
             assert panel._tool_splitter.sizes()[0] == column.width(), (
                 cls.__name__, panel._tool_splitter.sizes()[0], column.width())
@@ -784,7 +787,7 @@ def test_a_form_tool_keeps_the_page_on_screen():
         win.viewer._toggle_manage()
         _app.processEvents()
         assert not win._tool_column.isVisible()
-        assert win._stage.currentWidget() is win.viewer
+        assert win._stage.currentWidget() is win._document_area
         assert tab._stack.currentWidget() is not tab.single
         win.viewer._toggle_manage()
         assert _wait_for(lambda: win._tool_column.isVisible()
@@ -795,6 +798,45 @@ def test_a_form_tool_keeps_the_page_on_screen():
         assert tab._stack.currentWidget() is tab.single
         assert win.viewer.width() > 400
     finally:
+        win.deleteLater()
+        _app.processEvents()
+
+
+def test_document_tabs_stay_in_place_and_switch_documents_inside_a_tool():
+    from tools.panels.crop_resize import CropResizePanel
+
+    win = MAIN.MainWindow()
+    try:
+        win.show()
+        win.viewer.open_file(FX["normal"])
+        win.viewer.open_file(FX["single"])
+        tabs = win.viewer.tabs
+        bar = tabs.tabBar()
+        first, second = tabs.widget(0), tabs.widget(1)
+        _app.processEvents()
+        strip_origin = bar.mapTo(win, bar.rect().topLeft())
+        tool = next(i for i, panel in enumerate(win._by_nav)
+                    if isinstance(panel, CropResizePanel))
+        win._switch(tool)
+        _app.processEvents()
+        assert bar.isVisible() and bar.mapTo(win, bar.rect().topLeft()) == strip_origin
+        bar.setCurrentIndex(0)
+        assert tabs.currentWidget() is tabs.pages.currentWidget() is first
+        assert AppState.get().page_model is first.model
+        assert win._nav_index == tool
+        bar.moveTab(1, 0)
+        assert tabs.widget(0) is second
+        assert tabs.currentIndex() == 1
+        assert tabs.currentWidget() is tabs.pages.currentWidget() is first
+        bar.tabCloseRequested.emit(1)
+        assert tabs.currentWidget() is second
+        assert AppState.get().page_model is second.model
+        assert win._nav_index == tool
+        bar.tabCloseRequested.emit(0)
+        assert tabs.currentWidget() is None
+        assert not AppState.get().has_pdf()
+    finally:
+        win.close()
         win.deleteLater()
         _app.processEvents()
 

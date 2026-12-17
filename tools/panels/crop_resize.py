@@ -5,9 +5,9 @@ set bleed and finished trim, and add cut marks. Shows the sheet it will produce.
 import os
 from tools.render.caches import _FullPageCache, _revision, cached_screen_page
 from tools.render.queue import _ThumbSignals, _ThumbTask, _render_queue, _thumb_render_width
-from tools.theme import INK, PAPER, _TV, _register_themed
+from tools.theme import INK, PAPER, _TV
 from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLabel,
-                             QPushButton, QSpinBox, QSplitter, QVBoxLayout, QWidget)
+                             QPushButton, QSpinBox, QWidget)
 from PyQt6.QtCore import Qt, QEvent, QRectF, QPointF, QSignalBlocker
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6 import sip
@@ -57,17 +57,11 @@ class CropResizePanel(BasePanel):
     def _setup(self):
         self._preview_index = 0
         self._page_positions = []
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-
-        splitter.addWidget(self.build_tool_sidebar(beside_viewer=True))
+        right_w = self.setup_split_view()
         self._tool_footer.layout().insertLayout(1, self._scope)
         self.log.hide()
         self.log.textChanged.connect(self._show_log)
 
-        right_w = self.build_tool_right_panel()
         right_l = right_w.layout()
 
         # Shared preview pane — owns zoom controls, Ctrl+wheel, and the refresh
@@ -89,13 +83,7 @@ class CropResizePanel(BasePanel):
         self._clear_navigation()
         right_l.addWidget(self._pane)
 
-        self._tool_splitter = splitter
-        _register_themed(self)
         self._apply_theme()
-        splitter.addWidget(right_w)
-        splitter.setStretchFactor(0, 0); splitter.setStretchFactor(1, 1)
-        splitter.setSizes([400, 800])
-        outer.addWidget(splitter, 1)
         AppState.get().pdf_changed.connect(self._document_changed)
         AppState.get().current_page_changed.connect(self._source_page_changed)
 
@@ -544,7 +532,6 @@ class CropResizePanel(BasePanel):
 
     def _apply_theme(self):
         t = _TV
-        self.apply_split_view_theme()
         super()._apply_theme()
         self._tool_left_w.setStyleSheet(self._tool_left_w.styleSheet() + f"""
             QWidget#boxSection {{background:{t['panel_bg']};border:1px solid {t['border']};
@@ -585,8 +572,6 @@ class CropResizePanel(BasePanel):
                                        border-bottom:1px solid {t['border']};}}
             QPushButton:checked {{background:{t['sel_bg']};border-color:{t['acc']};}}
         """)
-        self._tool_splitter.setStyleSheet(
-            f"QSplitter::handle{{background:{t['splitter']};width:2px;}}")
         # The preview is a pixmap painted over that label, and it paints its own
         # backdrop from the palette. Restyling the label alone left the previous
         # theme's canvas sitting on top of the new one until something else
