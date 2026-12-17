@@ -8,7 +8,7 @@ from reportlab.pdfgen import canvas
 
 from tests.support import _TMP, _app, _nup_panel, _open, _sync_async, _wait_for
 from tools.jobs import null_progress, submit
-from tools.panels.nup import _build_nup
+from tools.panels.nup import NUpLayout, _build_nup
 from tools.panels._cropmarks import _crop_mark_segments, _trim_mark_segments
 from tools.render.images import _render_image
 from tools.render.region import cached_page_size_pt, page_size_pt
@@ -255,5 +255,53 @@ def test_nup_uses_the_trimbox_pattern_for_both_mark_toggles():
         assert (panel.gap_h.value(), panel.gap_v.value()) == (6, 6)
         assert [edge.value() for edge in panel._nup_edges.fields] == [3] * 4
         assert panel._mark_pattern.currentData() == "guides"
+    finally:
+        panel.close(); panel.deleteLater(); _app.processEvents()
+
+
+def test_nup_shortens_corner_marks_before_the_next_piece():
+    source = os.path.join(_TMP, "nup-narrow-mark-gutter.pdf")
+    with pikepdf.new() as pdf:
+        pdf.add_blank_page(page_size=(200, 100))
+        pdf.save(source)
+    _open(source)
+    panel = _nup_panel()
+    try:
+        panel.rows.setValue(1)
+        panel.src_combo.setCurrentIndex(1)
+        panel.gap_h.setValue(2.5)
+        panel.crop_marks.setChecked(True)
+        panel.full_scale.setChecked(True)
+        preview_marks = []
+        original_marks = NUpLayout.marks
+
+        def capture(layout, pieces):
+            marks = original_marks(layout, pieces)
+            preview_marks.extend(marks)
+            return marks
+
+        with patch.object(NUpLayout, "marks", capture):
+            preview, _ = panel._render_preview(600, 500, 1)
+        assert preview is not None
+        out = os.path.join(_TMP, "nup-narrow-mark-gutter-output.pdf")
+        _sync_async(panel)
+        panel.save_pdf = lambda *_: out
+        panel.open_result = lambda *_: None
+        panel._run_action()
+        with pikepdf.open(out) as pdf:
+            ops = pikepdf.parse_content_stream(pdf.pages[0])
+            marks = [tuple(float(v) for v in (*move, *line))
+                     for (move, m), (line, l) in zip(ops, ops[1:])
+                     if str(m) == "m" and str(l) == "l"]
+        left, right = 3 * MM_TO_PT + 200, 5.5 * MM_TO_PT + 200
+        gutter_ticks = [(x0, x1) for x0, y0, x1, y1 in marks
+                        if left < x0 < right and y0 == y1 and x0 != x1]
+        assert len(marks) == 32
+        assert len(preview_marks) == len(marks)
+        assert all(abs(a - b) <= .006 for actual, expected in zip(marks, preview_marks)
+                   for a, b in zip(actual, expected))
+        assert len(gutter_ticks) == 4
+        assert all(left + .25 < min(tick) < max(tick) < right - .25
+                   for tick in gutter_ticks)
     finally:
         panel.close(); panel.deleteLater(); _app.processEvents()

@@ -18,9 +18,9 @@ from tools.pagebox import is_quarter_turned, transform_rect
 from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, PreviewPageBar
 from tools.panels._crop_controls import BoxSection, Insets, field_pair, measurement
 from tools.panels._cropmarks import DEFAULT_TRIM_MARK_PATTERN
-from tools.panels._press_boxes import PagePreparation, PressBoxes, resolve_sheet, write_press_boxes
-from tools.panels.nup import (NUpSettings, _nup_sheet_count, _nup_sheet_pages,
-                              read_nup_piece_boxes, write_nup)
+from tools.panels._press_boxes import (PagePreparation, PressBoxes, read_piece_boxes,
+                                      resolve_sheet, write_press_boxes)
+from tools.panels.nup import NUpSettings, _nup_sheet_count, _nup_sheet_pages, write_nup
 from tools.render.placeholder import paint_page_number
 from tools.render.region import cached_page_size_pt, page_size_pt
 from tools.jobs import Progress, null_progress, submit
@@ -848,7 +848,7 @@ class CropResizePanel(BasePanel):
                 page_size_pt(path, index)
             if not piece_keys:
                 return {}
-            declared = read_nup_piece_boxes(piece_keys, report)
+            declared = read_piece_boxes(piece_keys, report)
             return {(source, piece_keys[source]): boxes for source, boxes in declared.items()}
 
         # Metadata first: a complex content stream must not keep the numbered
@@ -965,7 +965,7 @@ class CropResizePanel(BasePanel):
                     w, h = page_size_pt(*source[:2])
                     sizes[source] = (h, w) if is_quarter_turned(source[2]) else (w, h)
                 if piece_keys:
-                    declared.update(read_nup_piece_boxes(piece_keys, null_progress()))
+                    declared.update(read_piece_boxes(piece_keys, null_progress()))
 
         reference_size = sizes[representative]
         preparation = settings.preparation
@@ -1147,6 +1147,25 @@ class CropResizePanel(BasePanel):
         pw, ph = size
         nup = self.nup.button.isChecked()
         bypass = nup and not self.nup_use_preparation.isChecked()
+        settings = self._press_settings(include_marks=not nup)
+        declared = None
+        if settings.marks and self._crop_target is None:
+            revision = _revision(source[0])
+            declared = self._piece_boxes.get((source, revision))
+            if declared is None:
+                if async_load:
+                    key = ((), (source,))
+                    error = self._preview_meta_error
+                    if error is not None and error[0] == key:
+                        return None, tr("Vorschau: {p0}").format(p0=error[1])
+                    self._request_preview_sizes((), {source: revision})
+                    try:
+                        width, height, _ = self._sync_media_fields(pw, ph)
+                    except ValueError as exc:
+                        return None, str(exc)
+                    return self._pending_preview(avail_w, avail_h, zoom, source[1],
+                                                 (width, height))
+                declared = read_piece_boxes((source,), null_progress())[source]
         try:
             if bypass:
                 media_w, media_h = pw, ph
@@ -1154,8 +1173,8 @@ class CropResizePanel(BasePanel):
                 press = (visible, visible, (1, 0, 0, 1, 0, 0), ())
             else:
                 media_w, media_h, edges = self._sync_media_fields(pw, ph)
-                press = self._press_settings(include_marks=not nup).on_sheet(
-                    media_w, media_h, pw, ph, edges, self._crop_target)
+                press = settings.on_sheet(
+                    media_w, media_h, pw, ph, edges, self._crop_target, declared)
         except ValueError as exc:
             for section in self.sections:
                 section.size_label.setText("—")

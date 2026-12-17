@@ -234,6 +234,9 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   from BleedBox, excluding the slug used for marks. Mark activation is separate
   from the pattern dropdown in TrimBox. The paired cutting guides and the
   continuous hand-cut outline sit in the waste strip, which may include bleed.
+  When adding marks with BleedBox set to Unchanged, use the source's declared
+  bleed and trim (unless the operator sets a trim size or insets). Added stock
+  must stay outside the bleed so it makes room for marks.
   Document box overlays are screen-only. The TrimBox format is either edge
   insets from BleedBox or a fixed size centred inside BleedBox; there is no
   add-bleed-to-finished-size option.
@@ -259,8 +262,8 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   the TrimBox pattern, independently of its activation checkbox.
   The full visible page is the fallback if the source declares no boxes.
   The whole-sheet option marks the grid's perimeter in the stock margins.
-  Blank slots have no piece marks. Marks stay clear of neighbouring artwork
-  and remain inside the physical sheet.
+  Blank slots have no piece marks. Corner ticks shorten in narrow gutters.
+  Marks stay clear of neighbouring artwork and remain inside the physical sheet.
 - N-Up's single-sided cut-and-stack source mode puts consecutive page runs
   into slot piles in reading order (left to right, then top to bottom).
   Preview and export share `_nup_sheet_pages`; retain blank padding so uneven

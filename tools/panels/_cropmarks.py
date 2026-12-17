@@ -8,7 +8,7 @@ from tools.paper import MM_TO_PT
 DEFAULT_TRIM_MARK_PATTERN = "guides"
 
 
-def _trim_mark_segments(trim, bleed, stock, pattern, *, strict=True):
+def _trim_mark_segments(trim, bleed, stock, pattern, *, strict=True, obstacles=()):
     """Lay out marks in stock coordinates; imposed pieces can omit tight marks."""
     tx0, ty0, tx1, ty1 = trim
     bx0, by0, bx1, by1 = bleed
@@ -16,12 +16,11 @@ def _trim_mark_segments(trim, bleed, stock, pattern, *, strict=True):
     if pattern == "outline":
         return _trim_outline(trim, stock, strict)
 
-    gap, length = 2, 7
     segments = []
     for tx, bx, dx in ((tx0, bx0, -1), (tx1, bx1, 1)):
         for ty, by, dy in ((ty0, by0, -1), (ty1, by1, 1)):
-            horizontal = _mark_span(bx, sx0, sx1, dx, gap, length, strict)
-            vertical = _mark_span(by, sy0, sy1, dy, gap, length, strict)
+            horizontal = _mark_span(bx, ty, dx, 0, stock, obstacles, strict)
+            vertical = _mark_span(by, tx, dy, 1, stock, obstacles, strict)
             if horizontal:
                 segments.append((horizontal[0], ty, horizontal[1], ty))
             if vertical:
@@ -38,8 +37,8 @@ def _trim_mark_segments(trim, bleed, stock, pattern, *, strict=True):
     if pattern == "guides":
         # Reference the trim edge so the offset stays 1 mm even with bleed.
         # The guides are on the waste side and between the perpendicular cuts.
-        x_guides = _guide_spans(tx0, tx1, length)
-        y_guides = _guide_spans(ty0, ty1, length)
+        x_guides = _guide_spans(tx0, tx1, 7)
+        y_guides = _guide_spans(ty0, ty1, 7)
         for x in (tx0 - MM_TO_PT, tx1 + MM_TO_PT):
             if sx0 + .3 <= x <= sx1 - .3:
                 segments.extend((x, start, x, end) for start, end in y_guides)
@@ -88,14 +87,26 @@ def _guide_spans(low, high, length):
             for fraction in (1 / 6, 5 / 6)]
 
 
-def _mark_span(edge, low, high, direction, gap, length, strict):
-    start = edge + direction * gap
-    limit = (low + .3) if direction < 0 else (high - .3)
-    extent = min(length, (limit - start) * direction)
-    if extent < 1:
+def _mark_span(edge, across, direction, axis, stock, obstacles, strict):
+    low, high = stock[axis], stock[axis + 2]
+    room = ((edge - low) if direction < 0 else (high - edge)) - .3
+    cross = 1 - axis
+    # Shorten a tick to the first neighbouring piece in its path. Rejecting
+    # the whole preferred length would leave no corner marks in narrow gutters.
+    for box in obstacles:
+        if not box[cross] - .3 <= across <= box[cross + 2] + .3:
+            continue
+        near, far = ((edge - box[axis + 2], edge - box[axis]) if direction < 0
+                     else (box[axis] - edge, box[axis + 2] - edge))
+        if far >= 0:
+            room = min(room, near - .3)
+    if room < 1.3:
         if strict:
-            raise ValueError(tr("Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen."))
+            raise ValueError(tr("Für Schnittmarken rund um die BleedBox mindestens 0,6 mm Platz lassen."))
         return None
+    gap = min(2, room - 1)
+    start = edge + direction * gap
+    extent = min(7, room - gap)
     return start, start + direction * extent
 
 

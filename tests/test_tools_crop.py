@@ -130,6 +130,56 @@ def test_crop_sections_show_sheet_size_and_bleedbox_labels():
         _dispose(panel)
 
 
+def test_cut_marks_on_small_stock_use_declared_boxes_and_keep_room_when_extending():
+    import pikepdf
+    from tools.i18n import tr
+
+    source = os.path.join(_TMP, "small-stock-with-bleed.pdf")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(96 * MM, 67 * MM))
+        page.obj["/BleedBox"] = pikepdf.Array([v * MM for v in (2.5, 3, 93.5, 64)])
+        page.obj["/TrimBox"] = pikepdf.Array([v * MM for v in (3.5, 4, 92.5, 63)])
+        pdf.save(source)
+
+    _open(source)
+    panel = CropResizePanel()
+    try:
+        panel._press_marks.setChecked(True)
+        assert _wait_for(lambda: (panel._render_preview(560, 420, 1, async_load=True)[0]
+                                  is not None and panel._piece_boxes))
+        out = os.path.join(_TMP, "small-stock-cut-marks.pdf")
+        panel.save_pdf = lambda *_: out
+        panel.open_result = lambda *_: None
+        _sync_async(panel)
+        # Include a tight but usable 0.75 mm slug along the horizontal axis.
+        for width, height in ((96, 67), (92.5, 67), (106, 77)):
+            if width != 96:
+                panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
+                panel._media_format.set_custom_size(width, height)
+            with patch.object(panel, "_render_sheet", wraps=panel._render_sheet) as draw:
+                preview, _ = panel._render_preview(560, 420, 1)
+                assert preview is not None
+                preview_marks = draw.call_args.args[-2][3]
+            panel._run_action()
+            with pikepdf.open(out) as pdf:
+                page = pdf.pages[0]
+                dx, dy = (width - 96) / 2, (height - 67) / 2
+                for box, expected in ((page.mediabox, (0, 0, width, height)),
+                                      (page.bleedbox, (2.5 + dx, 3 + dy, 93.5 + dx, 64 + dy)),
+                                      (page.trimbox, (3.5 + dx, 4 + dy, 92.5 + dx, 63 + dy))):
+                    assert all(abs(float(a) / MM - b) < .001 for a, b in zip(box, expected))
+                stream = page.obj.Contents[-1].read_bytes()
+                marks = [tuple(float(line.split()[i]) for i in (0, 1, 3, 4))
+                         for line in stream.splitlines() if line.endswith(b" l S")]
+                assert len(marks) == len(preview_marks) == 16
+                assert all(abs(a - b) <= .006 for actual, expected in zip(marks, preview_marks)
+                           for a, b in zip(actual, expected))
+                assert all(0 < x < width * MM and 0 < y < height * MM
+                           for x0, y0, x1, y1 in marks for x, y in ((x0, y0), (x1, y1)))
+    finally:
+        _dispose(panel)
+
+
 def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
     import pikepdf
     from tools.i18n import tr
@@ -229,6 +279,16 @@ def test_press_layout_validates_stock_and_can_position_artwork_off_center():
             raise AssertionError("export accepted cut marks without room on the sheet")
         with open(out, "rb") as file:
             assert file.read() == b"previous output"
+        # A source without declared bleed uses its original visible area.
+        # Extending the paper on all sides now leaves room around that area.
+        panel.sync_cb.setChecked(True)
+        panel.cl2.setValue(-3)
+        assert panel._render_preview(400, 500, 1)[0] is not None
+        panel.open_result = lambda *_: None
+        panel._run_action()
+        page = PdfReader(out).pages[0]
+        assert abs(float(page.bleedbox.left) / MM - 3) < .001
+        assert abs(float(page.bleedbox.bottom) / MM - 3) < .001
     finally:
         _dispose(panel)
 

@@ -90,8 +90,8 @@ _EN: dict[str, str] = {
     "Die BleedBox liegt außerhalb der gewählten Fläche.":
         "The BleedBox lies outside the chosen area.",
     "Die TrimBox passt nicht in die BleedBox.": "The TrimBox does not fit inside the BleedBox.",
-    "Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen.":
-        "Leave at least 1.2 mm around the BleedBox for cut marks.",
+    "Für Schnittmarken rund um die BleedBox mindestens 0,6 mm Platz lassen.":
+        "Leave at least 0.6 mm around the BleedBox for cut marks.",
     "Abstände zur CropBox": "Insets from CropBox",
     "Abstände zur BleedBox": "Insets from BleedBox",
     "Die BleedBox folgt dem Endformat und dem Anschnitt.": "Finished size and bleed determine the BleedBox.",
