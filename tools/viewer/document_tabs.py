@@ -1,6 +1,6 @@
 """The document selector and document pages share a model but occupy different rows."""
 
-from PyQt6.QtCore import (QEasingCurve, QEvent, QPointF, QRectF, QSignalBlocker, Qt,
+from PyQt6.QtCore import (QEasingCurve, QPointF, QRectF, QSignalBlocker, Qt,
                           QVariantAnimation, pyqtSignal)
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (QHBoxLayout, QPushButton, QSizePolicy, QStackedWidget,
@@ -118,8 +118,6 @@ class DocumentTabs(QWidget):
     tabCloseRequested = pyqtSignal(int)
     openRequested = pyqtSignal()
 
-    _OPEN_SLOT = 32
-
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
@@ -144,11 +142,9 @@ class DocumentTabs(QWidget):
         self._bar.setUsesScrollButtons(True)
         self._bar.setDocumentMode(True)
         row.addWidget(self._bar)
-        # Keep the plus reachable at the end of the strip if overflow scrolls
-        # the first tab's slot out of view.
-        row.addSpacing(self._OPEN_SLOT)
-        row.addStretch()
-        layout.addWidget(strip)
+        # Give the plus its own space after the tab bar, including when
+        # overflow arrows take up the bar's trailing edge.
+        row.addSpacing(3)
         self._open_button = QPushButton("+", strip)
         self._open_button.setObjectName("documentTabOpen")
         self._open_button.setFixedSize(26, 26)
@@ -156,8 +152,9 @@ class DocumentTabs(QWidget):
         self._open_button.setAccessibleName(tr("Datei öffnen"))
         self._open_button.setToolTip(tr("Datei öffnen") + "  (Ctrl+O)")
         self._open_button.clicked.connect(self.openRequested)
-        self._bar.installEventFilter(self)
-        strip.installEventFilter(self)
+        row.addWidget(self._open_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addStretch()
+        layout.addWidget(strip)
         self._sync_open_button()
         self._drop_preview = _TabDropPreview(strip)
         self.pages = QStackedWidget()
@@ -166,7 +163,6 @@ class DocumentTabs(QWidget):
 
         self._bar.currentChanged.connect(self._select_page)
         self._bar.tabCloseRequested.connect(self.tabCloseRequested)
-        self._bar.tabMoved.connect(self._relayout_first_tab)
 
     def set_workspace(self, workspace):
         """A main window can put the pages in its preview stack below the strip."""
@@ -175,41 +171,14 @@ class DocumentTabs(QWidget):
     def tabBar(self):
         return self._bar
 
-    def eventFilter(self, obj, event):
-        # QTabBar scrolls its rectangles without a signal when an overflow
-        # arrow is used. Sync with the new coordinates before it paints.
-        if ((obj is self._bar and event.type() == QEvent.Type.Paint)
-                or (obj is self._open_button.parentWidget()
-                    and event.type() == QEvent.Type.Resize)):
-            self._position_open_button()
-        return super().eventFilter(obj, event)
-
-    def _relayout_first_tab(self):
-        # Qt moves the measured width with the tab. Measure again so the
-        # first-position stylesheet margin follows the slot, not the document.
-        self._bar.setIconSize(self._bar.iconSize())
-
     def _sync_open_button(self):
         button = self._open_button
         button.setProperty("emptyStrip", not self.count())
         button.style().unpolish(button)
         button.style().polish(button)
-        self._position_open_button()
 
-    def _position_open_button(self):
-        button = self._open_button
-        strip = button.parentWidget()
-        inset = (self._OPEN_SLOT - button.width()) // 2
-        x = inset
-        if self.count():
-            end = self._bar.x() + self._bar.tabRect(0).right() + 1
-            left, right = self._visible_tab_bounds()
-            slot = end - self._OPEN_SLOT
-            x = (slot if left <= slot and end <= right
-                 else strip.width() - self._OPEN_SLOT) + inset
-        button.move(x, (strip.height() - button.height()) // 2)
-
-    def _visible_tab_bounds(self):
+    def drop_position(self, x):
+        """Resolve a strip coordinate against the visible native tab slots."""
         bar = self._bar
         left = bar.x()
         right = left + bar.width()
@@ -220,17 +189,11 @@ class DocumentTabs(QWidget):
                     left = max(left, bar.x() + button.geometry().right() + 1)
                 else:
                     right = min(right, bar.x() + button.x())
-        return min(left, right), right
+        left = min(left, right)
 
-    def drop_position(self, x):
-        """Resolve a strip coordinate against the visible native tab slots."""
-        bar = self._bar
-        left, right = self._visible_tab_bounds()
         index, marker = self.count(), left
         for i in range(self.count()):
             rect = bar.tabRect(i).translated(bar.x(), 0)
-            if i == 0:
-                rect.adjust(0, 0, -self._OPEN_SLOT, 0)
             if rect.right() < left:
                 continue
             if rect.left() >= right:
