@@ -374,6 +374,7 @@ _EN: dict[str, str] = {
     "Tab schließen": "Close tab",
     "1 Seite": "1 page",
     "1 Datei": "1 file",
+    "Kopieren: {p0}": "Copy: {p0}",
     "Speichern unter…": "Save as…",
     "{p0} Seite(n) in einem neuen Tab oeffnen.": "Open {p0} page(s) in a new tab.",
     "Sollen die Seiten hier ebenfalls bleiben?": "Should the pages also stay here?",

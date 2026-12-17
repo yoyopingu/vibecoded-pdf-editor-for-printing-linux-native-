@@ -198,6 +198,7 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   The tab strip shows a pointer preview and insertion marker for page and
   file card drops. Commit the new tab at the advertised slot, and only remove
   pages from the source once the destination PDF tab has opened.
+  Holding Ctrl at drop time copies pages and leaves the source model intact.
 - New widgets use `_TV` / `apply_theme_globally`. Check light and dark.
 - Language selection saves the next launch's preference and shows an information
   dialog. Keep the current session and its translation language intact; never

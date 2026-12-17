@@ -377,15 +377,24 @@ class PageViewerPanel(QWidget):
         in_strip = obj is bar or strip.y() <= position.y() < strip.y() + strip.height()
         x = position.x() + bar.x() if obj is bar else position.x() - strip.x()
         if in_strip:
+            page_drag = isinstance(source, PageCard)
+            # Use the live modifier state so Ctrl can be pressed or released
+            # after the drag starts. The MIME text describes its initial state.
+            copy = page_drag and bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
             if kind == QEvent.Type.Drop:
                 index, _ = self.tabs.drop_position(x)
-                if self._drop_card_on_tab_bar(source, index):
+                accepted = self._drop_card_on_tab_bar(source, index, copy=copy)
+                if accepted:
                     self.tabs.dismiss_drop_preview(self.tabs.currentWidget())
-                    event.acceptProposedAction()
-                    return True
             else:
-                self.tabs.show_drop_preview(x, self._tab_drop_label(source))
-                event.acceptProposedAction()
+                self.tabs.show_drop_preview(x, self._tab_drop_label(source, copy=copy))
+                accepted = True
+            if accepted:
+                if page_drag:
+                    event.setDropAction(Qt.DropAction.CopyAction if copy else Qt.DropAction.MoveAction)
+                    event.accept()
+                else:
+                    event.acceptProposedAction()
                 return True
         self.tabs.dismiss_drop_preview()
         # Enter can arrive over the workspace before the cursor reaches the
@@ -396,17 +405,18 @@ class PageViewerPanel(QWidget):
             event.ignore()
         return True
 
-    def _tab_drop_label(self, card):
+    def _tab_drop_label(self, card, *, copy=False):
         if isinstance(card, PageCard):
             tab = self._current()
             count = len(tab.model.selected) if tab is not None else 0
-            return tr("1 Seite") if count <= 1 else tr("{p0} Seiten").format(p0=count)
+            label = tr("1 Seite") if count <= 1 else tr("{p0} Seiten").format(p0=count)
+            return tr("Kopieren: {p0}").format(p0=label) if copy else label
         tab = self.tabs.currentWidget()
         selected = tab._grid._selected if isinstance(tab, MergeOrderWidget) else ()
         count = len(selected) if card.pos in selected else 1
         return tr("1 Datei") if count == 1 else tr("{p0} Dateien").format(p0=count)
 
-    def _drop_card_on_tab_bar(self, card, index=None):
+    def _drop_card_on_tab_bar(self, card, index=None, *, copy=False):
         """Use the actual drag source, not the positional text MIME payload.
 
         Both grids encode positions as plain text for their own reordering, so
@@ -446,7 +456,7 @@ class PageViewerPanel(QWidget):
                     def open_tab(path, title):
                         return self._open_result_tab(path, title, index=index)
 
-                    if not tab._manage_panel.move_selection_to_new_tab(open_tab):
+                    if not tab._manage_panel.open_selection_in_new_tab(open_tab, move=not copy):
                         return False
                     if not tab.model.order:
                         self._close_tab(self.tabs.indexOf(tab))

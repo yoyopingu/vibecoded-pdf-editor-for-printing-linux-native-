@@ -475,7 +475,7 @@ def test_blank_tab_strip_accepts_file_card_drop():
 
 def test_blank_tab_strip_accepts_page_card_drop():
     """The same blank target moves pages, not just whole files."""
-    from PyQt6.QtCore import QEvent, QPointF
+    from PyQt6.QtCore import QEvent, QPointF, Qt
     from tools.viewer.panel import PageViewerPanel
 
     vp = PageViewerPanel(); vp.resize(1000, 600); vp.show()
@@ -495,18 +495,22 @@ def test_blank_tab_strip_accepts_page_card_drop():
         def type(self): return QEvent.Type.Drop
         def source(self): return card
         def position(self): return point
-        def acceptProposedAction(self): self.accepted = True
+        def modifiers(self): return Qt.KeyboardModifier.NoModifier
+        def setDropAction(self, action): self.action = action
+        def accept(self): self.accepted = True
         def ignore(self): self.accepted = False
 
     event = DropEvent()
     assert vp.eventFilter(tabs, event) and event.accepted
+    assert event.action == Qt.DropAction.MoveAction
     assert uid not in source_tab.model.order
     assert tabs.count() == 2
     vp.deleteLater()
 
 
 def test_drag_preview_tracks_the_pointer_and_inserts_at_the_marked_slot():
-    from PyQt6.QtCore import QEvent, QPointF
+    from PyQt6.QtCore import QEvent, QPointF, Qt
+    from tools.i18n import tr
     from tools.viewer.panel import PageViewerPanel
 
     vp = PageViewerPanel()
@@ -525,20 +529,26 @@ def test_drag_preview_tracks_the_pointer_and_inserts_at_the_marked_slot():
         preview = tabs._drop_preview
 
         class DragEvent:
-            def __init__(self, kind, x):
+            def __init__(self, kind, x, ctrl):
                 self.kind = kind
                 self.x = x
+                self.ctrl = ctrl
                 self.accepted = False
 
             def type(self): return self.kind
             def source(self): return card
             def position(self): return QPointF(self.x, bar.height() / 2)
-            def acceptProposedAction(self): self.accepted = True
+            def modifiers(self):
+                return (Qt.KeyboardModifier.ControlModifier if self.ctrl
+                        else Qt.KeyboardModifier.NoModifier)
+            def setDropAction(self, action): self.action = action
+            def accept(self): self.accepted = True
             def ignore(self): self.accepted = False
 
-        def drag(kind, x):
-            event = DragEvent(kind, x)
+        def drag(kind, x, ctrl=False):
+            event = DragEvent(kind, x, ctrl)
             assert vp.eventFilter(bar, event) and event.accepted
+            return event.action
 
         drag(QEvent.Type.DragEnter, 5)
         assert preview.isVisible()
@@ -551,13 +561,25 @@ def test_drag_preview_tracks_the_pointer_and_inserts_at_the_marked_slot():
 
         between = bar.tabRect(1).left() + 8
         drag(QEvent.Type.DragEnter, 5)
-        drag(QEvent.Type.DragMove, between)
+        assert drag(QEvent.Type.DragMove, between, ctrl=True) == Qt.DropAction.CopyAction
+        assert preview._label == tr("Kopieren: {p0}").format(
+            p0=tr("{p0} Seiten").format(p0=2))
         assert preview._x == between and preview._marker == bar.tabRect(1).left()
+        assert drag(QEvent.Type.DragMove, between) == Qt.DropAction.MoveAction
         assert _wait_for(lambda: preview._opacity > 0.9)
-        drag(QEvent.Type.Drop, between)
+        before = list(first.model.order)
+        first.model.rotations[before[0]] = 90
+        history_before = list(first._manage_panel._history)
+        # Ctrl is pressed again at release, so the drop itself must copy.
+        assert drag(QEvent.Type.Drop, between, ctrl=True) == Qt.DropAction.CopyAction
         result = tabs.currentWidget()
         assert tabs.widget(0) is first and tabs.widget(1) is result and tabs.widget(2) is second
-        assert len(result.model.order) == 2 and len(first.model.order) == 3
+        assert first.model.order == before and first.model.selected == set(before[:2])
+        assert first._manage_panel._history == history_before
+        with PdfReader(result.pdf_path) as copied, PdfReader(first.pdf_path) as source:
+            assert [page.extract_text() for page in copied.pages] == [
+                page.extract_text() for page in source.pages[:2]]
+            assert copied.pages[0].rotation == 90
         assert preview.isHidden() or preview._dock is not None
         assert _wait_for(preview.isHidden)
     finally:
