@@ -132,7 +132,7 @@ class DocumentTabs(QWidget):
         strip.setMinimumHeight(36)
         row = QHBoxLayout(strip)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(0)
+        row.setSpacing(3)
         self._bar = _DocumentTabBar()
         self._bar.setObjectName("documentTabBar")
         self._bar.setTabsClosable(True)
@@ -144,7 +144,6 @@ class DocumentTabs(QWidget):
         row.addWidget(self._bar)
         # Give the plus its own space after the tab bar, including when
         # overflow arrows take up the bar's trailing edge.
-        row.addSpacing(3)
         self._open_button = QPushButton("+", strip)
         self._open_button.setObjectName("documentTabOpen")
         self._open_button.setFixedSize(26, 26)
@@ -172,8 +171,11 @@ class DocumentTabs(QWidget):
         return self._bar
 
     def _sync_open_button(self):
+        # An empty QTabBar can still reserve space for its scroll buttons.
+        empty = self.count() == 0
+        self._bar.setVisible(not empty)
         button = self._open_button
-        button.setProperty("emptyStrip", not self.count())
+        button.setProperty("emptyStrip", empty)
         button.style().unpolish(button)
         button.style().polish(button)
 

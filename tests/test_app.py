@@ -884,6 +884,7 @@ def test_document_tab_plus_opens_files_and_follows_the_last_tab():
 
         _app.processEvents()
         assert plus.isVisible() and plus.property("emptyStrip")
+        assert plus.x() == strip.contentsRect().left()
         for theme in ("light", "dark"):
             MAIN.apply_theme_globally(theme)
             _app.processEvents()
@@ -915,7 +916,7 @@ def test_document_tab_plus_opens_files_and_follows_the_last_tab():
         bar.tabCloseRequested.emit(0)
         _app.processEvents()
         assert plus.isVisible() and plus.property("emptyStrip")
-        assert plus.x() < strip.width() // 2
+        assert plus.x() == strip.contentsRect().left()
     finally:
         win.close()
         win.deleteLater()
