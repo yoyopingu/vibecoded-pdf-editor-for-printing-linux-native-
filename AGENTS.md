@@ -380,6 +380,10 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   outward and falls off the sheet.
 - Imposed jobs are spooled at scale index fixed and 100 %, because the page
   is already the sheet. Booklet forces the orientation the sheet actually has.
+- The spool's Ghostscript rewrite emits PDF 1.7 (`_GS_COMPAT` in `spool.py`).
+  The Xerox queues pass the file through RAW and the printer's own reader draws
+  it; that reader blanks the 1.5 rewrite of a document while 1.7 and the source
+  print in full. Do not lower it without testing on the press.
 - Collate is the `collate` property (bool), not a checkbox. `orient_idx` is
   0 auto, 1 portrait, 2 landscape.
 - Enter prints (`_make_enter_print`). The preview's page arrows are

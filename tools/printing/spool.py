@@ -17,6 +17,13 @@ from tools.printing.content import DOCUMENT, prepare_print_pdf
 from tools.printing.handling import size_orientation
 from tools.printing.progress import page_update
 
+# The printer's own reader, not CUPS, draws the job: these queues pass the PDF
+# through untouched, so the rewrite Ghostscript produces below is the only file
+# the printer ever sees. Xerox firmware (observed on the AltaLink C8145) renders
+# that rewrite's PDF 1.5 output as blank pages while the same rewrite at 1.7
+# prints in full, and the source document (1.7) prints as is.
+_GS_COMPAT = "1.7"
+
 def _run_capturing(cmd, timeout):
     """subprocess.run with the shape every call to lp/lpstat/lpoptions/
     Ghostscript here wants: stdout and stderr captured as text, with whatever
@@ -221,7 +228,7 @@ def print_path_redraws_the_page(pdf_path, page_index=0, timeout=30):
 
         r = _run_capturing([
             gs_bin, "-dBATCH", "-dNOPAUSE", "-dQUIET", "-sDEVICE=pdfwrite",
-            "-dCompatibilityLevel=1.5", "-dPDFSETTINGS=/printer",
+            f"-dCompatibilityLevel={_GS_COMPAT}", "-dPDFSETTINGS=/printer",
             "-dEmbedAllFonts=true", "-dSubsetFonts=true",
             f"-sOutputFile={through}", gs_in], timeout=timeout)
         if r.returncode != 0 or not os.path.getsize(through):
@@ -801,7 +808,7 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
                 gs_bin, "-dBATCH", "-dNOPAUSE", "-dQUIET",
                 "-sDEVICE=pdfwrite",
                 "-dAutoRotatePages=/None",
-                "-dCompatibilityLevel=1.5",
+                f"-dCompatibilityLevel={_GS_COMPAT}",
                 "-dPDFSETTINGS=/printer",
                 "-dEmbedAllFonts=true",
                 "-dSubsetFonts=true",
@@ -951,7 +958,7 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
                 gs_bin, "-dBATCH", "-dNOPAUSE", "-dQUIET",
                 "-sDEVICE=pdfwrite",
                 "-dAutoRotatePages=/None",
-                "-dCompatibilityLevel=1.5",
+                f"-dCompatibilityLevel={_GS_COMPAT}",
                 "-dPDFSETTINGS=/printer",
                 "-dEmbedAllFonts=true",
                 "-dSubsetFonts=true",
