@@ -385,6 +385,8 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   is already the sheet. Booklet forces the orientation the sheet actually has.
 - Collate is the `collate` property (bool), not a checkbox. `orient_idx` is
   0 auto, 1 portrait, 2 landscape.
+- On printer changes, start one-sided unless the selected printer has a
+  saved duplex job preference. Qt and CUPS defaults must not tick the box.
 - Enter prints (`_make_enter_print`). The preview's page arrows are
   `QPushButton`s and would otherwise become the dialog's default button.
   A focused Abbrechen still cancels.

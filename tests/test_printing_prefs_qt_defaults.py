@@ -18,8 +18,8 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
     and every later open. The first open looked right, which is what made it
     easy to believe it was fixed.
 
-    Qt is consulted only because it answers instantly. It is the weakest source
-    and has to be applied first, not last."""
+    One-sided must be stable from the moment the printer is selected, even
+    before the queue replies and even if the queue itself defaults to duplex."""
     import tools.printing.dialog as dialog_mod
     from PyQt6.QtPrintSupport import QPrinter
     from PyQt6.QtGui import QPageSize
@@ -40,8 +40,10 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
                 dlg.printer_combo.blockSignals(True)
                 dlg.printer_combo.clear()
                 dlg.printer_combo.addItem("office", "office")
+                dlg.printer_combo.addItem("press", "press")
                 dlg.printer_combo.blockSignals(False)
                 dlg._on_printer_changed()
+                assert not dlg.duplex_check.isChecked(), "Qt briefly enabled two-sided"
                 _spin(40, 0.0)
                 # What this has always guarded is that Qt's guess does not
                 # win. It cannot now: no paper is chosen at all, so nothing
@@ -53,6 +55,17 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
                     f"open {attempt + 1}: Qt's Letter beat the queue")
                 assert dlg.duplex_check.isChecked() is False, (
                     f"open {attempt + 1}: Qt's duplex beat the queue's one-sided")
+                # Exercise a switch from a queue with duplex selected to
+                # one whose driver defaults to duplex without an app preference.
+                dlg.duplex_check.click()
+                assert dlg.duplex_check.isChecked()
+                dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData("press"))
+                assert not dlg.duplex_check.isChecked()
+                dlg._apply_queue_info("press", {"defaults": {
+                    "duplex": True, "duplex_edge": "short"}})
+                assert not dlg.duplex_check.isChecked()
+                assert not dlg.duplex_edge_combo.isEnabled()
+                assert dlg.duplex_edge_combo.currentData() == "long"
     finally:
         prefs.forget()
         for tab, dlg in opened:

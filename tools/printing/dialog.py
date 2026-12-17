@@ -1470,12 +1470,6 @@ class PrintDialog(QDialog):
             self._source_keyword = None
             self.source_combo.setEnabled(False)
 
-        # ── What the queue is set to ─────────────────────────────────────────
-        # Only where the user has not already said otherwise for this printer:
-        # what they used last outranks the queue's default, and the queue's
-        # default outranks whatever Qt guessed.
-        saved = prefs.for_printer(printer_name)
-        defaults = info.get("defaults") or {}
         if self._settings_touched:
             return                       # they have already said what they want
         # The queue's default paper is deliberately not selected here. Doing so
@@ -1485,13 +1479,6 @@ class PrintDialog(QDialog):
         # SRA3 went in, the job still carried A4 and printed an A4 area on it.
         # Leaving the combo on "Drucker-Standard" sends nothing and follows the
         # queue wherever it goes.
-        if "duplex" in defaults and "duplex" not in saved:
-            self.duplex_check.setChecked(bool(defaults["duplex"]))
-            ei = self.duplex_edge_combo.findData(defaults.get("duplex_edge", "long"))
-            if ei >= 0:
-                self.duplex_edge_combo.setCurrentIndex(ei)
-            self.duplex_edge_combo.setEnabled(self.duplex_check.isChecked())
-
         self._restore_saved(printer_name)
         self._sync_preview()
 
@@ -1826,28 +1813,14 @@ class PrintDialog(QDialog):
             self.paper_combo.blockSignals(False)
 
             # ── Duplex ────────────────────────────────────────────────────────
-            # Qt's supportedDuplexModes()/defaultDuplexMode() is UNRELIABLE for
-            # driverless/IPP printers on Linux/CUPS — it reports DuplexNone even
-            # for printers that clearly duplex (verified: Brother HL-L5210DN,
-            # EPSON ET-8500). The real job is spooled via lp/CUPS (not QPrinter),
-            # and CUPS applies the sides= option regardless, so gating the
-            # checkbox on this query wrongly greyed it out (the "cosmetic" bug).
-            # Keep the control ALWAYS enabled; use the query only for a default.
+            # Start one-sided unless this printer has a saved job preference.
+            # Qt's duplex guess and the queue's own default must never tick
+            # the box, even briefly while a background query is in flight.
             self.duplex_check.setEnabled(True)
-            default_duplex, edge = False, "long"
-            if valid:
-                try:
-                    dm = info.defaultDuplexMode()
-                    default_duplex = (dm != QPrinter.DuplexMode.DuplexNone)
-                    if dm == QPrinter.DuplexMode.DuplexShortSide:
-                        edge = "short"
-                except Exception:
-                    logging.debug("Qt has no default duplex mode for this queue",
-                                  exc_info=True)
-            self.duplex_check.setChecked(default_duplex)
-            ei = self.duplex_edge_combo.findData(edge)
-            if ei >= 0:
-                self.duplex_edge_combo.setCurrentIndex(ei)
+            saved = prefs.for_printer(printer_name)
+            self.duplex_check.setChecked(saved.get("duplex") is True)
+            edge = "short" if saved.get("duplex_edge") == "short" else "long"
+            self.duplex_edge_combo.setCurrentIndex(self.duplex_edge_combo.findData(edge))
             # Explicitly sync the edge combo to the checkbox — setChecked() only
             # emits toggled() when the state actually changes, so an unchanged
             # (still-unchecked) checkbox would otherwise leave the combo stale.
@@ -1893,14 +1866,8 @@ class PrintDialog(QDialog):
             # Everything above was the dialog setting itself up, not the user.
             self._settings_touched = False
 
-            # Last, not first. Everything above is what Qt believes, and Qt is
-            # the weakest source — it is consulted only because it answers
-            # instantly. Asking CUPS from the top of this method looked harmless
-            # while the answer arrived later, but the answer is cached for the
-            # session and a cached one is applied on the spot, after which every
-            # line above overwrote it. That is why the second and every later
-            # open came back to Letter and to two-sided, and why a remembered
-            # setting did not survive: the restore happens in the same step.
+            # The cached answer can apply synchronously, including saved
+            # preferences. Load it after building the destination's controls.
             self._load_queue_info(printer_name)
 
         except Exception:
