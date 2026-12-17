@@ -567,6 +567,7 @@ _EN: dict[str, str] = {
         "Short edge: the back is rotated 180° "
         "(bound on the short edge, like a notepad).",
     "Drucker werden geladen…": "Loading printers…",
+    "Drucker-Standardeinstellungen werden geladen…": "Loading printer defaults…",
     "Kein Drucker gefunden": "No printer found",
     "In PDF drucken": "Print to PDF",
     "PDF wird geschrieben…": "Writing the PDF…",

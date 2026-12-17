@@ -215,6 +215,13 @@ def test_queue_defaults_come_from_cups_not_qt():
     with _stub_queue("media/Media Size: *iso_a4_210x297mm na_letter_8.5x11in\n"
                      "sides/2-Sided Printing: *one-sided two-sided-long-edge\n"):
         assert queue_defaults("q") == {"duplex": False, "duplex_edge": "long"}
+    with _stub_queue("Duplex/2-Sided Printing: *Off DuplexNoTumble\n"):
+        assert queue_defaults("q") == {"duplex": False, "duplex_edge": "long"}
+    with _stub_queue("Duplex/2-Sided Printing: *Unknown DuplexNoTumble\n"):
+        assert queue_defaults("q") == {}
+    with _stub_queue("Duplex/2-Sided Printing: None *DuplexTumble\n"
+                     "sides/2-Sided Printing: *one-sided two-sided-long-edge\n"):
+        assert queue_defaults("q") == {"duplex": False, "duplex_edge": "long"}
 
     # A queue that only talks about paper size answers with nothing, rather
     # than a size the dialog would have to carry onto the job.

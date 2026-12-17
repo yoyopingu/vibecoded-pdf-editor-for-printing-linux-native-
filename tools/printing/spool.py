@@ -330,16 +330,21 @@ def queue_defaults(printer_name):
     options = printer_options(printer_name)
     found = {}
 
-    if "Duplex" in options:                     # PPD: None / DuplexNoTumble / DuplexTumble
-        default = (options["Duplex"][2] or "").lower()
-        if default:
-            found["duplex"] = default != "none"
-            found["duplex_edge"] = "short" if "tumble" == default[6:] else "long"
-    elif "sides" in options:                    # IPP: one-sided / two-sided-*
-        default = (options["sides"][2] or "").lower()
-        if default:
-            found["duplex"] = default != "one-sided"
-            found["duplex_edge"] = "short" if default.endswith("short-edge") else "long"
+    # Apply duplex only for an understood system default. A driver may
+    # report "Off" or a vendor-specific value instead of "None".
+    for keyword, modes in (
+        ("sides", {"one-sided": None, "two-sided-long-edge": "long",
+                   "two-sided-short-edge": "short"}),
+        ("Duplex", {"none": None, "off": None, "simplex": None,
+                    "duplexnotumble": "long", "duplextumble": "short"}),
+    ):
+        entry = options.get(keyword)
+        default = (entry[2] or "").lower() if entry else ""
+        if default in modes:
+            edge = modes[default]
+            found["duplex"] = edge is not None
+            found["duplex_edge"] = edge or "long"
+            break
 
     # QPrinterInfo.defaultColorMode() has reported grayscale for colour CUPS
     # queues here. The bitmap path uses QPrinter, so resolve its "printer

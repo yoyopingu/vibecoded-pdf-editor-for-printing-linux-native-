@@ -10,8 +10,9 @@ machine is not the same drawer on another, and a saved paper size from a
 different queue may not even exist on this one. The printer itself is
 remembered globally — that is the one the dialog should open on.
 
-Without a saved job for the selected printer, the dialog starts one-sided.
-Paper and colour can still be left to the queue.
+On initial open, the dialog restores the last successful job's settings
+for the selected printer or starts one-sided. Within the dialog, switching
+printers uses the selected queue's system defaults for printer settings.
 """
 
 import json
