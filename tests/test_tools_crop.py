@@ -692,6 +692,51 @@ def test_cropbox_fixed_and_custom_sizes_stay_inside_mediabox():
         _dispose(panel)
 
 
+def test_bleedbox_per_side_fields_grow_and_shrink_the_bleedbox():
+    import pikepdf
+    from tools.i18n import tr
+    _open(FX["normal"])
+    panel = CropResizePanel()
+    try:
+        # A chosen BleedBox smaller than the sheet leaves the per-side
+        # fields room to grow it back towards the sheet edge.
+        panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._media_format.set_custom_size(220, 307)
+        panel._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._crop_format.set_custom_size(210, 297)
+        assert panel._bleed_edges.fields[0].minimum() < 0
+        out = os.path.join(_TMP, "bleedbox_per_side.pdf")
+        panel.save_pdf = lambda *_: out
+        panel.open_result = lambda *_: None
+        for value, size, bleed in ((-3, "216.00 × 303.00", (2, 2, 218, 305)),
+                                   (3, "204.00 × 291.00", (8, 8, 212, 299))):
+            for field in panel._bleed_edges.fields:
+                field.setValue(value)
+            pm, info = panel._render_preview(400, 500, 1)
+            assert pm is not None and "BleedBox" in info
+            assert size in panel.sheet.size_label.text()
+            _sync_async(panel)
+            panel._run_action()
+            with pikepdf.open(out) as pdf:
+                written = [float(v) / MM for v in pdf.pages[0].bleedbox]
+            assert all(abs(a - b) < .01 for a, b in zip(written, bleed)), written
+        # The linked field drives all four edges, and reset clears them
+        # like every other inset editor.
+        panel._bleed_edges.link.setChecked(True)
+        panel._bleed_edges.fields[0].setValue(4)
+        assert all(field.value() == 4 for field in panel._bleed_edges.fields)
+        panel._reset.click()
+        assert all(field.value() == 0 for field in panel._bleed_edges.fields)
+        # With the base area equal to the sheet there is no room to grow:
+        # the BleedBox stops at the sheet instead of running past it.
+        for field in panel._bleed_edges.fields:
+            field.setValue(-3)
+        pm, info = panel._render_preview(400, 500, 1)
+        assert pm is None and "BleedBox" in info
+    finally:
+        _dispose(panel)
+
+
 def test_cropbox_content_scaling_modes():
     from tools.i18n import tr
     from tools.panels._press_boxes import PressBoxes

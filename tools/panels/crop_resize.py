@@ -233,6 +233,7 @@ class CropResizePanel(BasePanel):
         self._scope.addWidget(self._sel_info)
 
         self._crop_format.changed.connect(self._crop_format_changed)
+        self._bleed_edges.changed.connect(self._update_preview)
         self._crop_scale.currentIndexChanged.connect(self._update_preview)
         self._crop_edges.changed.connect(self._manual_margin_edited)
         self._media_format.changed.connect(self._media_changed)
@@ -247,6 +248,16 @@ class CropResizePanel(BasePanel):
         self._crop_format = PaperFormatSelector(
             before=[tr("Unverändert"), tr("Wie Blattgröße")])
         self.sheet.form.addWidget(self._crop_format)
+        # The sign convention is the inverse of the sheet's Ränder: here a
+        # negative inset grows the box. The points ride on PressBoxes.bleed,
+        # so preview, N-Up preparation and the written /BleedBox share one
+        # geometry.
+        self._bleed_edges = Insets(tr("BleedBox je Kante"), signed=True)
+        self.sheet.form.addWidget(self._bleed_edges)
+        self._bleed_hint = QLabel(tr("+ verkleinert die BleedBox, − vergrößert sie."))
+        self._bleed_hint.setObjectName("dimLabel")
+        self._bleed_hint.setWordWrap(True)
+        self.sheet.form.addWidget(self._bleed_hint)
         self._crop_scale = QComboBox()
         self._crop_scale.setAccessibleName(tr("Inhalt skalieren"))
         for label, key in (
@@ -508,7 +519,7 @@ class CropResizePanel(BasePanel):
         pattern = (self._mark_pattern.currentData()
                    if include_marks and self._press_marks.isChecked() else None)
         return PressBoxes(
-            bleed=(0.0, 0.0, 0.0, 0.0),
+            bleed=self._bleed_edges.points(),
             trim=self._trim_insets.points() if trim_size is None else (0.0, 0.0, 0.0, 0.0),
             placement="actual",
             offset=(0.0, 0.0),
@@ -641,7 +652,7 @@ class CropResizePanel(BasePanel):
         with QSignalBlocker(self._crop_scale):
             self._crop_scale.setCurrentIndex(self._crop_scale.findData("fit"))
         self._crop_scale.setEnabled(False)
-        for editor in (self._crop_edges, self._trim_insets):
+        for editor in (self._crop_edges, self._bleed_edges, self._trim_insets):
             editor.link.setChecked(False)
             for field in editor.fields:
                 with QSignalBlocker(field):

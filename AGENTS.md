@@ -226,7 +226,10 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   Blattgröße" (use the sheet as the BleedBox area) and the fixed/custom size
   selector, plus content scaling modes (proportional fit, scale-and-crop,
   scale-and-stretch) applied when a target is active. It is centred inside
-  the sheet and can never exceed it. It writes `/BleedBox`; the output page's
+  the sheet and can never exceed it. Signed per-side fields grow (−) or
+  shrink (+) the BleedBox on every side within the sheet; they ride on
+  `PressBoxes.bleed`, so preview, N-Up preparation and the written box share
+  one geometry. It writes `/BleedBox`; the output page's
   MediaBox and CropBox stay at the chosen sheet size (never shrink CropBox to
   the BleedBox, or the resulting page looks wrong in viewers). The old
   separate BleedBox artwork/inset section is gone; TrimBox sits inside the

@@ -147,9 +147,12 @@ class PressBoxes:
             trim = default_trim
         else:
             trim = _inset(bleed, self.trim)
+        # The Beschnitt section can grow the BleedBox back into the slug
+        # between the chosen area and the sheet, so the containment limit
+        # is the sheet, not the area the format selector chose.
         if (min(bleed[2] - bleed[0], bleed[3] - bleed[1]) < 1
-                or min(bleed[0] - sheet[0], bleed[1] - sheet[1],
-                       sheet[2] - bleed[2], sheet[3] - bleed[3]) < -0.001):
+                or min(bleed[0] - outer[0], bleed[1] - outer[1],
+                       outer[2] - bleed[2], outer[3] - bleed[3]) < -0.001):
             raise ValueError(tr("Die BleedBox liegt außerhalb der gewählten Fläche."))
         if (min(trim[2] - trim[0], trim[3] - trim[1]) < 1
                 or any(delta < -0.001 for delta in (

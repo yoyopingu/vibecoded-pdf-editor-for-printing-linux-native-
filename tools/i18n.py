@@ -47,6 +47,9 @@ _EN: dict[str, str] = {
     "Wie Blattgröße": "Same as sheet size",
     "+ schneidet ab, − erweitert das Papier.":
         "+ crops, − extends the paper.",
+    "BleedBox je Kante": "BleedBox per edge",
+    "+ verkleinert die BleedBox, − vergrößert sie.":
+        "+ shrinks the BleedBox, − grows it.",
     "Inhalt skalieren": "Scale content",
     "Proportional skalieren": "Scale proportionally",
     "Skalieren und beschneiden": "Scale and crop",

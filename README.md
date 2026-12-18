@@ -326,7 +326,9 @@ cut marks print. The coloured guides stay on screen.
    This is the base size everything else is placed on.
 2. In **BleedBox**, **Unchanged** (the default) leaves the area equal to the
    sheet, **Same as sheet size** uses the whole sheet as the BleedBox area, and
-   a fixed or custom size centres a smaller BleedBox inside the sheet.
+   a fixed or custom size centres a smaller BleedBox inside the sheet. The
+   signed **BleedBox per edge** fields grow (−) or shrink (+) the BleedBox on
+   every side inside the sheet.
    **Scale content** decides how the page fills that area: **Scale
    proportionally** leaves white bands where proportions differ, **Scale and
    crop** fills every edge and cuts the overflow, and **Scale and stretch**
