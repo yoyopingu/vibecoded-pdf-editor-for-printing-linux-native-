@@ -29,8 +29,10 @@ Written in Python with PyQt6. The interface ships in German and English
   documents, vector drawings and PostScript files are converted on the way in.
 - Printing with page ranges, copies and collation, paper size and tray,
   orientation, scaling, duplex and a colour mode. The dialog reopens with
-  the last successful job's settings. Switching printers resets paper, tray,
-  colour and duplex to that printer's system defaults. Paper
+  the last successful job's settings. Switching printers resets paper, tray
+  and colour to that printer's system defaults; duplex keeps what was last
+  used on that printer, and the queue's duplex default only fills in a printer
+  with no remembered job. Paper
   defaults to **Wie im Drucker eingestellt** ("as set on the printer"), which
   sends no size at all and lets the queue's own setting stand — the right answer whenever what you mean to print
   on is what is loaded, and the only one that works for oversized stock like

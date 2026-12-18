@@ -12,7 +12,9 @@ remembered globally — that is the one the dialog should open on.
 
 On initial open, the dialog restores the last successful job's settings
 for the selected printer or starts one-sided. Within the dialog, switching
-printers uses the selected queue's system defaults for printer settings.
+printers uses the selected queue's system defaults for printer settings —
+the duplex choice excepted: what the operator last used on that printer,
+stored the moment they touch the box, outranks the queue's default.
 """
 
 import json
@@ -67,7 +69,11 @@ def for_printer(printer_name):
 
 
 def remember(printer_name, values):
-    """Store the settings a job was just sent with."""
+    """Store what the operator prints this printer with.
+
+    A successful job hands over its whole settings; the duplex dialog also
+    hands over its choice the moment the box is touched, so a choice made
+    but not yet printed survives the next printer switch."""
     if not printer_name:
         return
     kept = {k: v for k, v in values.items() if k in REMEMBERED}

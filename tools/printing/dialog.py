@@ -1409,6 +1409,28 @@ class PrintDialog(QDialog):
     def _note_duplex_change(self, *_):
         if not self._applying:
             self._duplex_touched = True
+            self._remember_duplex_choice()
+
+    def _remember_duplex_choice(self):
+        """Store the sides choice for the printer it was made on, at once.
+
+        Remembering only when a job succeeds left the choice invisible until
+        then: untick duplex, switch printers, switch back, and the queue's own
+        default ticked the box again — the setting the operator had just made
+        was gone, which is what made it look flaky. Written here it sticks
+        across switches and across sessions, and _apply_queue_info_now reads
+        the same store, so the queue's default has nothing left to override."""
+        name = self.printer_combo.currentData()
+        if not name or name in ("lp", "none"):
+            return
+        try:
+            saved = prefs.for_printer(name)
+            saved["duplex"] = self.duplex_check.isChecked()
+            saved["duplex_edge"] = self.duplex_edge_combo.currentData() or "long"
+            prefs.remember(name, saved)
+        except Exception:
+            logging.debug("print: could not remember the duplex choice",
+                          exc_info=True)
 
     def _load_queue_info(self, printer_name):
         """Refresh system defaults on each switch, off the GUI thread."""
@@ -1486,7 +1508,14 @@ class PrintDialog(QDialog):
             self.source_combo.setEnabled(False)
 
         if self._use_system_printer_defaults:
-            if not self._duplex_touched:
+            # The queue's duplex default speaks only for a printer this app
+            # knows nothing about: what the operator last used on it — the
+            # remembered job, or the choice stored the moment the box is
+            # touched — already sits on the controls, and an edit made since
+            # the switch is flagged. An answer that took a second to arrive
+            # may not undo either.
+            saved = prefs.for_printer(printer_name)
+            if not self._duplex_touched and "duplex" not in saved:
                 defaults = info.get("defaults") or {}
                 self.duplex_check.setChecked(defaults.get("duplex") is True)
                 edge = "short" if defaults.get("duplex_edge") == "short" else "long"
@@ -1825,13 +1854,24 @@ class PrintDialog(QDialog):
             self.paper_combo.blockSignals(False)
 
             # ── Duplex ────────────────────────────────────────────────────────
-            # Start one-sided until CUPS returns on a switch. On initial open,
-            # the last successful job can supply the setting immediately.
+            # Start from what this printer was last used with — an open and a
+            # switch alike. The queue's own default fills in a printer with no
+            # remembered job, and it arrives with the queue info, not here;
+            # until then the box keeps the operator's setting instead of
+            # blinking one-sided on a duplex-default press.
+            # _applying around the setup: this is the dialog setting itself
+            # up, and _note_duplex_change must not read a rebuilt control as
+            # an operator choice — it would store the printer's own starting
+            # state over it and smother the queue default with it.
             self.duplex_check.setEnabled(True)
-            saved = {} if self._use_system_printer_defaults else prefs.for_printer(printer_name)
-            self.duplex_check.setChecked(saved.get("duplex") is True)
-            edge = "short" if saved.get("duplex_edge") == "short" else "long"
-            self.duplex_edge_combo.setCurrentIndex(self.duplex_edge_combo.findData(edge))
+            saved = prefs.for_printer(printer_name)
+            self._applying = True
+            try:
+                self.duplex_check.setChecked(saved.get("duplex") is True)
+                edge = "short" if saved.get("duplex_edge") == "short" else "long"
+                self.duplex_edge_combo.setCurrentIndex(self.duplex_edge_combo.findData(edge))
+            finally:
+                self._applying = False
             # Explicitly sync the edge combo to the checkbox — setChecked() only
             # emits toggled() when the state actually changes, so an unchanged
             # (still-unchecked) checkbox would otherwise leave the combo stale.

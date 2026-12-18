@@ -7,7 +7,7 @@ import pypdfium2 as pdfium
 from unittest.mock import patch
 from tools.jobs import null_progress
 from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
+from tests.support import FX, _TMP, _app, _open, _page_labels, _spin, _wait_for
 from tests.printing_support import _print_dialog, _stub_queue, _fake_qt_printer
 
 
@@ -20,7 +20,10 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
     easy to believe it was fixed.
 
     Opening on a printer without saved settings starts one-sided. Switching
-    printers instead reloads system defaults for the selected queue."""
+    printers instead reloads system defaults for the selected queue — the
+    duplex excepted: what was last used on that printer outranks the queue's
+    default, or the box would flip to two-sided under an operator who prints
+    one-sided there."""
     import tools.printing.dialog as dialog_mod
     from PyQt6.QtPrintSupport import QPrinter
     from PyQt6.QtGui import QPageSize
@@ -91,8 +94,10 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
                 assert dlg.color_combo.currentData() == "auto"
                 assert dlg.source_combo.currentData() is None
                 assert dlg.copies_spin.value() == 2
-                assert not dlg.duplex_check.isChecked()
-                assert not dlg.duplex_edge_combo.isEnabled()
+                # …but not the duplex: office is remembered as two-sided, and
+                # that outranks the queue's one-sided default.
+                assert dlg.duplex_check.isChecked()
+                assert dlg.duplex_edge_combo.isEnabled()
                 assert dlg.duplex_edge_combo.currentData() == "long"
 
                 answer = switch("press")
@@ -105,5 +110,71 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
         for tab, dlg in opened:
             dlg.close()
             dlg.deleteLater(); tab.deleteLater()
+        _app.processEvents()
+
+
+def test_an_untick_survives_switching_away_and_back():
+    """The queue's duplex default ticked the box on every switch to a
+    duplex-default queue, even right after the operator had unticked it: the
+    choice was stored only when a job succeeded, so it vanished on the next
+    switch — which is what made the box look flaky. The choice is stored the
+    moment it is made, and the queue's default speaks only for a printer with
+    no remembered job."""
+    import tools.printing.dialog as dialog_mod
+    from tools.printing import prefs
+
+    prefs.forget()
+    dialog_mod._QUEUE_INFO_CACHE.clear()
+    old_list = dialog_mod._PRINTER_LIST_CACHE
+    dialog_mod._PRINTER_LIST_CACHE = None
+    tab, dlg = _print_dialog(3, "untick_tab.pdf")
+    queued = []
+    try:
+        # The stand-in combo below only survives if the real enumeration has
+        # landed first — a late list rebuilds over it. The cleared cache
+        # forces the placeholder path, whose arrival is observable.
+        assert _wait_for(lambda: dlg.printer_combo.findData("none") < 0,
+                         timeout=10), "the printer list never arrived"
+        with _stub_queue("Duplex/2-Sided Printing: None *DuplexNoTumble "
+                         "DuplexTumble\n"):
+            dlg.printer_combo.blockSignals(True)
+            dlg.printer_combo.clear()
+            dlg.printer_combo.addItem("office", "office")
+            dlg.printer_combo.addItem("press", "press")
+            dlg.printer_combo.blockSignals(False)
+
+            def switch(target):
+                with patch("tools.jobs.submit") as submit:
+                    dlg.printer_combo.setCurrentIndex(
+                        dlg.printer_combo.findData(target))
+                queued.extend(call.kwargs["on_done"]
+                              for call in submit.call_args_list
+                              if call.kwargs.get("name") == "queue-info")
+                return queued[-1]
+
+            dlg._on_printer_changed()          # opens on office, one-sided
+            _spin(40, 0.0)
+            assert not dlg.duplex_check.isChecked()
+
+            switch("press")                    # a duplex-default queue
+            queued[-1]({"defaults": {"duplex": True}})
+            assert dlg.duplex_check.isChecked(), \
+                "the queue's duplex default did not reach a printer with no job"
+
+            dlg.duplex_check.setChecked(False)  # the operator wants one-sided
+            assert not dlg.duplex_check.isChecked()
+            assert prefs.for_printer("press").get("duplex") is False, \
+                "the choice was not stored when it was made"
+
+            switch("office")                    # away, and back again
+            switch("press")
+            queued[-1]({"defaults": {"duplex": True}})   # late, duplex-default
+            assert not dlg.duplex_check.isChecked(), \
+                "the operator's untick did not survive the switch"
+    finally:
+        dialog_mod._PRINTER_LIST_CACHE = old_list
+        prefs.forget()
+        dlg.close()
+        dlg.deleteLater(); tab.deleteLater()
         _app.processEvents()
 
