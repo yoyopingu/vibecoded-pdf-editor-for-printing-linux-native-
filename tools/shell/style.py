@@ -360,12 +360,55 @@ QSlider::sub-page:horizontal {{ background: {_ACC}; border-radius: 2px; }}
 /* ── Separator ──────────────────────────────────────────── */
 QFrame#separator {{ background: {_LINE}; max-height: 1px; min-height: 1px; }}
 
-/* ── Tabs ───────────────────────────────────────────────── */
+/* ── Workspace toolbar and tabs ─────────────────────────── */
+QWidget#workspaceToolbar {{
+    background: {_TAB_P}; border-bottom: 1px solid {_LINE};
+}}
+QPushButton#workspaceButton {{
+    background: transparent; color: {_DIM}; border: none;
+    border-bottom: 2px solid transparent; padding: 0 10px;
+}}
+QPushButton#workspaceButton:hover {{ color: {_TEXT}; }}
+QPushButton#workspaceButton:focus {{ border-bottom-color: {_IBD}; }}
+QPushButton#workspaceButton:checked {{
+    color: {_TEXT}; border-bottom-color: {_ACC};
+}}
+QPushButton#workspaceButton:disabled, QPushButton#workspacePencil:disabled {{
+    color: {_DIM};
+}}
+QPushButton#workspacePencil {{
+    background: transparent; border: none; padding: 1px 5px; font-size: 19px;
+}}
+QPushButton#workspacePrint {{
+    background: {_ACC_PRS}; color: {_ON_ACC}; font-weight: 600;
+    border: 1px solid transparent; border-radius: 4px; padding: 3px 14px;
+}}
+QPushButton#workspacePrint:hover {{ background: {_ACC}; }}
+QPushButton#workspacePrint:pressed {{ background: {_ACC_PRS}; }}
+QPushButton#workspacePrint:focus {{ border-color: {_TEXT}; }}
+QPushButton#workspacePrint:disabled {{ background: {_TAB_B}; color: {_DIM}; }}
 QTabWidget::pane {{
     border: none;
     border-top: 1px solid {_LINE};
     background: {_TAB_P};
 }}
+QWidget#documentTabStrip {{
+    background: {_TAB_B};
+    border-bottom: 1px solid {_LINE};
+}}
+QPushButton#documentTabOpen {{
+    background: transparent; color: {_TEXT};
+    border: 1px solid transparent; border-radius: 5px;
+    padding: 0; font-size: 19px;
+}}
+QPushButton#documentTabOpen:hover {{ background: {_HOVER}; }}
+QPushButton#documentTabOpen:pressed {{ background: {_SEL}; }}
+QPushButton#documentTabOpen[emptyStrip="true"] {{
+    background: {_ACC_PRS}; color: {_ON_ACC};
+}}
+QPushButton#documentTabOpen[emptyStrip="true"]:hover {{ background: {_ACC}; }}
+QPushButton#documentTabOpen:focus {{ border-color: {_TEXT}; }}
+QStackedWidget#documentPages {{ background: {_TAB_P}; }}
 QTabBar {{
     background: {_TAB_B};
     border-bottom: 1px solid {_LINE};
@@ -376,10 +419,6 @@ QTabBar::tab {{
     border-right: 1px solid {_LINE};
     min-width: 90px; font-size: 12px;
 }}
-QTabBar#documentTabBar::tab {{
-    min-width: 115px; max-width: 115px;
-    padding: 5px 10px;
-}}
 QTabBar::tab:selected {{
     background: {_TAB_P}; color: {_TEXT};
     font-weight: bold;
@@ -387,6 +426,21 @@ QTabBar::tab:selected {{
 }}
 QTabBar::tab:hover:!selected {{ background: {_HOVER}; color: {_TEXT}; }}
 QTabBar::close-button {{ subcontrol-position: right; }}
+QTabBar#documentTabBar {{ border: none; }}
+QTabBar#documentTabBar::tab {{
+    min-width: 115px; max-width: 115px; min-height: 21px;
+    margin: 3px 2px 2px; padding: 4px 9px;
+    background: transparent; border: 1px solid {_LINE};
+    border-radius: 6px; font-weight: 500;
+}}
+QTabBar#documentTabBar::tab:hover:!selected {{
+    background: {_LHOV}; color: {_TEXT};
+}}
+QTabBar#documentTabBar::tab:selected {{
+    background: {_TAB_P}; color: {_TEXT};
+    border-bottom: 2px solid {_ACC};
+    padding-bottom: 3px;
+}}
 """
 
 

@@ -4,13 +4,14 @@ preview pane, the paper sizes and the page geometry.
 """
 from PyQt6.QtWidgets import (QApplication, QVBoxLayout, QHBoxLayout, QLabel,
                              QSizePolicy, QWidget, QComboBox, QDoubleSpinBox,
-                             QCheckBox)
+                             QCheckBox, QGridLayout)
 from PyQt6.QtCore import Qt, QTimer, QEvent, pyqtSignal
 from tools.app_state import AppState
 from tools.i18n      import tr
 from tools.scrollbar import SlimScrollBar
 from tools.preview_status import PreviewStatusBar
 from tools.viewer.navigation import DocumentNavigation, physical_dpi
+from tools.viewer.rulers import RulerBar, RulerCorner
 
 
 MM_TO_PT = 2.8346456693
@@ -79,7 +80,7 @@ class PreviewPane(QWidget):
     Return (pixmap, info_text) to display a page, or (None, message) to show a
     text placeholder (e.g. "no PDF open"). Exceptions are caught and shown.
     """
-    def __init__(self, render_fn, parent=None, page_step=None):
+    def __init__(self, render_fn, parent=None, page_step=None, *, rulers=False):
         super().__init__(parent)
         self._render_fn = render_fn
         self._page_step = page_step
@@ -88,6 +89,7 @@ class PreviewPane(QWidget):
         self._screen_window = None
         self._watched_screen = None
         self._rendering = False
+        self.sheet_size_pt = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -115,9 +117,29 @@ class PreviewPane(QWidget):
         self._page_row = QHBoxLayout()
         self._page_row.setContentsMargins(0, 0, 0, 0)
         self._page_row.setSpacing(0)
-        self._page_row.addWidget(self.label, 1)
         self.navigation = DocumentNavigation()
-        self.navigation.rulers.hide()
+        if rulers:
+            area = QWidget()
+            grid = QGridLayout(area)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setSpacing(0)
+            self._ruler_corner = RulerCorner()
+            self._ruler_top = RulerBar()
+            self._ruler_left = RulerBar(horizontal=False)
+            grid.addWidget(self._ruler_corner, 0, 0)
+            grid.addWidget(self._ruler_top, 0, 1)
+            grid.addWidget(self._ruler_left, 1, 0)
+            grid.addWidget(self.label, 1, 1)
+            for ruler in (self._ruler_corner, self._ruler_top, self._ruler_left):
+                ruler.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.navigation.rulers.setToolTip(tr("Lineale"))
+            self.navigation.rulers.setAccessibleName(tr("Lineale"))
+            self.navigation.rulers.toggled.connect(self._set_rulers_visible)
+            self._page_row.addWidget(area, 1)
+            self.navigation.rulers.setChecked(True)
+        else:
+            self._page_row.addWidget(self.label, 1)
+            self.navigation.rulers.hide()
         self.navigation.crop.hide()
         self.navigation.previous.clicked.connect(lambda: self._move_page(-1))
         self.navigation.next.clicked.connect(lambda: self._move_page(1))
@@ -259,12 +281,14 @@ class PreviewPane(QWidget):
         # Not re-entrant: setting the pixmap can lay the pane out again, and a
         # layout pass that comes back round here would render on top of itself.
         self._rendering = True
+        self.sheet_size_pt = None
         try:
             pm, info = self._render_fn(avail_w, avail_h, self.zoom)
         except Exception as ex:
             message = tr('Vorschau: {p0}').format(p0=ex)
             self.label.setText(message)
             self.info.setText(message)
+            self._sync_rulers(None)
             return
         finally:
             self._rendering = False
@@ -274,6 +298,28 @@ class PreviewPane(QWidget):
         else:
             self.label.setPixmap(pm)
             self.info.setText(info or "")
+        self._sync_rulers(pm)
+
+    def _set_rulers_visible(self, visible):
+        for ruler in (self._ruler_corner, self._ruler_top, self._ruler_left):
+            ruler.setVisible(visible)
+        self.refresh()
+
+    def _sync_rulers(self, pixmap):
+        if self.navigation.rulers.isHidden():
+            return
+        if pixmap is None or self.sheet_size_pt is None:
+            self._ruler_top.set_scale(0, 0)
+            self._ruler_left.set_scale(0, 0)
+            return
+        # QLabel centers the output sheet even when zoom clips it. Measure the
+        # drawn sheet dimensions, including any N-Up stock and added margins.
+        width, height = pixmap.width(), pixmap.height()
+        width_pt, height_pt = self.sheet_size_pt
+        self._ruler_top.set_scale((self.label.width() - width) / 2,
+                                  width * MM_TO_PT / width_pt)
+        self._ruler_left.set_scale((self.label.height() - height) / 2,
+                                   height * MM_TO_PT / height_pt)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -290,6 +336,13 @@ class PreviewPane(QWidget):
         QTimer.singleShot(50, self.refresh)
 
     def eventFilter(self, obj, event):
+        if obj is self.label and hasattr(self, "_ruler_top") and not self._ruler_top.isHidden():
+            if event.type() == QEvent.Type.MouseMove:
+                self._ruler_top.set_cursor_px(event.position().x())
+                self._ruler_left.set_cursor_px(event.position().y())
+            elif event.type() == QEvent.Type.Leave:
+                self._ruler_top.set_cursor_px(None)
+                self._ruler_left.set_cursor_px(None)
         if obj is self.label and event.type() == QEvent.Type.Wheel:
             if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
                 step = 1.15 if event.angleDelta().y() > 0 else (1 / 1.15)

@@ -529,8 +529,8 @@ class ManagePanel(QWidget):
             writer.write(tmp)
         return tmp.name, count
 
-    def move_selection_to_new_tab(self, open_tab):
-        """Move selected view pages only after their new PDF tab opens safely."""
+    def open_selection_in_new_tab(self, open_tab, *, move):
+        """Copy the selected view pages, removing them only for a successful move."""
         if not self.model.selected:
             return False
         path = None
@@ -542,12 +542,16 @@ class ManagePanel(QWidget):
                 os.unlink(path)
                 return False
             opened = True
-            self._save_history()
-            self.model.delete_selected()
-            self.grid._rebuild()
-            self.grid.order_changed.emit()
-            self.grid.selection_changed.emit()
-            self.status.setText(tr('{p0} Seite(n) in neuen Tab verschoben.').format(p0=n))
+            if move:
+                self._save_history()
+                self.model.delete_selected()
+                self.grid._rebuild()
+                self.grid.order_changed.emit()
+                self.grid.selection_changed.emit()
+                message = tr('{p0} Seite(n) in neuen Tab verschoben.')
+            else:
+                message = tr('{p0} Seite(n) als neuer Tab geoeffnet.')
+            self.status.setText(message.format(p0=n))
             return True
         except Exception as e:
             logging.exception("manage: tab-bar page drop failed")

@@ -1,17 +1,13 @@
 """
 MainWindow: the nav sidebar, and what sits beside it.
 
-The single-page viewer stays on screen for every tool that is only a form.
-Those tools are a slim options column; the page next to it is the ordinary
-viewer, not a preview drawn for that tool. Three tools take the main area
-instead, because the picture they draw is not the source page:
-Crop/Scale and Booklet show the sheet they are about to produce, and Graustufen shows
-which pages are already grey. A panel that owns that kind of picture builds
-a `_tool_splitter`. Everything else is the column.
+The toolbar and document tabs sit above the workspace. Tools either add an
+options column beside the document or supply a specialized preview workspace.
 """
 import os
 from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QLabel, QFrame, QFileDialog, QMessageBox
 from PyQt6.QtCore import Qt
+from tools._base import BasePanel
 from tools.i18n import tr, set_language
 from tools.viewer.panel import PageViewerPanel
 from tools.plugin_manager import PluginManagerPanel, discover_plugins
@@ -167,7 +163,6 @@ class MainWindow(QMainWindow):
         root = QHBoxLayout(body)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        outer.addWidget(body, 1)
 
         # ── Seitenleiste ─────────────────────────────────────────────────────
         sidebar = QWidget()
@@ -182,25 +177,27 @@ class MainWindow(QMainWindow):
         # What the nav index points at. Index 0 is the viewer; the rest are
         # tool panels, in the same order as the buttons below it.
         self._by_nav = []
-        # The main area. The viewer lives here, and so does any tool that
-        # draws its own picture. Column tools do not — they sit beside it.
+        # Only the workspace below the tabs changes when switching tools.
         self._stage = QStackedWidget()
         self._tool_column = QStackedWidget()
         self._tool_column.setObjectName("toolColumn")
-        # The same width Crop/Scale and Graustufen open their column at
-        # (splitter setSizes / _SIDEBAR_W). A box layout sits a widget on its
-        # minimum when something else can take the spare width, so this is
-        # fixed rather than a minimum: 340 clipped the fields.
-        self._tool_column.setFixedWidth(400)
+        # A box layout otherwise gives the preview the spare room and clips
+        # form controls at their minimum width.
+        self._tool_column.setFixedWidth(BasePanel.OPTIONS_WIDTH)
         self._tool_column.hide()
 
-        # Page Viewer Button (hervorgehoben)
-        vb = NavBtn(tr("Seiten-Viewer"), viewer=True)
-        vb.clicked.connect(lambda: self._switch(0))
-        sb.addWidget(vb); self._btns.append(vb)
-
         self.viewer = PageViewerPanel()
-        self._stage.addWidget(self.viewer)
+        self.viewer.open_requested.connect(self._open_dialog)
+        outer.addWidget(self.viewer, 1)
+        document_area = QWidget()
+        document_row = QHBoxLayout(document_area)
+        document_row.setContentsMargins(0, 0, 0, 0)
+        document_row.setSpacing(0)
+        document_row.addWidget(self._tool_column)
+        document_row.addWidget(self.viewer.tabs.pages, 1)
+        self._document_area = document_area
+        self._stage.addWidget(document_area)
+        self.viewer.tabs.set_workspace(body)
         self._by_nav.append(self.viewer)
         self.viewer.tab_opened.connect(lambda: self._switch(0))
         self.viewer.switch_to_viewer   = lambda: self._switch(0)
@@ -210,6 +207,8 @@ class MainWindow(QMainWindow):
         # come back.
         self.viewer.get_main_stack_idx = lambda: self._nav_index
         self.viewer.restore_main_idx   = lambda idx: self._switch(idx)
+        self.viewer._layout_btn.show()
+        self.viewer.layout_requested.connect(self._show_layout)
 
         # Tools
         tl = QLabel("  " + tr("WERKZEUGE"))
@@ -218,11 +217,14 @@ class MainWindow(QMainWindow):
         sb.addWidget(tl)
 
         for i, (label, PanelClass) in enumerate(TOOLS):
-            btn = NavBtn(tr(label))
             idx = i + 1
-            btn.clicked.connect(lambda c, x=idx: self._switch(x))
-            sb.addWidget(btn); self._btns.append(btn)
             self._place_tool(PanelClass)
+            if PanelClass is CropResizePanel:
+                self._layout_index = idx
+                continue
+            btn = NavBtn(tr(label))
+            btn.clicked.connect(lambda c, x=idx: self._switch(x))
+            sb.addWidget(btn); self._btns.append((idx, btn))
 
         # Plugins
         plugins = discover_plugins()
@@ -233,9 +235,9 @@ class MainWindow(QMainWindow):
             pl.setContentsMargins(14, 10, 0, 4); sb.addWidget(pl)
             for plabel, PCls in plugins:
                 btn = NavBtn(plabel.strip())
-                idx = len(self._btns)
+                idx = len(self._by_nav)
                 btn.clicked.connect(lambda c, x=idx: self._switch(x))
-                sb.addWidget(btn); self._btns.append(btn)
+                sb.addWidget(btn); self._btns.append((idx, btn))
                 self._place_tool(PCls)
 
         # ── Version am unteren Rand ───────────────────────────────────────────
@@ -248,21 +250,18 @@ class MainWindow(QMainWindow):
         root.addWidget(sidebar)
         self._sidebar = sidebar   # keep reference for manage-mode hide/show
 
-        # ── Hauptbereich ─────────────────────────────────────────────────────
-        main_col = QHBoxLayout()
-        main_col.setContentsMargins(0, 0, 0, 0)
-        main_col.setSpacing(0)
-        main_col.addWidget(self._tool_column)
-        main_col.addWidget(self._stage, 1)
-
-        wrapper = QWidget(); wrapper.setLayout(main_col)
-        root.addWidget(wrapper, 1)
+        root.addWidget(self._stage, 1)
 
         # Wire sidebar hide/show into the page viewer
         self.viewer.hide_sidebar = lambda: self._sidebar.setVisible(False)
-        self.viewer.show_sidebar = lambda: self._sidebar.setVisible(True)
+        self.viewer.show_sidebar = lambda: self._sidebar.setVisible(
+            self._nav_index != self._layout_index)
 
         self._switch(0)
+
+    def _show_layout(self):
+        self.viewer._leave_manage()
+        self._switch(self._layout_index)
 
     def _place_tool(self, PanelClass):
         """Build one tool and put it where its picture lives.
@@ -284,22 +283,21 @@ class MainWindow(QMainWindow):
         if idx < 0 or idx >= len(self._by_nav):
             return
         self._nav_index = idx
-        for i, btn in enumerate(self._btns):
+        for i, btn in self._btns:
             btn.set_active(i == idx)
+        layout = idx == self._layout_index
+        self.viewer.set_layout_active(layout)
+        self.viewer._sync_sidebar()
         panel = self._by_nav[idx]
-        # Global zoom shortcuts belong to the sheet on the stage. The viewer
-        # object still exists behind split tools and must not receive them.
-        self.viewer.active_tool_preview = (
-            getattr(panel, '_pane', None)
-            if idx != 0 and getattr(panel, '_tool_splitter', None) is not None
-            else None)
-        # The viewer, or a tool that draws its own sheet. The column steps
-        # aside so that picture gets the room.
-        if idx == 0 or getattr(panel, "_tool_splitter", None) is not None:
+        split_view = getattr(panel, "_tool_splitter", None) is not None
+        self.viewer.active_tool_preview = getattr(panel, "_pane", None) if split_view else None
+        if idx == 0 or split_view:
             self._tool_column.hide()
-            self._stage.setCurrentWidget(panel)
+            self._stage.setCurrentWidget(panel if split_view else self._document_area)
+            if idx == 0:
+                self.viewer.focus_page_view()
             return
-        self._stage.setCurrentWidget(self.viewer)
+        self._stage.setCurrentWidget(self._document_area)
         self._tool_column.setCurrentWidget(panel)
         self._tool_column.show()
         # The page is the preview. Give it the keyboard so the arrows move

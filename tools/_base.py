@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFileDialog, QListWidget, QListWidgetItem, QFrame, QGroupBox,
     QAbstractItemView, QAbstractSpinBox, QLineEdit, QPlainTextEdit,
-    QScrollArea, QApplication, QSizePolicy, QComboBox
+    QScrollArea, QApplication, QSizePolicy, QComboBox, QSplitter
 )
 from PyQt6.QtCore import Qt, QEvent
 from tools.app_state import AppState, theme_color
@@ -356,6 +356,7 @@ class LogBox(QPlainTextEdit):
 
 
 class BasePanel(QWidget):
+    OPTIONS_WIDTH = 400
     TITLE    = "Tool"
     SUBTITLE = ""
     # Beschriftung des Ausführen-Buttons (pro Tool überschreibbar)
@@ -390,12 +391,13 @@ class BasePanel(QWidget):
         self._apply_theme()
 
     def _apply_theme(self):
-        """Recolour the column. Split-view tools override this for their preview."""
+        """Style the options column and, when present, the preview frame."""
         if not getattr(self, "_beside_viewer", False):
             return
         t = _TV
         bg = t["panel_bg"]
-        edge = f"border-right:1px solid {t['border']};"
+        splitter = getattr(self, "_tool_splitter", None)
+        edge = f"border-right:1px solid {t['border']};" if splitter is None else ""
         self._tool_left_w.setStyleSheet(
             f"QWidget#toolLeftPanel{{background:{bg};}}")
         self._tool_scroll.setStyleSheet(
@@ -404,18 +406,38 @@ class BasePanel(QWidget):
         # long form (the preflight report) cannot push them off the window.
         self._tool_footer.setStyleSheet(
             f"QWidget#toolColumnFooter{{background:{bg};{edge}}}")
+        if splitter is not None:
+            splitter.setStyleSheet(
+                f"QSplitter::handle{{background:{t['splitter']};}}")
+            self.apply_split_view_theme()
+
+    def setup_split_view(self) -> QWidget:
+        """Build the same options column beside a tool-owned preview."""
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self._tool_splitter = splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(4)
+        splitter.setChildrenCollapsible(False)
+        splitter.addWidget(self.build_tool_sidebar(beside_viewer=True))
+        right = self.build_tool_right_panel()
+        splitter.addWidget(right)
+        # Give extra width to the preview and keep the starting column width
+        # consistent with form tools. The split can still be resized by hand.
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([self.OPTIONS_WIDTH, 10_000])
+        outer.addWidget(splitter, 1)
+        _register_themed(self)
+        return right
 
     def build_tool_sidebar(self, *, subtitle=False, beside_viewer=False) -> QWidget:
         """The options column shared by every tool.
 
-        Split-view tools (Crop/Scale, Booklet, Graustufen) drop the returned scroll
-        into their own splitter, beside the preview they draw. Every other
-        tool *is* this column and sits beside the single-page viewer, so the
-        same width, the same log and the same action row apply to both.
-        `beside_viewer` is that second case: the subtitle stays visible (the
-        old full-page header carried it, and the split tools never showed
-        one here). Enter runs the visible tool even when its page preview
-        has focus; the arrow keys still navigate that preview.
+        Built-in tools pin the same log and action row beside both types of
+        preview. The scroll-only form remains available to plugin panels
+        building their own layout. Enter runs the visible tool from the
+        options or preview, while arrow keys still navigate the preview.
 
         Sets self.file_bar / self.log / self.run_btn. Kept vertically compact
         so the whole column fits without scrolling on typical screens.
@@ -486,9 +508,7 @@ class BasePanel(QWidget):
         self._tool_scroll = scroll
 
         if not beside_viewer:
-            # Split-view tools using this branch keep the log and
-            # the button inside the scrolling column, as they always have. That
-            # column is short enough to fit.
+            # Keep the original scroll-only widget for plugin layouts.
             lay.addStretch()
             lay.addWidget(make_separator())
             lay.addWidget(self.log)

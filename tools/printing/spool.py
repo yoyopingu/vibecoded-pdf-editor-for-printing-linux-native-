@@ -337,16 +337,21 @@ def queue_defaults(printer_name):
     options = printer_options(printer_name)
     found = {}
 
-    if "Duplex" in options:                     # PPD: None / DuplexNoTumble / DuplexTumble
-        default = (options["Duplex"][2] or "").lower()
-        if default:
-            found["duplex"] = default != "none"
-            found["duplex_edge"] = "short" if "tumble" == default[6:] else "long"
-    elif "sides" in options:                    # IPP: one-sided / two-sided-*
-        default = (options["sides"][2] or "").lower()
-        if default:
-            found["duplex"] = default != "one-sided"
-            found["duplex_edge"] = "short" if default.endswith("short-edge") else "long"
+    # Apply duplex only for an understood system default. A driver may
+    # report "Off" or a vendor-specific value instead of "None".
+    for keyword, modes in (
+        ("sides", {"one-sided": None, "two-sided-long-edge": "long",
+                   "two-sided-short-edge": "short"}),
+        ("Duplex", {"none": None, "off": None, "simplex": None,
+                    "duplexnotumble": "long", "duplextumble": "short"}),
+    ):
+        entry = options.get(keyword)
+        default = (entry[2] or "").lower() if entry else ""
+        if default in modes:
+            edge = modes[default]
+            found["duplex"] = edge is not None
+            found["duplex_edge"] = edge or "long"
+            break
 
     # QPrinterInfo.defaultColorMode() has reported grayscale for colour CUPS
     # queues here. The bitmap path uses QPrinter, so resolve its "printer
@@ -545,12 +550,8 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
         subset_skipped = write_subset_pdf(pdf_path, model, pages, sub_tmp, page_progress=page_progress)
         kept = [p for p in pages if (p + 1) not in subset_skipped]
         skipped = list(subset_skipped)
-        try:
-            prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
-            render_src = prep_tmp
-        except Exception:
-            logging.exception("Qt render: could not prepare the print file")
-            render_src = sub_tmp
+        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
+        render_src = prep_tmp
 
         if physical and orient_idx == 0:
             fd, oriented_tmp = tempfile.mkstemp(suffix="_qt_oriented.pdf")
@@ -792,12 +793,8 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
         report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
         skipped = write_subset_pdf(pdf_path, model, pages, sub_tmp, page_progress=page_progress)
         kept = [p for p in pages if p + 1 not in skipped]
-        try:
-            prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
-            src = prep_tmp
-        except Exception:
-            logging.exception("print to pdf: could not prepare form fields")
-            src = sub_tmp
+        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
+        src = prep_tmp
 
         gs_bin = ghostscript_binary()
         if gs_bin:
@@ -920,12 +917,8 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
         report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
         skipped = write_subset_pdf(pdf_path, model, pages, sub_tmp, page_progress=page_progress)
         kept = [p for p in pages if p + 1 not in skipped]
-        try:
-            prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
-            print_src = prep_tmp
-        except Exception:
-            logging.exception("print: could not prepare form fields / comments")
-            print_src = sub_tmp
+        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
+        print_src = prep_tmp
 
         fixed_sheet = sheet and (scale_idx == FIXED or orient_idx != 0)
         if fixed_sheet:

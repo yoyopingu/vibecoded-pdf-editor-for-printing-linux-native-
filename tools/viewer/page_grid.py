@@ -7,7 +7,7 @@ near the viewport — a 500-page document needs only a few to show its first row
 """
 from PyQt6.QtWidgets import (QWidget, QFrame, QApplication, QScrollArea,
                              QSizePolicy)
-from PyQt6.QtCore import Qt, QRect, pyqtSignal, QMimeData, QTimer
+from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal, QMimeData, QTimer
 from PyQt6.QtGui import (QPixmap, QImage, QColor, QDrag, QPainter, QPen,
                          QTransform, QFont)
 from tools.i18n import tr
@@ -218,17 +218,18 @@ class PageCard(QFrame):
 
         if is_multi and grid:
             n_sel = len(grid.model.selected)
-            pm = QPixmap(self.size())
+            pm = QPixmap(112, 82)
             pm.fill(QColor(_TV['border']))
             p = QPainter(pm); p.setPen(QColor(_TV['text']))
             f = QFont(); f.setPointSize(11); f.setBold(True); p.setFont(f)
             label = tr('+{p0} Seiten').format(p0=n_sel) if ctrl else tr('{p0} Seiten').format(p0=n_sel)
             p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, label)
             p.end()
-            drag.setPixmap(pm)
         else:
             pm = QPixmap(self.size())
             self.render(pm)
+            pm = pm.scaled(112, 126, Qt.AspectRatioMode.KeepAspectRatio,
+                           Qt.TransformationMode.SmoothTransformation)
             if ctrl:
                 # Overlay a "+" to signal copy
                 p = QPainter(pm); p.setPen(QColor(STATUS['copy']))
@@ -236,9 +237,11 @@ class PageCard(QFrame):
                 p.drawText(pm.rect().adjusted(0, 0, -4, -4),
                            Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight, "+")
                 p.end()
-            drag.setPixmap(pm)
 
-        drag.setHotSpot(e.position().toPoint())
+        # Keep the dragged thumbnail below the pointer so the tab insertion
+        # cue stays visible under it when crossing into the strip.
+        drag.setPixmap(pm)
+        drag.setHotSpot(QPoint(pm.width() // 2, -22))
         actions = Qt.DropAction.CopyAction | Qt.DropAction.MoveAction
         # QDrag.exec runs a nested event loop. Auto-scroll can evict cards
         # while it is active, but deleting the source widget mid-drag is unsafe.

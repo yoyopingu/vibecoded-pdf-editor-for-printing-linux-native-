@@ -90,8 +90,8 @@ _EN: dict[str, str] = {
     "Die BleedBox liegt außerhalb der gewählten Fläche.":
         "The BleedBox lies outside the chosen area.",
     "Die TrimBox passt nicht in die BleedBox.": "The TrimBox does not fit inside the BleedBox.",
-    "Für Schnittmarken rund um die BleedBox mindestens 1,2 mm Platz lassen.":
-        "Leave at least 1.2 mm around the BleedBox for cut marks.",
+    "Für Schnittmarken rund um die BleedBox mindestens 0,6 mm Platz lassen.":
+        "Leave at least 0.6 mm around the BleedBox for cut marks.",
     "Abstände zur CropBox": "Insets from CropBox",
     "Abstände zur BleedBox": "Insets from BleedBox",
     "Die BleedBox folgt dem Endformat und dem Anschnitt.": "Finished size and bleed determine the BleedBox.",
@@ -371,6 +371,10 @@ _EN: dict[str, str] = {
     "Rueckgaengig  (Strg+Z)": "Undo  (Ctrl+Z)",
     "Extrahieren...": "Extract...",
     "Als neuen Tab oeffnen": "Open as new tab",
+    "Tab schließen": "Close tab",
+    "1 Seite": "1 page",
+    "1 Datei": "1 file",
+    "Kopieren: {p0}": "Copy: {p0}",
     "Speichern unter…": "Save as…",
     "{p0} Seite(n) in einem neuen Tab oeffnen.": "Open {p0} page(s) in a new tab.",
     "Sollen die Seiten hier ebenfalls bleiben?": "Should the pages also stay here?",
@@ -425,6 +429,10 @@ _EN: dict[str, str] = {
     "KOMMENTARE UND FORMULARE": "COMMENTS & FORMS",
     "Dokument": "Document",
     "Dokument und Markierungen": "Document and Markups",
+    "Ausgewählte Stempel oder Markierungen konnten nicht für den Druck übernommen werden.":
+        "Some selected stamps or markups could not be included in the print job.",
+    "Der ausgewählte Seiteninhalt konnte nicht für den Druck vorbereitet werden.":
+        "The selected page content could not be prepared for printing.",
     "Dokument und Stempel": "Document and Stamps",
     "Nur Formularfelder": "Form fields only",
     "Was auf das Papier kommt, wie in Adobe Acrobat.\n\n"
@@ -567,6 +575,7 @@ _EN: dict[str, str] = {
         "Short edge: the back is rotated 180° "
         "(bound on the short edge, like a notepad).",
     "Drucker werden geladen…": "Loading printers…",
+    "Drucker-Standardeinstellungen werden geladen…": "Loading printer defaults…",
     "Kein Drucker gefunden": "No printer found",
     "In PDF drucken": "Print to PDF",
     "PDF wird geschrieben…": "Writing the PDF…",
@@ -893,6 +902,7 @@ _EN: dict[str, str] = {
     "Diese PDF ist passwortgeschützt.\nBitte zuerst entsperren (Passwort entfernen), dann erneut öffnen.":
         "This PDF is password-protected.\nPlease unlock it first (remove the password), then reopen.",
     "Lineale und Hilfslinien": "Rulers and guides",
+    "Lineale": "Rulers",
     "Hilfslinien dieser Seite entfernen": "Clear guides on page",
     "Alle Hilfslinien entfernen": "Clear all guides",
     '  Datei pruefen':
@@ -1660,6 +1670,9 @@ _EN: dict[str, str] = {
 
     # ── Crop/Scale panel ─────────────────────────────────────────────────────
     "Vorschau": "Preview",
+    "Layout": "Layout",
+    "Text bearbeiten": "Edit text",
+    "Text bearbeiten (noch nicht verfügbar)": "Edit text (not yet available)",
     "Format": "Format",
     "— Kein —": "— None —",
     "Raender  [+ schneiden / - erweitern]": "Margins  [+ crop / - expand]",

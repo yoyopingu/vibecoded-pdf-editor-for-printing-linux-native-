@@ -20,7 +20,8 @@ from tools.printing.progress import PageProgress, page_update
 from tools.render.images import pil_to_qpixmap
 from tools.printing import prefs
 from tools.printing.content import (
-    DOCUMENT, DOCUMENT_AND_MARKUPS, DOCUMENT_AND_STAMPS, FORM_FIELDS_ONLY)
+    DOCUMENT, DOCUMENT_AND_MARKUPS, DOCUMENT_AND_STAMPS, FORM_FIELDS_ONLY,
+    PrintContentError)
 from tools.printing.spool import (PAPER_PRINTER_DEFAULT,
                                   _run_capturing, paper_size_pt, print_via_gs,
                                   prerender_for_qt, paper_sources, queue_defaults)
@@ -112,6 +113,7 @@ def _is_gone(obj):
 
 
 _QUEUE_INFO_CACHE = {}       # printer -> {"sources": ..., "defaults": ...}
+_LOADING_PRINTER_DEFAULTS = "Drucker-Standardeinstellungen werden geladen…"
 
 # Not a CUPS queue. Acrobat's "Adobe PDF": it sits in the printer list, and
 # Drucken writes the job to a PDF file instead of sending it to lp.
@@ -1000,6 +1002,11 @@ class PrintDialog(QDialog):
 
         self._settings_touched = False
         self._applying = False
+        self._use_system_printer_defaults = False
+        self._queue_request = None
+        self._duplex_touched = False
+        self.duplex_check.toggled.connect(self._note_duplex_change)
+        self.duplex_edge_combo.currentIndexChanged.connect(self._note_duplex_change)
 
         rl.addStretch(1)
 
@@ -1399,42 +1406,50 @@ class PrintDialog(QDialog):
         if not self._applying:
             self._settings_touched = True
 
-    def _load_queue_info(self, printer_name):
-        """Ask CUPS what this queue offers and defaults to, off the GUI thread.
+    def _note_duplex_change(self, *_):
+        if not self._applying:
+            self._duplex_touched = True
 
-        One lpoptions call answers all of it: the trays, the default paper,
-        sides and colour. It shells out and can take a second or two on a
-        network queue — the same reason the printer list is fetched in the
-        background.
-        """
+    def _load_queue_info(self, printer_name):
+        """Refresh system defaults on each switch, off the GUI thread."""
+        self._queue_request = None
+        self._source_keyword = None
         self.source_combo.setEnabled(False)
         while self.source_combo.count() > 1:
             self.source_combo.removeItem(1)
         if not printer_name or printer_name in ("lp", "none"):
             return
         cached = _QUEUE_INFO_CACHE.get(printer_name)
-        if cached is not None:
+        if cached is not None and not self._use_system_printer_defaults:
             self._apply_queue_info(printer_name, cached)
             return
         from tools.jobs import submit
         import weakref
         self_ref = weakref.ref(self)
+        request = self._queue_request = object()
 
         def _ask(job):
             return {"sources": paper_sources(printer_name),
                     "defaults": queue_defaults(printer_name)}
 
-        def _done(info, p=printer_name):
+        def _done(info):
             # A plain callable connected to the job's signal is not tied to
             # the dialog's lifetime: lpoptions can answer after the dialog is
             # gone, and touching a deleted dialog does not raise, it takes
             # the process down. Every other worker result here checks like
             # this one does now.
             obj = self_ref()
-            if obj is not None and not _is_gone(obj):
-                obj._apply_queue_info(p, info)
+            if obj is not None and not _is_gone(obj) and obj._queue_request is request:
+                obj._queue_request = None
+                obj._apply_queue_info(printer_name, info)
+                obj._clear_printer_defaults_status()
 
-        submit(_ask, owner=self, name="queue-info", on_done=_done)
+        submit(_ask, owner=self, name="queue-info", on_done=_done,
+               on_error=lambda _: _done({}))
+
+    def _clear_printer_defaults_status(self):
+        if self.status_lbl.text() == tr(_LOADING_PRINTER_DEFAULTS):
+            self.status_lbl.clear()
 
     def _apply_queue_info(self, printer_name, info):
         _QUEUE_INFO_CACHE[printer_name] = info
@@ -1470,29 +1485,14 @@ class PrintDialog(QDialog):
             self._source_keyword = None
             self.source_combo.setEnabled(False)
 
-        # ── What the queue is set to ─────────────────────────────────────────
-        # Only where the user has not already said otherwise for this printer:
-        # what they used last outranks the queue's default, and the queue's
-        # default outranks whatever Qt guessed.
-        saved = prefs.for_printer(printer_name)
-        defaults = info.get("defaults") or {}
-        if self._settings_touched:
-            return                       # they have already said what they want
-        # The queue's default paper is deliberately not selected here. Doing so
-        # turned "whatever this queue is set to" into a size named on the job —
-        # the same value, said out loud, and therefore an override. It read as
-        # harmless while the queue said A4 and the tray held A4; the moment
-        # SRA3 went in, the job still carried A4 and printed an A4 area on it.
-        # Leaving the combo on "Drucker-Standard" sends nothing and follows the
-        # queue wherever it goes.
-        if "duplex" in defaults and "duplex" not in saved:
-            self.duplex_check.setChecked(bool(defaults["duplex"]))
-            ei = self.duplex_edge_combo.findData(defaults.get("duplex_edge", "long"))
-            if ei >= 0:
-                self.duplex_edge_combo.setCurrentIndex(ei)
-            self.duplex_edge_combo.setEnabled(self.duplex_check.isChecked())
-
-        self._restore_saved(printer_name)
+        if self._use_system_printer_defaults:
+            if not self._duplex_touched:
+                defaults = info.get("defaults") or {}
+                self.duplex_check.setChecked(defaults.get("duplex") is True)
+                edge = "short" if defaults.get("duplex_edge") == "short" else "long"
+                self.duplex_edge_combo.setCurrentIndex(self.duplex_edge_combo.findData(edge))
+        elif not self._settings_touched:
+            self._restore_saved(printer_name)
         self._sync_preview()
 
     # ── Remembering what was used last ───────────────────────────────────────
@@ -1707,7 +1707,6 @@ class PrintDialog(QDialog):
         self._settings_touched = False
 
     def _configure_pdf_printer_now(self):
-        prev_paper = self.paper_combo.currentData()
         self.paper_combo.blockSignals(True)
         self.paper_combo.clear()
         self.paper_combo.addItem(tr("Wie im Drucker eingestellt"),
@@ -1715,10 +1714,6 @@ class PrintDialog(QDialog):
         for label, key in self._FALLBACK_PAPERS:
             self.paper_combo.addItem(label, key)
         self.paper_combo.addItem(tr("Benutzerdefiniert…"), self.PAPER_CUSTOM)
-        if prev_paper:
-            idx = self.paper_combo.findData(prev_paper)
-            if idx >= 0:
-                self.paper_combo.setCurrentIndex(idx)
         self.paper_combo.blockSignals(False)
         self._hw_margin_mm = 0.0
         self.duplex_check.setChecked(False)
@@ -1728,7 +1723,9 @@ class PrintDialog(QDialog):
             self.source_combo.removeItem(1)
         self.source_combo.setCurrentIndex(0)
         self.source_combo.blockSignals(False)
-        self._restore_saved(PDF_PRINTER)
+        self._source_keyword = None
+        if not self._use_system_printer_defaults:
+            self._restore_saved(PDF_PRINTER)
         # Restore may have ticked duplex from an old session. A file has
         # one side; don't show a checked box that does nothing.
         self.duplex_check.setChecked(False)
@@ -1748,8 +1745,12 @@ class PrintDialog(QDialog):
             path += ".pdf"
         return path
 
-    def _on_printer_changed(self):
-        """Aktualisiert Papierformat, Duplex und Farbe basierend auf dem gewaehlten Drucker."""
+    def _on_printer_changed(self, index=None):
+        """Load the selected printer. A combo change starts from system defaults."""
+        if index is not None:
+            self._use_system_printer_defaults = True
+        self._queue_request = None
+        self._clear_printer_defaults_status()
         try:
             from PyQt6.QtPrintSupport import QPrinterInfo, QPrinter
             from PyQt6.QtGui import QPageSize
@@ -1769,7 +1770,6 @@ class PrintDialog(QDialog):
             _qt_to_lp = {v: k for k, v in _qt_page_sizes().items()}
 
             # ── Paper sizes ───────────────────────────────────────────────────
-            prev_paper = self.paper_combo.currentData()
             self.paper_combo.blockSignals(True)
             self.paper_combo.clear()
 
@@ -1813,41 +1813,16 @@ class PrintDialog(QDialog):
             # it is actually running.
             self.paper_combo.addItem(tr("Benutzerdefiniert…"), self.PAPER_CUSTOM)
 
-            # Stay on whatever was chosen before; otherwise leave the paper to
-            # the printer, which is the first entry. Qt's defaultPageSize() is
-            # deliberately not consulted any more — it answered A4 for a queue
-            # that reports no page sizes whatsoever, which is a guess wearing
-            # the printer's authority.
-            target_paper = prev_paper
-            if target_paper:
-                idx = self.paper_combo.findData(target_paper)
-                if idx >= 0:
-                    self.paper_combo.setCurrentIndex(idx)
             self.paper_combo.blockSignals(False)
 
             # ── Duplex ────────────────────────────────────────────────────────
-            # Qt's supportedDuplexModes()/defaultDuplexMode() is UNRELIABLE for
-            # driverless/IPP printers on Linux/CUPS — it reports DuplexNone even
-            # for printers that clearly duplex (verified: Brother HL-L5210DN,
-            # EPSON ET-8500). The real job is spooled via lp/CUPS (not QPrinter),
-            # and CUPS applies the sides= option regardless, so gating the
-            # checkbox on this query wrongly greyed it out (the "cosmetic" bug).
-            # Keep the control ALWAYS enabled; use the query only for a default.
+            # Start one-sided until CUPS returns on a switch. On initial open,
+            # the last successful job can supply the setting immediately.
             self.duplex_check.setEnabled(True)
-            default_duplex, edge = False, "long"
-            if valid:
-                try:
-                    dm = info.defaultDuplexMode()
-                    default_duplex = (dm != QPrinter.DuplexMode.DuplexNone)
-                    if dm == QPrinter.DuplexMode.DuplexShortSide:
-                        edge = "short"
-                except Exception:
-                    logging.debug("Qt has no default duplex mode for this queue",
-                                  exc_info=True)
-            self.duplex_check.setChecked(default_duplex)
-            ei = self.duplex_edge_combo.findData(edge)
-            if ei >= 0:
-                self.duplex_edge_combo.setCurrentIndex(ei)
+            saved = {} if self._use_system_printer_defaults else prefs.for_printer(printer_name)
+            self.duplex_check.setChecked(saved.get("duplex") is True)
+            edge = "short" if saved.get("duplex_edge") == "short" else "long"
+            self.duplex_edge_combo.setCurrentIndex(self.duplex_edge_combo.findData(edge))
             # Explicitly sync the edge combo to the checkbox — setChecked() only
             # emits toggled() when the state actually changes, so an unchanged
             # (still-unchecked) checkbox would otherwise leave the combo stale.
@@ -1892,15 +1867,10 @@ class PrintDialog(QDialog):
             self._sync_preview()
             # Everything above was the dialog setting itself up, not the user.
             self._settings_touched = False
+            self._duplex_touched = False
 
-            # Last, not first. Everything above is what Qt believes, and Qt is
-            # the weakest source — it is consulted only because it answers
-            # instantly. Asking CUPS from the top of this method looked harmless
-            # while the answer arrived later, but the answer is cached for the
-            # session and a cached one is applied on the spot, after which every
-            # line above overwrote it. That is why the second and every later
-            # open came back to Letter and to two-sided, and why a remembered
-            # setting did not survive: the restore happens in the same step.
+            # The cached answer can apply synchronously, including saved
+            # preferences. Load it after building the destination's controls.
             self._load_queue_info(printer_name)
 
         except Exception:
@@ -2070,6 +2040,9 @@ class PrintDialog(QDialog):
         printer_name = self.printer_combo.currentData()
         if printer_name == "none":
             self.status_lbl.setText(tr("Kein Drucker verfügbar."))
+            return
+        if self._use_system_printer_defaults and self._queue_request is not None:
+            self.status_lbl.setText(tr(_LOADING_PRINTER_DEFAULTS))
             return
 
         # Before the save dialog: an encrypted file is refused whatever the
@@ -2242,13 +2215,8 @@ class PrintDialog(QDialog):
                         page_progress=_report_page)
                     if job.cancelled:
                         return      # the finally below unlinks the temp files
-                    try:
-                        prepare_print_pdf(sub, prep, comments_forms)
-                        tile_src = prep
-                    except Exception:
-                        logging.exception(
-                            "print: could not prepare form fields / comments")
-                        tile_src = sub
+                    prepare_print_pdf(sub, prep, comments_forms)
+                    tile_src = prep
                     pts = paper_size_pt(poster_paper_key)
                     if pts:
                         with PdfReader(tile_src, strict=False) as reader:
@@ -2365,6 +2333,8 @@ class PrintDialog(QDialog):
                             obj._print_finished.emit(print_pages, copies, skipped,
                                                      imposed_skipped)
                         return
+                    except PrintContentError:
+                        raise  # Retrying with Qt would use the same print preparation.
                     except Exception as e:
                         errors.append(f"GS/lp: {e}")
                         _report(tr("GS-Pfad fehlgeschlagen — Versuche Qt-Fallback…"))

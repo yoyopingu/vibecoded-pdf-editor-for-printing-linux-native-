@@ -16,7 +16,7 @@ from contextlib import ExitStack
 from PyQt6 import sip
 from PyQt6.QtCore import Qt, QRect
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import QVBoxLayout, QGroupBox, QCheckBox, QSplitter, QLabel
+from PyQt6.QtWidgets import QVBoxLayout, QGroupBox, QCheckBox, QLabel
 from tools._base import BasePanel, make_label
 from tools.app_state import AppState
 from tools.i18n import tr
@@ -28,7 +28,7 @@ from tools.render.caches import cached_screen_page
 from tools.render.document_cache import _stat_key
 from tools.render.placeholder import paint_page_number
 from tools.render.queue import _ThumbSignals, _ThumbTask, _render_queue, _thumb_render_width
-from tools.theme import PAPER, _TV, _register_themed
+from tools.theme import PAPER, _TV
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -53,11 +53,7 @@ class ImposePanel(BasePanel):
         super().__init__(parent)
 
     def _setup(self):
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        self._tool_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self._tool_splitter.addWidget(self.build_tool_sidebar())
-        right = self.build_tool_right_panel()
+        right = self.setup_split_view()
         self._pane = PreviewPane(
             lambda w, h, z: self._render_preview(w, h, z, async_load=True),
             page_step=self._step_sheet)
@@ -70,20 +66,12 @@ class ImposePanel(BasePanel):
         self._pane.add_navigation(self._sheet_bar, self._sheet_status)
         self._set_sheet_range()
         right.layout().addWidget(self._pane)
-        self._tool_splitter.addWidget(right)
-        self._tool_splitter.setStretchFactor(0, 0)
-        self._tool_splitter.setStretchFactor(1, 1)
-        self._tool_splitter.setSizes([400, 800])
-        outer.addWidget(self._tool_splitter)
-        _register_themed(self)
         self._apply_theme()
         AppState.get().pdf_changed.connect(self._document_changed)
 
     def _apply_theme(self):
-        self.apply_split_view_theme()
+        super()._apply_theme()
         self._preview.setStyleSheet(f"background:{_TV['card_bg']};")
-        self._tool_splitter.setStyleSheet(
-            f"QSplitter::handle{{background:{_TV['splitter']};width:2px;}}")
         self._pane.refresh()
 
     def _cancel_images(self):

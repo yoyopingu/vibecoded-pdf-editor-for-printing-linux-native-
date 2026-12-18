@@ -15,9 +15,7 @@ def test_the_dialog_reopens_on_what_was_used_last():
     same way all day meant re-picking the tray, the paper and the sides on every
     document.
 
-    What was used last outranks the queue's default; the queue's default
-    outranks whatever Qt guessed. A printer never used before still opens on its
-    own settings."""
+    A printer without remembered settings opens one-sided."""
     import tools.printing.dialog as dialog_mod
     from tools.printing import prefs
 
@@ -46,11 +44,10 @@ def test_the_dialog_reopens_on_what_was_used_last():
             tab, dlg = opened()
             # The queue's own paper is no longer copied into the combo: the
             # dialog stays on "leave it to the printer", which is the same
-            # sheet without naming it on the job. Sides still come from the
-            # queue, because a duplex setting has to be sent to take effect.
+            # sheet without naming it on the job.
             assert dlg.paper_combo.currentData() == "", \
                 "the queue's paper was copied into the job as an override"
-            assert dlg.duplex_check.isChecked() is False, "ignored the queue's sides"
+            assert dlg.duplex_check.isChecked() is False, "fresh printer must open one-sided"
 
             dlg.paper_combo.setCurrentIndex(dlg.paper_combo.findData("A3"))
             dlg.duplex_check.setChecked(True)

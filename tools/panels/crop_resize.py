@@ -5,9 +5,9 @@ set bleed and finished trim, and add cut marks. Shows the sheet it will produce.
 import os
 from tools.render.caches import _FullPageCache, _revision, cached_screen_page
 from tools.render.queue import _ThumbSignals, _ThumbTask, _render_queue, _thumb_render_width
-from tools.theme import INK, PAPER, _TV, _register_themed
+from tools.theme import INK, PAPER, _TV
 from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLabel,
-                             QPushButton, QSpinBox, QSplitter, QVBoxLayout, QWidget)
+                             QPushButton, QSpinBox, QWidget)
 from PyQt6.QtCore import Qt, QEvent, QRectF, QPointF, QSignalBlocker
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6 import sip
@@ -18,9 +18,9 @@ from tools.pagebox import is_quarter_turned, transform_rect
 from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, PreviewPageBar
 from tools.panels._crop_controls import BoxSection, Insets, field_pair, measurement
 from tools.panels._cropmarks import DEFAULT_TRIM_MARK_PATTERN
-from tools.panels._press_boxes import PagePreparation, PressBoxes, resolve_sheet, write_press_boxes
-from tools.panels.nup import (NUpSettings, _nup_sheet_count, _nup_sheet_pages,
-                              read_nup_piece_boxes, write_nup)
+from tools.panels._press_boxes import (PagePreparation, PressBoxes, read_piece_boxes,
+                                      resolve_sheet, write_press_boxes)
+from tools.panels.nup import NUpSettings, _nup_sheet_count, _nup_sheet_pages, write_nup
 from tools.render.placeholder import paint_page_number
 from tools.render.region import cached_page_size_pt, page_size_pt
 from tools.jobs import Progress, null_progress, submit
@@ -57,17 +57,11 @@ class CropResizePanel(BasePanel):
     def _setup(self):
         self._preview_index = 0
         self._page_positions = []
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-
-        splitter.addWidget(self.build_tool_sidebar(beside_viewer=True))
+        right_w = self.setup_split_view()
         self._tool_footer.layout().insertLayout(1, self._scope)
         self.log.hide()
         self.log.textChanged.connect(self._show_log)
 
-        right_w = self.build_tool_right_panel()
         right_l = right_w.layout()
 
         # Shared preview pane — owns zoom controls, Ctrl+wheel, and the refresh
@@ -75,7 +69,7 @@ class CropResizePanel(BasePanel):
         # supplies the render callback below.
         self._pane = PreviewPane(
             lambda w, h, z: self._render_preview(w, h, z, async_load=True),
-            page_step=self._step_preview_page)
+            page_step=self._step_preview_page, rulers=True)
         self._preview      = self._pane.label   # kept for _apply_theme()
         self._preview_info = self._pane.info
         self._preview_info.setMinimumWidth(1)
@@ -89,13 +83,7 @@ class CropResizePanel(BasePanel):
         self._clear_navigation()
         right_l.addWidget(self._pane)
 
-        self._tool_splitter = splitter
-        _register_themed(self)
         self._apply_theme()
-        splitter.addWidget(right_w)
-        splitter.setStretchFactor(0, 0); splitter.setStretchFactor(1, 1)
-        splitter.setSizes([400, 800])
-        outer.addWidget(splitter, 1)
         AppState.get().pdf_changed.connect(self._document_changed)
         AppState.get().current_page_changed.connect(self._source_page_changed)
 
@@ -544,7 +532,6 @@ class CropResizePanel(BasePanel):
 
     def _apply_theme(self):
         t = _TV
-        self.apply_split_view_theme()
         super()._apply_theme()
         self._tool_left_w.setStyleSheet(self._tool_left_w.styleSheet() + f"""
             QWidget#boxSection {{background:{t['panel_bg']};border:1px solid {t['border']};
@@ -585,8 +572,6 @@ class CropResizePanel(BasePanel):
                                        border-bottom:1px solid {t['border']};}}
             QPushButton:checked {{background:{t['sel_bg']};border-color:{t['acc']};}}
         """)
-        self._tool_splitter.setStyleSheet(
-            f"QSplitter::handle{{background:{t['splitter']};width:2px;}}")
         # The preview is a pixmap painted over that label, and it paints its own
         # backdrop from the palette. Restyling the label alone left the previous
         # theme's canvas sitting on top of the new one until something else
@@ -848,7 +833,7 @@ class CropResizePanel(BasePanel):
                 page_size_pt(path, index)
             if not piece_keys:
                 return {}
-            declared = read_nup_piece_boxes(piece_keys, report)
+            declared = read_piece_boxes(piece_keys, report)
             return {(source, piece_keys[source]): boxes for source, boxes in declared.items()}
 
         # Metadata first: a complex content stream must not keep the numbered
@@ -965,7 +950,7 @@ class CropResizePanel(BasePanel):
                     w, h = page_size_pt(*source[:2])
                     sizes[source] = (h, w) if is_quarter_turned(source[2]) else (w, h)
                 if piece_keys:
-                    declared.update(read_nup_piece_boxes(piece_keys, null_progress()))
+                    declared.update(read_piece_boxes(piece_keys, null_progress()))
 
         reference_size = sizes[representative]
         preparation = settings.preparation
@@ -1002,6 +987,7 @@ class CropResizePanel(BasePanel):
                 pieces.append((source, slot, layout.place(page, slot) if page else None))
         except ValueError as exc:
             return None, str(exc)
+        self._pane.sheet_size_pt = (width, height)
         cs = self._pane.page_scale(min(avail_w / width, avail_h / height), zoom)
         result = QPixmap(max(1, int(width * cs)), max(1, int(height * cs)))
         result.fill(QColor(PAPER))
@@ -1071,6 +1057,7 @@ class CropResizePanel(BasePanel):
     def _pending_preview(self, avail_w, avail_h, zoom, source_index, sheet=None, press=None):
         if sheet is not None:
             media_w, media_h = sheet
+            self._pane.sheet_size_pt = sheet
             fit = self._pane.page_scale(
                 min(avail_w / media_w, avail_h / media_h), zoom)
             width, height = max(1, int(media_w * fit)), max(1, int(media_h * fit))
@@ -1147,6 +1134,25 @@ class CropResizePanel(BasePanel):
         pw, ph = size
         nup = self.nup.button.isChecked()
         bypass = nup and not self.nup_use_preparation.isChecked()
+        settings = self._press_settings(include_marks=not nup)
+        declared = None
+        if settings.marks and self._crop_target is None:
+            revision = _revision(source[0])
+            declared = self._piece_boxes.get((source, revision))
+            if declared is None:
+                if async_load:
+                    key = ((), (source,))
+                    error = self._preview_meta_error
+                    if error is not None and error[0] == key:
+                        return None, tr("Vorschau: {p0}").format(p0=error[1])
+                    self._request_preview_sizes((), {source: revision})
+                    try:
+                        width, height, _ = self._sync_media_fields(pw, ph)
+                    except ValueError as exc:
+                        return None, str(exc)
+                    return self._pending_preview(avail_w, avail_h, zoom, source[1],
+                                                 (width, height))
+                declared = read_piece_boxes((source,), null_progress())[source]
         try:
             if bypass:
                 media_w, media_h = pw, ph
@@ -1154,14 +1160,15 @@ class CropResizePanel(BasePanel):
                 press = (visible, visible, (1, 0, 0, 1, 0, 0), ())
             else:
                 media_w, media_h, edges = self._sync_media_fields(pw, ph)
-                press = self._press_settings(include_marks=not nup).on_sheet(
-                    media_w, media_h, pw, ph, edges, self._crop_target)
+                press = settings.on_sheet(
+                    media_w, media_h, pw, ph, edges, self._crop_target, declared)
         except ValueError as exc:
             for section in self.sections:
                 section.size_label.setText("—")
             return None, str(exc)
         if not bypass:
             self._show_page_box_sizes((media_w, media_h), *press[:2])
+        self._pane.sheet_size_pt = (media_w, media_h)
         fit = min(avail_w / media_w, avail_h / media_h)
         cs = self._pane.page_scale(fit, zoom)
         cw_px = max(1, int(media_w * cs))

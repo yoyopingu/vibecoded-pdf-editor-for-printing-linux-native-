@@ -1,4 +1,5 @@
 """Shared geometry for prepared pages in Scale/Crop and imposition."""
+from collections import defaultdict
 from dataclasses import dataclass
 import os
 import shutil
@@ -8,7 +9,7 @@ from typing import Optional
 import pikepdf
 
 from tools.i18n import tr
-from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_inv, _mat_mul,
+from tools.pagebox import (_box_rect, _display_matrix, _inherited_rotate, _mat_inv, _mat_mul,
                            _visible_box, _visible_size, apply_visible_transform,
                            transform_rect)
 from tools.panels._cropmarks import _crop_mark_stream, _trim_mark_segments
@@ -31,6 +32,41 @@ def resolve_sheet(pw, ph, media_margins, media_target):
     if width < 1 or height < 1:
         raise ValueError(tr("Ränder zu groß — von der Seite bleibt nichts übrig."))
     return width, height, media_margins
+
+
+def _intersection(a, b):
+    x0, y0, x1, y1 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    return (x0, y0, x1, y1) if x0 < x1 and y0 < y1 else None
+
+
+def declared_piece_boxes(page, extra_rotation=0):
+    visible = _visible_box(page)
+    display = _display_matrix(visible, _inherited_rotate(page) + extra_rotation)
+
+    def inside(name, outer):
+        try:
+            return _intersection(_box_rect(page.obj[name]), outer) or outer
+        except (IndexError, KeyError, TypeError, ValueError):
+            return outer
+
+    bleed = inside("/BleedBox", visible)
+    trim = inside("/TrimBox", bleed)
+    return transform_rect(bleed, display), transform_rect(trim, display)
+
+
+def read_piece_boxes(sources, report):
+    """Read declared piece boxes once per source file, without loading pixels."""
+    by_file = defaultdict(list)
+    for path, index, rotation in sources:
+        by_file[path].append((index, rotation))
+    boxes = {}
+    for path, entries in by_file.items():
+        report.check()
+        with pikepdf.open(path) as pdf:
+            for index, rotation in entries:
+                report.check()
+                boxes[path, index, rotation] = declared_piece_boxes(pdf.pages[index], rotation)
+    return boxes
 
 
 @dataclass(frozen=True)
@@ -61,14 +97,30 @@ class PressBoxes:
             bw, bh = min(bw, width), min(bh, height)
         return bw, bh, ((width - bw) / 2, (height - bh) / 2)
 
-    def on_sheet(self, width, height, source_width, source_height, margins, bleed_target):
+    def on_sheet(self, width, height, source_width, source_height, margins, bleed_target,
+                 declared=None):
         """Fit the bleed area inside the sheet before laying out trim and ink."""
+        outer = (0.0, 0.0, width, height)
+        dx, dy = -margins[2], -margins[1]
+        if self.marks and bleed_target is None:
+            # With Unchanged selected, extra paper becomes space for marks.
+            # Growing the BleedBox with the sheet would consume that space.
+            visible = (0.0, 0.0, source_width, source_height)
+            source_bleed, source_trim = declared or (visible, visible)
+            move = (1, 0, 0, 1, dx, dy)
+            bleed = _intersection(transform_rect(source_bleed, move), outer)
+            if bleed is None:
+                raise ValueError(tr("Die BleedBox liegt außerhalb der gewählten Fläche."))
+            trim = _intersection(transform_rect(source_trim, move), bleed)
+            return self.layout(bleed[2] - bleed[0], bleed[3] - bleed[1],
+                               source_width, source_height, margins,
+                               origin=bleed[:2], source_offset=(dx, dy),
+                               outer_sheet=outer, default_trim=trim)
         bw, bh, origin = self.bleed_frame(width, height, bleed_target)
         return self.layout(bw, bh, source_width, source_height, margins,
-                           origin=origin, source_offset=(-margins[2], -margins[1]),
-                           outer_sheet=(0.0, 0.0, width, height))
+                           origin=origin, source_offset=(dx, dy), outer_sheet=outer)
 
-    def box_geometry(self, width, height, origin, outer_sheet=None):
+    def box_geometry(self, width, height, origin, outer_sheet=None, default_trim=None):
         sheet = (origin[0], origin[1], origin[0] + width, origin[1] + height)
         # Marks may use the slug between the BleedBox and the sheet's outer
         # edge (the MediaBox), while the artwork and trim stay in the box.
@@ -91,6 +143,8 @@ class PressBoxes:
                     min(bleed[2], x + tw), min(bleed[3], y + th))
             if tw > bleed[2] - bleed[0] + 0.001 or th > bleed[3] - bleed[1] + 0.001:
                 raise ValueError(tr("Die TrimBox passt nicht in die BleedBox."))
+        elif default_trim is not None and not any(self.trim):
+            trim = default_trim
         else:
             trim = _inset(bleed, self.trim)
         if (min(bleed[2] - bleed[0], bleed[3] - bleed[1]) < 1
@@ -108,8 +162,8 @@ class PressBoxes:
 
     def layout(self, width, height, source_width, source_height,
                margins=(0, 0, 0, 0), origin=(0, 0), source_offset=None,
-               outer_sheet=None):
-        bleed, trim, segments = self.box_geometry(width, height, origin, outer_sheet)
+               outer_sheet=None, default_trim=None):
+        bleed, trim, segments = self.box_geometry(width, height, origin, outer_sheet, default_trim)
         frame = bleed
         if self.placement == "safe":
             # Keep even edge-to-edge artwork inside the finished cut. Offsets
@@ -179,11 +233,11 @@ class PagePreparation:
         return bool(self.boxes.has_boxes or self.bleed_target is not None
                     or self.media_target is not None or any(self.margins))
 
-    def geometry(self, source_width, source_height):
+    def geometry(self, source_width, source_height, declared=None):
         width, height, edges = resolve_sheet(
             source_width, source_height, self.margins, self.media_target)
         press = self.boxes.on_sheet(width, height, source_width, source_height,
-                                    edges, self.bleed_target)
+                                    edges, self.bleed_target, declared)
         return (width, height), edges, press
 
 
@@ -254,7 +308,8 @@ def write_press_boxes(src, out, positions, margins, media_target, crop_target, s
                 report.check()
                 if positions is not None and index not in positions:
                     continue
-                (width, height), _, press = preparation.geometry(*_visible_size(page))
+                declared = declared_piece_boxes(page) if settings.marks and crop_target is None else None
+                (width, height), _, press = preparation.geometry(*_visible_size(page), declared=declared)
                 bleed, trim, placement, marks = press
                 visible = _visible_box(page)
                 display = _display_matrix(visible, _inherited_rotate(page))

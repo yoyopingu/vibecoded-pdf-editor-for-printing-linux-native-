@@ -16,6 +16,46 @@ from tools.viewer.box_overlay import paint_boxes
 from tools.viewer.rulers import GUIDE_COLOUR
 
 
+def _selection_stripes(chars):
+    """Join selected glyphs across whitespace on the same text line."""
+    stripe = previous = None
+    axis = None
+    for char, x0, y0, x1, y1 in chars:
+        if "\r" in char or "\n" in char:
+            if stripe is not None:
+                yield stripe
+            stripe = previous = axis = None
+            continue
+        if char.isspace() or x1 <= x0 or y1 <= y0:
+            continue
+        box = QRectF(x0, y0, x1 - x0, y1 - y0)
+        if previous is not None:
+            # Compare neighbouring glyphs, not the expanding stripe, so
+            # staggered baselines cannot gradually swallow a second row.
+            overlap_x = min(previous.right(), x1) - max(previous.left(), x0)
+            overlap_y = min(previous.bottom(), y1) - max(previous.top(), y0)
+            height = min(previous.height(), box.height())
+            width = min(previous.width(), box.width())
+            # PDFs often position each text run independently, so the gap
+            # along a line can be much wider than a glyph. Line breaks
+            # and overlap across the line determine where the stripe ends.
+            horizontal = overlap_y >= height * .25
+            vertical = overlap_x >= width * .25
+            if axis is None and (horizontal or vertical):
+                dx = abs(previous.center().x() - box.center().x()) / width
+                dy = abs(previous.center().y() - box.center().y()) / height
+                axis = "h" if horizontal and (not vertical or dx >= dy) else "v"
+            if (axis == "h" and horizontal) or (axis == "v" and vertical):
+                stripe = stripe.united(box)
+                previous = box
+                continue
+            yield stripe
+        stripe = previous = box
+        axis = None
+    if stripe is not None:
+        yield stripe
+
+
 class PdfPageCanvas(QWidget):
     """
     Zeigt eine PDF-Seite als Pixmap und ermöglicht
@@ -58,15 +98,14 @@ class PdfPageCanvas(QWidget):
         self.setStyleSheet(f"background:{_TV['viewer_bg']};")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setCursor(QCursor(Qt.CursorShape.IBeamCursor))
+        self.setMouseTracking(True)
 
     # ── quick crop ───────────────────────────────────────────────────────────
 
     def set_crop_mode(self, enabled):
         self._crop_mode = bool(enabled)
         self._crop_start = self._crop_end = None
-        self.setCursor(QCursor(Qt.CursorShape.CrossCursor if enabled
-                               else Qt.CursorShape.IBeamCursor))
+        self._refresh_cursor()
         self.update()
 
     def _sheet_rect(self):
@@ -117,6 +156,7 @@ class PdfPageCanvas(QWidget):
         if horizontal != self._guides_h or vertical != self._guides_v:
             self._guides_h = list(horizontal)
             self._guides_v = list(vertical)
+            self._refresh_cursor()
             self.update()
 
     def set_guide_preview(self, preview):
@@ -165,10 +205,12 @@ class PdfPageCanvas(QWidget):
         self._chars     = chars
         self._sel_start = -1
         self._sel_end   = -1
+        self._dragging  = False
         self._offset_x  = offset_x
         self._offset_y  = offset_y
         self._page_rect = page_rect
         self._placeholder_page = None
+        self._refresh_cursor()
         self.update()
         self.repainted.emit()
 
@@ -184,10 +226,12 @@ class PdfPageCanvas(QWidget):
         self._chars     = []
         self._sel_start = -1
         self._sel_end   = -1
+        self._dragging  = False
         self._offset_x  = int(x)
         self._offset_y  = int(y)
         self._page_rect = (int(x), int(y), int(w), int(h))
         self._placeholder_page = page_index
+        self._refresh_cursor()
         self.update()
 
     def clear(self):
@@ -196,6 +240,8 @@ class PdfPageCanvas(QWidget):
         self._placeholder_page = None
         self._chars  = []
         self._sel_start = self._sel_end = -1
+        self._dragging = False
+        self._refresh_cursor()
         self.update()
 
     def set_page_boxes(self, boxes):
@@ -269,6 +315,35 @@ class PdfPageCanvas(QWidget):
 
     # ── Maus-Events ──────────────────────────────────────────────────────────
 
+    def _refresh_cursor(self):
+        point = self.mapFromGlobal(QCursor.pos()) if self.underMouse() else None
+        self._update_cursor(point)
+
+    def _update_cursor(self, point):
+        if self._crop_mode:
+            shape = Qt.CursorShape.CrossCursor
+        else:
+            guide = self._drag_guide
+            if guide is None and point is not None and not self._dragging:
+                guide = self._guide_at(point)
+            if guide is not None:
+                shape = (Qt.CursorShape.SplitVCursor if guide[0] == "h"
+                         else Qt.CursorShape.SplitHCursor)
+            elif point is not None and (self._dragging or self._char_at(point, exact=True) >= 0):
+                shape = Qt.CursorShape.IBeamCursor
+            else:
+                shape = Qt.CursorShape.ArrowCursor
+        if self.cursor().shape() != shape:
+            self.setCursor(shape)
+
+    def enterEvent(self, e):
+        self._update_cursor(e.position())
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._update_cursor(None)
+        super().leaveEvent(e)
+
     def mousePressEvent(self, e):
         if self._crop_mode and e.button() == Qt.MouseButton.LeftButton:
             sheet = self._sheet_rect()
@@ -286,11 +361,13 @@ class PdfPageCanvas(QWidget):
             grabbed = self._guide_at(e.position().toPoint())
             if grabbed is not None:
                 self._drag_guide = grabbed
+                self._update_cursor(e.position())
                 return
-            idx = self._char_at(e.position().toPoint())
+            idx = self._char_at(e.position())
             self._sel_start = idx
             self._sel_end   = idx
-            self._dragging  = True
+            self._dragging  = idx >= 0
+            self._update_cursor(e.position())
             self.update()
 
     def mouseMoveEvent(self, e):
@@ -308,18 +385,12 @@ class PdfPageCanvas(QWidget):
                 store[index] = point.y() if axis == "h" else point.x()
                 self.update()
             return
-        if not self._dragging:
-            # Over a guide, say so: the cursor is the only hint that the line
-            # can be picked up at all.
-            on_guide = self._guide_at(e.position().toPoint())
-            self.setCursor(QCursor(
-                Qt.CursorShape.SplitVCursor if on_guide and on_guide[0] == "h"
-                else Qt.CursorShape.SplitHCursor if on_guide
-                else Qt.CursorShape.IBeamCursor))
+        self._update_cursor(e.position())
         if self._dragging:
-            idx = self._char_at(e.position().toPoint())
-            self._sel_end = idx
-            self.update()
+            idx = self._char_at(e.position(), extending=True)
+            if idx >= 0 and idx != self._sel_end:
+                self._sel_end = idx
+                self.update()
 
     def mouseReleaseEvent(self, e):
         if self._crop_mode and e.button() == Qt.MouseButton.LeftButton:
@@ -344,8 +415,10 @@ class PdfPageCanvas(QWidget):
                 store = self._guides_h if axis == "h" else self._guides_v
                 if 0 <= index < len(store):
                     self.guide_moved.emit(axis, index, float(store[index]))
+                self._update_cursor(e.position())
                 return
             self._dragging = False
+            self._update_cursor(e.position())
 
     def mouseDoubleClickEvent(self, e):
         """Doppelklick: ganzes Wort auswählen."""
@@ -448,14 +521,11 @@ class PdfPageCanvas(QWidget):
             sel_color = QColor(66, 135, 245, 80)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QBrush(sel_color))
-            for i in range(lo, hi + 1):
-                if i < len(self._chars):
-                    _, x0, y0, x1, y1 = self._chars[i]
-                    p.drawRect(QRect(
-                        int(x0), int(y0),
-                        max(1, int(x1 - x0)),
-                        max(1, int(y1 - y0))
-                    ))
+            p.save()
+            p.setClipRect(self._sheet_rect())
+            for stripe in _selection_stripes(self._chars[lo:hi + 1]):
+                p.drawRect(stripe)
+            p.restore()
 
         self._paint_guides(p)
         self._paint_crop_selection(p)
@@ -463,25 +533,23 @@ class PdfPageCanvas(QWidget):
 
     # ── Hilfsfunktionen ──────────────────────────────────────────────────────
 
-    def _char_at(self, pt):
-        """Gibt Index des Zeichens zurück das den Punkt enthält, sonst -1."""
-        if not self._chars:
+    def _char_at(self, pt, *, exact=False, extending=False):
+        """Hover uses actual glyph boxes. Selection can snap across gaps."""
+        sheet = self._sheet_rect()
+        if not self._chars or sheet is None or (not extending and not sheet.contains(QPointF(pt))):
             return -1
         x, y = pt.x(), pt.y()
-        # Exakter Treffer
-        for i, (_, x0, y0, x1, y1) in enumerate(self._chars):
+        best_i, best_d = -1, float("inf")
+        for i, (char, x0, y0, x1, y1) in enumerate(self._chars):
+            if char.isspace() or x1 <= x0 or y1 <= y0:
+                continue
             if x0 <= x <= x1 and y0 <= y <= y1:
                 return i
-        # Nächstes Zeichen in der Nähe (für klicken zwischen Zeichen)
-        best_i, best_d = -1, float("inf")
-        for i, (_, x0, y0, x1, y1) in enumerate(self._chars):
-            cx = (x0 + x1) / 2
-            cy = (y0 + y1) / 2
-            d  = (cx - x)**2 + (cy - y)**2
-            if d < best_d:
-                best_d = d
-                best_i = i
-        return best_i if best_d < 40**2 else -1
+            if not exact:
+                distance = max(x0 - x, 0, x - x1)**2 + max(y0 - y, 0, y - y1)**2
+                if distance < best_d:
+                    best_i, best_d = i, distance
+        return best_i if extending or best_d < 40**2 else -1
 
     def _selected_text(self):
         if self._sel_start < 0 or self._sel_end < 0 or not self._chars:

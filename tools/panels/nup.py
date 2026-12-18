@@ -2,19 +2,17 @@
 import math
 import os
 import tempfile
-from collections import defaultdict
 from dataclasses import dataclass
 
 import pikepdf
 
 from tools.i18n import tr
-from tools.pagebox import (_box_rect, _display_matrix, _inherited_rotate, _mat_mul,
-                           _visible_box, _visible_size, transform_rect)
+from tools.pagebox import _display_matrix, _mat_mul, _visible_size, transform_rect
 from tools.panels._cropmarks import (DEFAULT_TRIM_MARK_PATTERN, _crop_mark_segments,
                                    _crop_mark_stream, _trim_mark_segments)
 from tools.panels._imposition import (_slot_placement, _flatten_annots,
                                       form_factory, full_scale_problem)
-from tools.panels._press_boxes import PagePreparation
+from tools.panels._press_boxes import PagePreparation, _intersection, declared_piece_boxes
 
 
 def _nup_sheet_count(n_pages, n_slot, mode):
@@ -76,42 +74,6 @@ def _full_scale_problem(max_w, max_h, params):
         max_w, max_h, slot_w, slot_h,
         need_w=max_w * cols + ml + mr + gh * (cols - 1),
         need_h=max_h * rows + mt + mb + gv * (rows - 1))
-
-
-def _intersection(a, b):
-    x0, y0, x1, y1 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
-    return (x0, y0, x1, y1) if x0 < x1 and y0 < y1 else None
-
-
-def _declared_piece_boxes(page, extra_rotation=0):
-    visible = _visible_box(page)
-    display = _display_matrix(visible, _inherited_rotate(page) + extra_rotation)
-
-    def inside(name, outer):
-        try:
-            return _intersection(_box_rect(page.obj[name]), outer) or outer
-        except (KeyError, TypeError, ValueError):
-            return outer
-
-    bleed = inside("/BleedBox", visible)
-    trim = inside("/TrimBox", bleed)
-    return transform_rect(bleed, display), transform_rect(trim, display)
-
-
-def read_nup_piece_boxes(sources, report):
-    """Read declared piece boxes once per source file, without loading pixels."""
-    by_file = defaultdict(list)
-    for path, index, rotation in sources:
-        by_file[path].append((index, rotation))
-    boxes = {}
-    for path, entries in by_file.items():
-        report.check()
-        with pikepdf.open(path) as pdf:
-            for index, rotation in entries:
-                report.check()
-                boxes[path, index, rotation] = _declared_piece_boxes(
-                    pdf.pages[index], rotation)
-    return boxes
 
 
 @dataclass(frozen=True)
@@ -183,7 +145,7 @@ class NUpLayout:
             others = [other.clip for j, other in enumerate(pieces)
                       if i != j and other.clip is not None]
             segments = _trim_mark_segments(piece.trim, piece.bleed, stock,
-                                           self.mark_pattern, strict=False)
+                                           self.mark_pattern, strict=False, obstacles=others)
             for segment in segments:
                 x0, y0, x1, y1 = segment
                 left, right = sorted((x0, x1))
@@ -233,7 +195,7 @@ class NUpSettings:
         return NUpPage((width, height), (1, 0, 0, 1, 0, 0), visible, bleed, trim)
 
     def pdf_source_page(self, page):
-        declared = (_declared_piece_boxes(page)
+        declared = (declared_piece_boxes(page)
                     if self.page_marks and self.preparation is None else None)
         return self.source_page(*_visible_size(page), declared)
 

@@ -729,7 +729,8 @@ def test_a_form_tool_keeps_the_page_on_screen():
         assert AppState.get().preview_overlay is not None, \
             "the page-number column did not preview its output"
         tab = win.viewer.tabs.currentWidget()
-        assert win.viewer.isVisible() and win._stage.currentWidget() is win.viewer
+        assert win.viewer.isVisible() and win.viewer.tabs.pages.isVisible()
+        assert win._stage.currentWidget() is win._document_area
         assert tab._stack.currentWidget() is tab.single, "the tool hid the page"
         assert win._tool_column.isVisible()
         column = win._by_nav[pages]
@@ -756,11 +757,13 @@ def test_a_form_tool_keeps_the_page_on_screen():
             panel = win._by_nav[at(cls)]
             assert win._stage.currentWidget() is panel, cls.__name__
             assert not win._tool_column.isVisible(), cls.__name__
+            assert win.viewer._top_bar.isVisible() and win.viewer.tabs.tabBar().isVisible()
+            assert not win.viewer.tabs.pages.isVisible()
             assert panel._tool_splitter is not None
             assert panel._tool_splitter.sizes()[0] == column.width(), (
                 cls.__name__, panel._tool_splitter.sizes()[0], column.width())
 
-        assert all(btn.text() != "N-Up Layout" for btn in win._btns)
+        assert all(btn.text() != "N-Up Layout" for _, btn in win._btns)
         win._switch(at(CropResizePanel))
         combined = win._by_nav[at(CropResizePanel)]
         pane = combined._pane
@@ -784,7 +787,7 @@ def test_a_form_tool_keeps_the_page_on_screen():
         win.viewer._toggle_manage()
         _app.processEvents()
         assert not win._tool_column.isVisible()
-        assert win._stage.currentWidget() is win.viewer
+        assert win._stage.currentWidget() is win._document_area
         assert tab._stack.currentWidget() is not tab.single
         win.viewer._toggle_manage()
         assert _wait_for(lambda: win._tool_column.isVisible()
@@ -795,6 +798,166 @@ def test_a_form_tool_keeps_the_page_on_screen():
         assert tab._stack.currentWidget() is tab.single
         assert win.viewer.width() > 400
     finally:
+        win.deleteLater()
+        _app.processEvents()
+
+
+def test_full_width_workspace_toolbar_switches_views():
+    from unittest.mock import patch
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from tools.panels._shared import MM_TO_PT
+
+    win = MAIN.MainWindow()
+    try:
+        win.show()
+        viewer = win.viewer
+        viewer.open_file(FX["normal"])
+        tab = viewer.tabs.currentWidget()
+        strip = viewer.tabs.tabBar().parentWidget()
+        assert not viewer._edit_text_btn.isEnabled()
+        assert viewer._print_btn.isEnabled()
+
+        def check_full_width():
+            _app.processEvents()
+            for bar in (viewer._top_bar, strip):
+                assert bar.isVisible()
+                assert bar.mapTo(win, bar.rect().topLeft()).x() == 0
+                assert bar.width() == win.width()
+
+        check_full_width()
+        viewer._manage_btn.click()
+        check_full_width()
+        assert tab.in_manage_mode() and viewer._manage_btn.isChecked()
+        viewer._layout_btn.click()
+        check_full_width()
+        tool = win._by_nav[win._layout_index]
+        assert isinstance(tool, CropResizePanel)
+        assert win._stage.currentWidget() is tool and not win._sidebar.isVisible()
+        assert viewer._layout_btn.isChecked() and not viewer._manage_btn.isChecked()
+        with patch.object(tab, "_print") as print_document:
+            viewer._print_btn.click()
+            print_document.assert_called_once_with()
+        assert _wait_for(lambda: tool._pane._ruler_top._px_per_mm > 0)
+        pane = tool._pane
+        assert abs(pane._ruler_top._px_per_mm * pane.sheet_size_pt[0]
+                   / MM_TO_PT - pane.label.pixmap().width()) < 0.1
+        QTest.keyClick(pane, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+        assert not pane._ruler_top.isVisible()
+        QTest.keyClick(pane, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+        assert pane._ruler_top.isVisible()
+        viewer._manage_btn.click()
+        assert tab.in_manage_mode() and viewer._manage_btn.isChecked()
+        viewer._manage_btn.click()
+        assert viewer._layout_btn.isChecked() and win._stage.currentWidget() is tool
+        viewer._preview_btn.click()
+        check_full_width()
+        assert viewer._preview_btn.isChecked() and win._sidebar.isVisible()
+        assert tab.single.isVisible()
+    finally:
+        win.close()
+        win.deleteLater()
+        _app.processEvents()
+
+
+def test_document_tab_plus_opens_files_and_follows_the_last_tab():
+    from unittest.mock import patch
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QFileDialog, QTabBar
+    from tools.theme import shell_colours
+
+    win = MAIN.MainWindow()
+    try:
+        win.show()
+        tabs = win.viewer.tabs
+        bar = tabs.tabBar()
+        plus = tabs._open_button
+        strip = bar.parentWidget()
+
+        def check_plus_position():
+            _app.processEvents()
+            last = tabs.count() - 1
+            assert bar.x() + bar.tabRect(last).right() < plus.x()
+            close = bar.tabButton(last, QTabBar.ButtonPosition.RightSide)
+            assert close.isVisible() and bar.x() + close.geometry().right() < plus.x()
+            assert plus.x() - bar.geometry().right() <= 6
+
+        _app.processEvents()
+        assert plus.isVisible() and plus.property("emptyStrip")
+        assert plus.x() == strip.contentsRect().left()
+        for theme in ("light", "dark"):
+            MAIN.apply_theme_globally(theme)
+            _app.processEvents()
+            accent = QColor(shell_colours(theme)["ACC_PRESSED"])
+            assert plus.grab().toImage().pixelColor(5, 7) == accent
+
+        with patch.object(QFileDialog, "getOpenFileName", side_effect=[
+                (FX["normal"], ""), (FX["single"], ""), ("", "")]) as dialog:
+            plus.click()
+            assert tabs.count() == 1 and not plus.property("emptyStrip")
+            check_plus_position()
+            assert plus.grab().toImage().pixelColor(5, 7) != accent
+            first_x = plus.x()
+
+            plus.click()
+            assert tabs.count() == 2
+            check_plus_position()
+            assert plus.x() > first_x
+            first = tabs.widget(0)
+            bar.moveTab(0, 1)
+            assert tabs.widget(1) is first
+            check_plus_position()
+            plus.click()
+            assert dialog.call_count == 3 and tabs.count() == 2
+
+        bar.tabCloseRequested.emit(1)
+        check_plus_position()
+        assert plus.x() == first_x
+        bar.tabCloseRequested.emit(0)
+        _app.processEvents()
+        assert plus.isVisible() and plus.property("emptyStrip")
+        assert plus.x() == strip.contentsRect().left()
+    finally:
+        win.close()
+        win.deleteLater()
+        _app.processEvents()
+
+
+def test_document_tabs_stay_in_place_and_switch_documents_inside_a_tool():
+    from tools.panels.crop_resize import CropResizePanel
+
+    win = MAIN.MainWindow()
+    try:
+        win.show()
+        win.viewer.open_file(FX["normal"])
+        win.viewer.open_file(FX["single"])
+        tabs = win.viewer.tabs
+        bar = tabs.tabBar()
+        first, second = tabs.widget(0), tabs.widget(1)
+        _app.processEvents()
+        strip_origin = bar.mapTo(win, bar.rect().topLeft())
+        tool = next(i for i, panel in enumerate(win._by_nav)
+                    if isinstance(panel, CropResizePanel))
+        win._switch(tool)
+        _app.processEvents()
+        assert bar.isVisible() and bar.mapTo(win, bar.rect().topLeft()) == strip_origin
+        bar.setCurrentIndex(0)
+        assert tabs.currentWidget() is tabs.pages.currentWidget() is first
+        assert AppState.get().page_model is first.model
+        assert win._nav_index == tool
+        bar.moveTab(1, 0)
+        assert tabs.widget(0) is second
+        assert tabs.currentIndex() == 1
+        assert tabs.currentWidget() is tabs.pages.currentWidget() is first
+        bar.tabCloseRequested.emit(1)
+        assert tabs.currentWidget() is second
+        assert AppState.get().page_model is second.model
+        assert win._nav_index == tool
+        bar.tabCloseRequested.emit(0)
+        assert tabs.currentWidget() is None
+        assert not AppState.get().has_pdf()
+    finally:
+        win.close()
         win.deleteLater()
         _app.processEvents()
 

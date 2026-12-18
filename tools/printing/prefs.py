@@ -10,15 +10,9 @@ machine is not the same drawer on another, and a saved paper size from a
 different queue may not even exist on this one. The printer itself is
 remembered globally — that is the one the dialog should open on.
 
-Precedence when the dialog opens, weakest first:
-
-    what Qt guessed  <  what the queue says  <  what you used last
-
-so a printer never used before opens on its own settings — which is what the
-desktop's printer settings are for — and one used before opens on yours.
-
-Nothing here is load-bearing: a missing, corrupt or stale store just means the
-dialog opens on the queue's defaults, which is where it started.
+On initial open, the dialog restores the last successful job's settings
+for the selected printer or starts one-sided. Within the dialog, switching
+printers uses the selected queue's system defaults for printer settings.
 """
 
 import json

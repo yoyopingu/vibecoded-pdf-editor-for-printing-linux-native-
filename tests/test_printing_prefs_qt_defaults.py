@@ -4,6 +4,7 @@ from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
+from unittest.mock import patch
 from tools.jobs import null_progress
 from tools.panels._colour import _colour_histogram, _hist_stats
 from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
@@ -18,8 +19,8 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
     and every later open. The first open looked right, which is what made it
     easy to believe it was fixed.
 
-    Qt is consulted only because it answers instantly. It is the weakest source
-    and has to be applied first, not last."""
+    Opening on a printer without saved settings starts one-sided. Switching
+    printers instead reloads system defaults for the selected queue."""
     import tools.printing.dialog as dialog_mod
     from PyQt6.QtPrintSupport import QPrinter
     from PyQt6.QtGui import QPageSize
@@ -40,8 +41,10 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
                 dlg.printer_combo.blockSignals(True)
                 dlg.printer_combo.clear()
                 dlg.printer_combo.addItem("office", "office")
+                dlg.printer_combo.addItem("press", "press")
                 dlg.printer_combo.blockSignals(False)
                 dlg._on_printer_changed()
+                assert not dlg.duplex_check.isChecked(), "Qt briefly enabled two-sided"
                 _spin(40, 0.0)
                 # What this has always guarded is that Qt's guess does not
                 # win. It cannot now: no paper is chosen at all, so nothing
@@ -53,9 +56,54 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
                     f"open {attempt + 1}: Qt's Letter beat the queue")
                 assert dlg.duplex_check.isChecked() is False, (
                     f"open {attempt + 1}: Qt's duplex beat the queue's one-sided")
+                prefs.remember("office", {"paper": "A3", "duplex": True})
+                dlg.paper_combo.setCurrentIndex(dlg.paper_combo.findData("A3"))
+                dlg.duplex_check.setChecked(True)
+                dlg.color_combo.setCurrentIndex(dlg.color_combo.findData("mono"))
+                dlg.copies_spin.setValue(2)
+                queued = []
+
+                def switch(target):
+                    with patch("tools.jobs.submit") as submit:
+                        dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData(target))
+                    requests = [call.kwargs["on_done"] for call in submit.call_args_list
+                                if call.kwargs.get("name") == "queue-info"]
+                    assert len(requests) == 1, (target, submit.call_args_list)
+                    return requests[0]
+
+                for target in ("press", "office", "press"):
+                    queued.append(switch(target))
+                assert not dlg.duplex_check.isChecked()
+                dlg._do_print()
+                assert dlg.status_lbl.text() == dialog_mod.tr(dialog_mod._LOADING_PRINTER_DEFAULTS)
+                duplex_default = {"defaults": {"duplex": True, "duplex_edge": "short"}}
+                queued[0](duplex_default)
+                assert not dlg.duplex_check.isChecked(), "a stale answer changed the current printer"
+                queued[2](duplex_default)
+                assert dlg.status_lbl.text() != dialog_mod.tr(dialog_mod._LOADING_PRINTER_DEFAULTS)
+                assert dlg.duplex_check.isChecked()
+                assert dlg.duplex_edge_combo.currentData() == "short"
+
+                answer = switch("office")
+                answer({"defaults": {"duplex": False},
+                        "sources": ("InputSlot", ["Tray1", "Tray2"], "Tray1")})
+                assert dlg.paper_combo.currentData() == ""
+                assert dlg.color_combo.currentData() == "auto"
+                assert dlg.source_combo.currentData() is None
+                assert dlg.copies_spin.value() == 2
+                assert not dlg.duplex_check.isChecked()
+                assert not dlg.duplex_edge_combo.isEnabled()
+                assert dlg.duplex_edge_combo.currentData() == "long"
+
+                answer = switch("press")
+                dlg.duplex_check.setChecked(True)
+                answer({"defaults": {"duplex": False}})
+                assert dlg.duplex_check.isChecked(), "a late answer overwrote an operator choice"
+                prefs.forget()
     finally:
         prefs.forget()
         for tab, dlg in opened:
+            dlg.close()
             dlg.deleteLater(); tab.deleteLater()
         _app.processEvents()
 

@@ -191,9 +191,16 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
 - A tool that is only a form is a slim options column beside the single-page
   viewer (`BasePanel._setup`). It does not get its own preview pane.
   Crop/Scale (including N-Up) and Broschüre show their output sheets, and
-  Graustufen keeps its own grid. Those three build a `_tool_splitter` and take
-  the main area. Do not fold Graustufen into the column; that preview is the
-  tool.
+  Graustufen keeps its own grid. `BasePanel.setup_split_view` supplies the
+  common options column and preview frame for those three. The toolbar and
+  document tabs span the window above the sidebar and workspace. The toolbar
+  switches between Preview, Manage Pages and Layout. Crop/Scale and its
+  output-sheet rulers live in Layout. A tool switch swaps
+  the workspace below them without moving the document tabs or their pages.
+  The tab strip shows a pointer preview and insertion marker for page and
+  file card drops. Commit the new tab at the advertised slot, and only remove
+  pages from the source once the destination PDF tab has opened.
+  Holding Ctrl at drop time copies pages and leaves the source model intact.
 - New widgets use `_TV` / `apply_theme_globally`. Check light and dark.
 - Language selection saves the next launch's preference and shows an information
   dialog. Keep the current session and its translation language intact; never
@@ -234,6 +241,9 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   from BleedBox, excluding the slug used for marks. Mark activation is separate
   from the pattern dropdown in TrimBox. The paired cutting guides and the
   continuous hand-cut outline sit in the waste strip, which may include bleed.
+  When adding marks with BleedBox set to Unchanged, use the source's declared
+  bleed and trim (unless the operator sets a trim size or insets). Added stock
+  must stay outside the bleed so it makes room for marks.
   Document box overlays are screen-only. The TrimBox format is either edge
   insets from BleedBox or a fixed size centred inside BleedBox; there is no
   add-bleed-to-finished-size option.
@@ -259,8 +269,8 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   the TrimBox pattern, independently of its activation checkbox.
   The full visible page is the fallback if the source declares no boxes.
   The whole-sheet option marks the grid's perimeter in the stock margins.
-  Blank slots have no piece marks. Marks stay clear of neighbouring artwork
-  and remain inside the physical sheet.
+  Blank slots have no piece marks. Corner ticks shorten in narrow gutters.
+  Marks stay clear of neighbouring artwork and remain inside the physical sheet.
 - N-Up's single-sided cut-and-stack source mode puts consecutive page runs
   into slot piles in reading order (left to right, then top to bottom).
   Preview and export share `_nup_sheet_pages`; retain blank padding so uneven
@@ -364,6 +374,10 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   front and back faces, including padding and the selected sheet range.
 - Apply Comments & Forms before imposition, then pass `DOCUMENT` downstream.
   Applying "form fields only" again to an imposed sheet erases its content.
+- Bake selected stamp and markup appearances into the temporary job before
+  any layout transform. Annotations left in /Annots keep their old coordinates
+  and can be dropped by the queue. Report a preparation error if a selected
+  mark cannot be baked, before any file is published or job is spooled.
 - Booklet always fits pages into their half-sheet. Its automatic-rotation
   checkbox controls a quarter turn, not whether fitting is enabled.
 - Booklet reuses `tools/panels/impose.py` (`_booklet_sides`, `_build_impose`).
@@ -386,6 +400,10 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   print in full. Do not lower it without testing on the press.
 - Collate is the `collate` property (bool), not a checkbox. `orient_idx` is
   0 auto, 1 portrait, 2 landscape.
+- An explicit printer switch reloads CUPS defaults for the selected queue.
+  Leave paper, tray and colour on printer-default entries and apply the reported
+  duplex setting unless the operator has since edited it. The initial dialog
+  open still restores the last successful job and otherwise starts one-sided.
 - Enter prints (`_make_enter_print`). The preview's page arrows are
   `QPushButton`s and would otherwise become the dialog's default button.
   A focused Abbrechen still cancels.
