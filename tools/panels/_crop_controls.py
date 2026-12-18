@@ -1,15 +1,15 @@
 """Option sections and measurement editors in Scale/Crop."""
 from PyQt6.QtCore import Qt, QSignalBlocker, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QDoubleSpinBox, QGridLayout, QHBoxLayout,
+from PyQt6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout,
                              QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from tools.i18n import tr
-from tools.panels._shared import MM_TO_PT
+from tools.panels._shared import MM_TO_PT, CompactSpinBox, size_text
 from tools.viewer.box_overlay import BOX_COLOURS
 
 
 def measurement(name, minimum=0, maximum=2000):
-    field = QDoubleSpinBox()
+    field = CompactSpinBox()
     field.setAccessibleName(name)
     field.setRange(minimum, maximum)
     field.setKeyboardTracking(False)
@@ -150,6 +150,6 @@ class BoxSection(QWidget):
         self.arrow.setText("▾" if checked else "▸")
 
     def set_size(self, width, height):
-        text = f"{width / MM_TO_PT:.2f} × {height / MM_TO_PT:.2f} mm"
+        text = size_text(width, height)
         self.size_label.setText(text)
         self.button.setAccessibleDescription(text)

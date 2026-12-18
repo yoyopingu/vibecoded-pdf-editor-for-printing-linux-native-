@@ -47,9 +47,6 @@ _EN: dict[str, str] = {
     "Wie Blattgröße": "Same as sheet size",
     "+ schneidet ab, − erweitert das Papier.":
         "+ crops, − extends the paper.",
-    "BleedBox je Kante": "BleedBox per edge",
-    "+ verkleinert die BleedBox, − vergrößert sie.":
-        "+ shrinks the BleedBox, − grows it.",
     "Inhalt skalieren": "Scale content",
     "Proportional skalieren": "Scale proportionally",
     "Skalieren und beschneiden": "Scale and crop",
@@ -1058,10 +1055,8 @@ _EN: dict[str, str] = {
         'Layers: {p0} visible, {p1} switched off — the PDF/X export resolves both',
     'Anschnitt nur auf einem Teil der Seiten (ohne TrimBox: {p0})':
         'Bleed on only some pages (no TrimBox on: {p0})',
-    'Anschnitt: {p0:.1f} mm':
-        'Bleed: {p0:.1f} mm',
-    'Anschnitt: {p0:.1f}–{p1:.1f} mm':
-        'Bleed: {p0:.1f}–{p1:.1f} mm',
+    'Anschnitt: {p0} mm': 'Bleed: {p0} mm',
+    'Anschnitt: {p0}–{p1} mm': 'Bleed: {p0}–{p1} mm',
     '{p0} — knapp, ueblich sind 3 mm':
         '{p0} — tight; 3 mm is usual',
     'Seite {p0} ({p1} dpi)':
@@ -1355,7 +1350,7 @@ _EN: dict[str, str] = {
     "Broschüre: {p0} Seiten auf {p1} Blattseiten.": "Booklet: {p0} pages on {p1} sheet sides.",
     "{p0}×{p1}-up: {p2} Seiten auf {p3} Bögen.": "{p0}×{p1}-up: {p2} pages on {p3} sheets.",
     "Fertig. {p0} Seiten auf {p1} Blatt ({p2}×{p3}).": "Done. {p0} pages on {p1} sheets ({p2}×{p3}).",
-    "Fertig. {p0} → {p1}  ({p2:+.1f}%)": "Done. {p0} → {p1}  ({p2:+.1f}%)",
+    "Fertig. {p0} → {p1}  ({p2}%)": "Done. {p0} → {p1}  ({p2}%)",
     "Formular ausgefuellt ({p0} Felder)": "Form filled ({p0} fields)",
     "{p0} Feld(er) geladen.": "{p0} field(s) loaded.",
     "{p0} Ebene(n) gefunden.": "{p0} layer(s) found.",
@@ -1363,7 +1358,7 @@ _EN: dict[str, str] = {
     "--- Seite {p0} ---\n": "--- Page {p0} ---\n",
     "OCR abgeschlossen ({p0})": "OCR complete ({p0})",
     "OCR abgeschlossen — Text gespeichert ({p0})": "OCR complete — text saved ({p0})",
-    "Seite {p0}: max={p1}, farbig={p2:.2f}%": "Page {p0}: max={p1}, color={p2:.2f}%",
+    "Seite {p0}: max={p1}, farbig={p2}%": "Page {p0}: max={p1}, color={p2}%",
     "Seite {p0}: {p1:.0f}x{p2:.0f}pt != {p3:.0f}x{p4:.0f}pt": "Page {p0}: {p1:.0f}x{p2:.0f}pt != {p3:.0f}x{p4:.0f}pt",
     "⚠  Profil '{p0}' nicht installiert — generische CMYK-Konvertierung verwendet.\n   .icc-Datei nach ~/.local/share/copyshop_pdf_suite/icc/ legen.":
         "⚠  Profile '{p0}' not installed — using generic CMYK conversion.\n   Place the .icc file in ~/.local/share/copyshop_pdf_suite/icc/.",

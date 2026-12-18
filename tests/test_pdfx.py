@@ -375,7 +375,7 @@ def test_preflight_reports_what_a_press_needs_to_know():
 
     # A file with 3 mm of bleed says so, in millimetres.
     with_bleed = report_for(_bleed_fixture())
-    assert "3.0 mm" in with_bleed, with_bleed
+    assert "3 mm" in with_bleed, with_bleed
 
     # A file with none says that too, and it is not an error: a flyer that
     # ends at the paper edge needs no bleed and cannot be given one.

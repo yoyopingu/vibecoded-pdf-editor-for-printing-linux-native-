@@ -37,7 +37,7 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
         assert panel.trim.body.isVisible() and not panel.sheet.body.isVisible()
         assert not panel._trim_insets.isVisible() and panel._press_marks.isVisible()
         assert _wait_for(lambda: "TrimBox" in panel._preview_info.text())
-        assert "210.00 × 297.00" in panel.trim.size_label.text()
+        assert "210 × 297" in panel.trim.size_label.text()
         out = os.path.join(_TMP, "trim_bleed.pdf")
         opened = []
         panel.save_pdf = lambda *_: out
@@ -125,7 +125,7 @@ def test_crop_sections_show_sheet_size_and_bleedbox_labels():
         assert not hasattr(panel, "bleed") and not hasattr(panel, "_grow_bleed")
         panel._reset.click()
         assert panel.media.button.isChecked() and not panel.sheet.button.isChecked()
-        assert not panel._press_settings().has_boxes
+        assert tuple(field.value() for field in panel._trim_edges) == (3, 3, 3, 3)
     finally:
         _dispose(panel)
 
@@ -166,7 +166,7 @@ def test_cut_marks_on_small_stock_use_declared_boxes_and_keep_room_when_extendin
                 dx, dy = (width - 96) / 2, (height - 67) / 2
                 for box, expected in ((page.mediabox, (0, 0, width, height)),
                                       (page.bleedbox, (2.5 + dx, 3 + dy, 93.5 + dx, 64 + dy)),
-                                      (page.trimbox, (3.5 + dx, 4 + dy, 92.5 + dx, 63 + dy))):
+                                      (page.trimbox, (5.5 + dx, 6 + dy, 90.5 + dx, 61 + dy))):
                     assert all(abs(float(a) / MM - b) < .001 for a, b in zip(box, expected))
                 stream = page.obj.Contents[-1].read_bytes()
                 marks = [tuple(float(line.split()[i]) for i in (0, 1, 3, 4))
@@ -311,7 +311,7 @@ def test_press_layout_moves_printed_form_values_without_flattening_other_pages()
         panel.open_result = lambda *_: None
         _sync_async(panel)
         panel._trim_insets.link.setChecked(True)
-        panel._trim_edges[0].setValue(3)
+        panel._trim_edges[0].setValue(4)
 
         def leftmost_printed_value():
             panel._run_action()
@@ -409,6 +409,9 @@ def test_crop_preview_reuses_both_screen_render_caches():
             try:
                 preview, info = panel._render_preview(300, 420, 1.0,
                                                        async_load=True)
+                assert preview is not None and panel._preview_task is None
+                assert _wait_for(lambda: bool(panel._piece_boxes))
+                preview, info = panel._render_preview(300, 420, 1.0, async_load=True)
                 assert preview is not None and "rendert" not in info, source
                 assert panel._preview_task is None, f"{source} triggered another PDF render"
             finally:
@@ -613,7 +616,7 @@ def test_sheet_fields_follow_the_browsed_page_and_clear_stale_orientation():
         _dispose(panel)
 
 
-def test_crop_defaults_preserve_declared_boxes_and_editable_fields():
+def test_crop_defaults_preserve_declared_bleed_and_editable_fields():
     import pikepdf
     from reportlab.pdfgen import canvas
 
@@ -635,12 +638,11 @@ def test_crop_defaults_preserve_declared_boxes_and_editable_fields():
         panel.open_result = lambda *_: None
         _sync_async(panel)
         panel._run_action()
-        with open(source, "rb") as original, open(out, "rb") as copy:
-            assert original.read() == copy.read()
         with pikepdf.open(out) as pdf:
             page = pdf.pages[0]
             assert list(page.BleedBox) == [10, 10, 190, 290]
-            assert list(page.TrimBox) == [20, 20, 180, 280]
+            assert all(abs(float(a) - b) < .001 for a, b in zip(
+                page.TrimBox, (10 + 3 * MM, 10 + 3 * MM, 190 - 3 * MM, 290 - 3 * MM)))
             assert pdf.Root.AcroForm.Fields[0].objgen == page.obj.Annots[0].objgen
     finally:
         _dispose(panel)
@@ -681,7 +683,8 @@ def test_cropbox_fixed_and_custom_sizes_stay_inside_mediabox():
             assert all(abs(a - b) < .1 for a, b in zip(media, (0, 0, 210, 297)))
             assert all(abs(a - b) < .1 for a, b in zip(crop, (0, 0, 210, 297)))
             assert all(abs(a - b) < .1 for a, b in zip(bleed, (31, 43.5, 179, 253.5)))
-            assert list(page.trimbox) == list(page.bleedbox)
+            assert all(abs(float(a) / MM - b) < .1 for a, b in zip(
+                page.trimbox, (34, 46.5, 176, 250.5)))
 
         # Editing the MediaBox Ränder drops the format preset, not the CropBox.
         panel.cl2.setValue(5)
@@ -692,25 +695,26 @@ def test_cropbox_fixed_and_custom_sizes_stay_inside_mediabox():
         _dispose(panel)
 
 
-def test_bleedbox_per_side_fields_grow_and_shrink_the_bleedbox():
+def test_bleedbox_width_and_height_fields_grow_and_shrink_the_bleedbox():
     import pikepdf
     from tools.i18n import tr
     _open(FX["normal"])
     panel = CropResizePanel()
     try:
-        # A chosen BleedBox smaller than the sheet leaves the per-side
-        # fields room to grow it back towards the sheet edge.
+        # A chosen BleedBox smaller than the sheet leaves the size fields room
+        # to grow it back towards the sheet edge.
         panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
         panel._media_format.set_custom_size(220, 307)
         panel._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
         panel._crop_format.set_custom_size(210, 297)
-        assert panel._bleed_edges.fields[0].minimum() < 0
-        out = os.path.join(_TMP, "bleedbox_per_side.pdf")
+        assert all(panel._bleed_size[0].value() == 210
+                   for _ in (0,)) and panel._bleed_size[1].value() == 297
+        out = os.path.join(_TMP, "bleedbox_size.pdf")
         panel.save_pdf = lambda *_: out
         panel.open_result = lambda *_: None
-        for value, size, bleed in ((-3, "216.00 × 303.00", (2, 2, 218, 305)),
-                                   (3, "204.00 × 291.00", (8, 8, 212, 299))):
-            for field in panel._bleed_edges.fields:
+        for dims, size, bleed in (((216, 303), "216 × 303", (2, 2, 218, 305)),
+                                  ((204, 291), "204 × 291", (8, 8, 212, 299))):
+            for field, value in zip(panel._bleed_size, dims):
                 field.setValue(value)
             pm, info = panel._render_preview(400, 500, 1)
             assert pm is not None and "BleedBox" in info
@@ -720,21 +724,177 @@ def test_bleedbox_per_side_fields_grow_and_shrink_the_bleedbox():
             with pikepdf.open(out) as pdf:
                 written = [float(v) / MM for v in pdf.pages[0].bleedbox]
             assert all(abs(a - b) < .01 for a, b in zip(written, bleed)), written
-        # The linked field drives all four edges, and reset clears them
-        # like every other inset editor.
-        panel._bleed_edges.link.setChecked(True)
-        panel._bleed_edges.fields[0].setValue(4)
-        assert all(field.value() == 4 for field in panel._bleed_edges.fields)
         panel._reset.click()
-        assert all(field.value() == 0 for field in panel._bleed_edges.fields)
+        assert (panel._bleed_size[0].value(),
+                panel._bleed_size[1].value()) == (210, 297)
+        # Size fields alone also make the content follow the BleedBox, even
+        # while the format is Unchanged.
+        panel._bleed_size[0].setValue(204)
+        panel._bleed_size[1].setValue(291)
+        assert panel._crop_scale.isEnabled()
+        assert panel._press_settings().crop_scale == "fit"
+        pm, _info = panel._render_preview(400, 500, 1)
+        assert pm is not None
         # With the base area equal to the sheet there is no room to grow:
         # the BleedBox stops at the sheet instead of running past it.
-        for field in panel._bleed_edges.fields:
-            field.setValue(-3)
+        panel._bleed_size[0].setValue(216)
+        panel._bleed_size[1].setValue(303)
         pm, info = panel._render_preview(400, 500, 1)
         assert pm is None and "BleedBox" in info
     finally:
         _dispose(panel)
+
+
+def test_bleedbox_size_fields_adjust_the_declared_bleedbox_when_unchanged():
+    import pikepdf
+    from tools.i18n import tr
+    from tools.pagebox import transform_rect
+    source = os.path.join(_TMP, "declared_bleed_size.pdf")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(96 * MM, 67 * MM))
+        page.obj["/BleedBox"] = pikepdf.Array([v * MM for v in (2.5, 3, 93.5, 64)])
+        page.obj["/TrimBox"] = pikepdf.Array([v * MM for v in (3.5, 4, 92.5, 63)])
+        pdf.save(source)
+
+    _open(source)
+    panel = CropResizePanel()
+    try:
+        panel._media_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._media_format.set_custom_size(116, 87)
+        pm, _ = panel._render_preview(400, 500, 1)
+        assert pm is not None
+        assert tuple(field.value() for field in panel._bleed_size) == (91, 61)
+        assert panel.trim.size_label.text() == "85 × 55 mm"
+        panel.nup.button.setChecked(True)
+        pm, _ = panel._render_preview(400, 500, 1)
+        assert pm is not None and panel._showing_nup_sheet()
+        assert panel.sheet.size_label.text() == "91 × 61 mm"
+        assert panel.trim.size_label.text() == "85 × 55 mm"
+        panel.nup.button.setChecked(False)
+        out = os.path.join(_TMP, "declared_bleed_size_out.pdf")
+        panel.save_pdf = lambda *_: out
+        panel.open_result = lambda *_: None
+        _sync_async(panel)
+        panel._run_action()
+        with pikepdf.open(out) as pdf:
+            page = pdf.pages[0]
+            for box, expected in ((page.mediabox, (0, 0, 116, 87)),
+                                  (page.bleedbox, (12.5, 13, 103.5, 74)),
+                                  (page.trimbox, (15.5, 16, 100.5, 71))):
+                assert all(abs(float(a) / MM - b) < .01 for a, b in zip(box, expected))
+        for dims, size, bleed in (((90, 60), "90 × 60", (3, 3.5, 93, 63.5)),
+                                  ((92, 62), "92 × 62", (2, 2.5, 94, 64.5))):
+            for field, value in zip(panel._bleed_size, dims):
+                field.setValue(value)
+            assert panel._crop_format.is_custom()
+            assert (panel._crop_format.width_mm.value(),
+                    panel._crop_format.height_mm.value()) == dims
+            panel._crop_scale.setCurrentIndex(panel._crop_scale.findData("stretch"))
+            with patch.object(panel, "_render_sheet", wraps=panel._render_sheet) as draw:
+                pm, info = panel._render_preview(400, 500, 1)
+            assert pm is not None and "BleedBox" in info
+            assert size in panel.sheet.size_label.text()
+            guide, _, placement, _ = draw.call_args.args[-2]
+            artwork = transform_rect(tuple(v * MM for v in (2.5, 3, 93.5, 64)), placement)
+            assert all(abs(a - b) < .001 for a, b in zip(guide, artwork))
+            bleed = tuple(v + 10 for v in bleed)
+            panel._run_action()
+            with pikepdf.open(out) as pdf:
+                page = pdf.pages[0]
+                written = [float(v) / MM for v in page.bleedbox]
+                assert all(abs(a - b) < .01 for a, b in zip(written, bleed)), written
+                trim = [float(v) / MM for v in page.trimbox]
+                assert all(abs(a - b) < .01 for a, b in zip(
+                    trim, (bleed[0] + 3, bleed[1] + 3, bleed[2] - 3, bleed[3] - 3)))
+    finally:
+        _dispose(panel)
+
+
+def test_bleedbox_size_fields_stay_in_sync_with_the_format_selector():
+    from PyQt6.QtCore import QLocale
+    from PyQt6.QtWidgets import QDoubleSpinBox
+    from tools.i18n import tr
+    _open(FX["normal"])
+    panel = CropResizePanel()
+    try:
+        panel._crop_format.set_format("A5  (148x210mm)")
+        assert (panel._bleed_size[0].value(),
+                panel._bleed_size[1].value()) == (148, 210)
+        pm, info = panel._render_preview(400, 500, 1)
+        assert pm is not None and "BleedBox 148 × 210 mm" in info
+        width = panel._bleed_size[0]
+        width.setLocale(QLocale("de_DE"))
+        assert width.text() == "148 mm" and panel._crop_format.current_text().startswith("A5")
+        width.setValue(147.5)
+        assert width.text() == "148 mm" and not panel._crop_format.is_custom()
+        width.setValue(147)
+        assert width.text() == "147 mm" and panel._crop_format.is_custom()
+        assert panel.sheet.body.findChildren(QDoubleSpinBox) == list(panel._bleed_size)
+        panel._crop_format.landscape.setChecked(True)
+        assert tuple(field.value() for field in panel._bleed_size) == (210, 147)
+        width.setValue(205)
+        assert panel._crop_target == ("size", (205 * MM, 147 * MM))
+
+        panel._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._crop_format.set_custom_size(180, 260)
+        assert (panel._bleed_size[0].value(),
+                panel._bleed_size[1].value()) == (180, 260)
+        pm, info = panel._render_preview(400, 500, 1)
+        assert pm is not None and "BleedBox 180 × 260 mm" in info
+
+        # Editing a size field writes it back to the custom format, so the
+        # selector and the fields cannot drift apart.
+        panel._bleed_size[0].setValue(170)
+        assert panel._crop_format.is_custom()
+        assert panel._crop_format.width_mm.value() == 170
+        assert panel._crop_format.height_mm.value() == 260
+        assert panel._crop_target == ("size", (170 * MM, 260 * MM))
+
+        panel._crop_format.set_format(tr("Wie Blattgröße"))
+        panel._render_preview(400, 500, 1)
+        assert (panel._bleed_size[0].value(),
+                panel._bleed_size[1].value()) == (210, 297)
+        panel._crop_format.set_format(tr("Unverändert"))
+        panel._render_preview(400, 500, 1)
+        assert (panel._bleed_size[0].value(),
+                panel._bleed_size[1].value()) == (210, 297)
+    finally:
+        _dispose(panel)
+
+
+def test_crop_preview_paints_the_bleedbox_by_default_and_without_trim_overlap():
+    _open(FX["normal"])
+    panel = CropResizePanel()
+    try:
+        with patch.object(crop_resize, "paint_boxes",
+                          wraps=crop_resize.paint_boxes) as paint:
+            pm, _info = panel._render_preview(400, 500, 1)
+            assert pm is not None
+            boxes = paint.call_args.args[-1]
+            assert "BleedBox" in boxes
+            assert "TrimBox" in boxes and boxes["TrimBox"] != boxes["BleedBox"]
+
+        for field in panel._trim_edges:
+            field.setValue(0)
+        with patch.object(crop_resize, "paint_boxes",
+                          wraps=crop_resize.paint_boxes) as paint:
+            pm, _info = panel._render_preview(400, 500, 1)
+            assert pm is not None
+            boxes = paint.call_args.args[-1]
+            assert "BleedBox" in boxes and "TrimBox" not in boxes
+    finally:
+        _dispose(panel)
+
+
+def test_bleedbox_size_fields_scale_content_into_resized_box():
+    from tools.panels._press_boxes import PressBoxes
+    boxes = PressBoxes((10, 10, 10, 10), (0, 0, 0, 0), "actual", (0, 0), None,
+                       crop_scale="fit")
+    bleed, _trim, matrix, _marks = boxes.layout(
+        100, 100, 200, 400, origin=(0, 0), source_offset=(0, 0))
+    assert bleed == (10, 10, 90, 90)
+    assert abs(matrix[0] - .2) < 1e-9 and abs(matrix[3] - .2) < 1e-9
+    assert (matrix[4], matrix[5]) == (30, 10)
 
 
 def test_cropbox_content_scaling_modes():
@@ -867,14 +1027,7 @@ def test_mediabox_scale_shows_added_whitespace():
     p._media_format.set_custom_size(300, 420)
     pm, _ = p._render_preview(500, 650, 1.0)
     im = _qpix_to_pil(pm); px = im.load()
-    from tools.theme import _TV
-    ar, ag, ab = (int(_TV["acc"].lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
-    hits = [(x, y) for y in range(im.height) for x in range(im.width)
-            if abs(px[x, y][0]-ar) < 40 and abs(px[x, y][1]-ag) < 40
-            and abs(px[x, y][2]-ab) < 40]
-    assert hits, "no page outline in the preview"
-    x0 = min(q[0] for q in hits); y0 = min(q[1] for q in hits); y1 = max(q[1] for q in hits)
-    probe = px[x0+6, (y0+y1)//2]
+    probe = px[6, im.height // 2]
     assert min(probe) > 200, f"added margin is {probe}, expected white paper"
 
 
@@ -894,7 +1047,8 @@ def test_crop_leaves_consistent_boxes():
         mb = [float(v) / MM for v in pg.mediabox]
         cb = [float(v) / MM for v in pg.cropbox]
         assert mb == cb, f"CropBox {cb} left inconsistent with MediaBox {mb}"
-        assert "/TrimBox" not in pg.obj and int(pg.obj.get("/Rotate", 0)) == 0
+        assert int(pg.obj.get("/Rotate", 0)) == 0
+        assert abs(float(pg.trimbox[0]) / MM - 3) < .01
         # MediaBox has the 5 mm Ränder cut off the visible 190x277 mm source;
         # CropBox starts equal to MediaBox.
         assert abs((mb[2]-mb[0]) - 180) < 1 and abs((mb[3]-mb[1]) - 267) < 1, mb

@@ -8,7 +8,7 @@ from tools._base import BasePanel, make_label
 from tools.ghostscript import (failed, ghostscript_binary, page_range_flags,
                                require_ghostscript, run_chunked, unlink)
 from tools.i18n import tr
-from tools.panels._shared import row
+from tools.panels._shared import compact_number, row
 from tools.panels._verify import _verify_pages_intact
 
 
@@ -60,8 +60,9 @@ class CompressPanel(BasePanel):
     def _compress_done(self, result):
         out, size_before, size_after = result
         ratio = (1 - size_after / size_before) * 100 if size_before else 0
-        self.log.log(tr('Fertig. {p0} → {p1}  ({p2:+.1f}%)').format(
-            p0=_fmt(size_before), p1=_fmt(size_after), p2=ratio))
+        self.log.log(tr('Fertig. {p0} → {p1}  ({p2}%)').format(
+            p0=_fmt(size_before), p1=_fmt(size_after),
+            p2=('+' if ratio >= 0 else '') + compact_number(ratio, 1)))
         self.open_result(out, "Komprimiert")
 
 
@@ -138,5 +139,5 @@ def _compress(src, out, gs_setting, use_gs, report):
 
 def _fmt(b):
     if b<1024: return f"{b} B"
-    elif b<1024**2: return f"{b/1024:.1f} KB"
-    else: return f"{b/1024**2:.2f} MB"
+    elif b<1024**2: return f"{compact_number(b / 1024, 1)} KB"
+    else: return f"{compact_number(b / 1024**2)} MB"

@@ -18,6 +18,7 @@ from tools.ghostscript import (failed, ghostscript_binary, page_range_flags,
                                run_chunked, unlink)
 from tools.i18n import tr
 from tools.panels._colour import _colour_histogram, _hist_stats
+from tools.panels._shared import compact_number
 from tools.pageverify import BLACKOUT_LIMIT, conversion_damage
 from tools.panels._verify import _page_luma, _verify_pages_intact
 from tools.render.document_cache import open_document as _open_pdf
@@ -1278,8 +1279,8 @@ def _scan_pages(src, thr, report):
                 hist = _colour_histogram(pil)
                 hists.append(hist)
                 max_diff, ratio = _hist_stats(hist, thr)
-                report(tr('Seite {p0}: max={p1}, farbig={p2:.2f}%').format(
-                    p0=i + 1, p1=max_diff, p2=ratio * 100))
+                report(tr('Seite {p0}: max={p1}, farbig={p2}%').format(
+                    p0=i + 1, p1=max_diff, p2=compact_number(ratio * 100)))
         finally:
             # Always: a failed render used to leave the document (and its file
             # handle) open for the life of the app.

@@ -66,6 +66,7 @@ def test_nup_trim_marks_match_real_page_edges_in_preview_and_pdf():
         _open(source)
         panel = _nup_panel()
         try:
+            panel.nup_use_preparation.setChecked(False)
             panel.cols.setValue(2); panel.rows.setValue(2)
             panel.crop_marks.setChecked(True)
             panel.full_scale.setChecked(bool(fixed))
@@ -152,8 +153,8 @@ def test_nup_combines_independent_piece_and_stock_formats_with_marks():
         page_preview, _ = panel._render_preview(800, 600, 1)
         assert page_preview is not None
         assert panel._page_bar.property("page_total") == 2
-        assert "80.00" in panel.media.size_label.text()
-        assert "66.00" in panel.trim.size_label.text()
+        assert panel.media.size_label.text() == "80 × 60 mm"
+        assert panel.trim.size_label.text() == "66 × 48 mm"
         panel._sheet_view.setChecked(True)
         shown = []
         with patch("tools.panels.crop_resize.paint_page_number",

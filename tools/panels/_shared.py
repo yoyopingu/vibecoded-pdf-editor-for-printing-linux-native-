@@ -5,7 +5,7 @@ preview pane, the paper sizes and the page geometry.
 from PyQt6.QtWidgets import (QApplication, QVBoxLayout, QHBoxLayout, QLabel,
                              QSizePolicy, QWidget, QComboBox, QDoubleSpinBox,
                              QCheckBox, QGridLayout)
-from PyQt6.QtCore import Qt, QTimer, QEvent, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, QEvent, QLocale, QSignalBlocker, pyqtSignal
 from tools.app_state import AppState
 from tools.i18n      import tr
 from tools.scrollbar import SlimScrollBar
@@ -22,6 +22,29 @@ MM_TO_PT = 2.8346456693
 from tools.pagebox import (  # noqa: E402
     _display_matrix, _inherited_rotate, _mat_mul, _visible_box, _visible_size,
 )
+
+
+def compact_number(value, decimals=2, *, locale=None):
+    locale = locale if locale is not None else QLocale()
+    text = locale.toString(value, 'f', decimals)
+    decimal = locale.decimalPoint()
+    if decimal in text:
+        whole, fraction = text.rsplit(decimal, 1)
+        fraction = fraction.rstrip(locale.zeroDigit())
+        return whole + decimal + fraction if fraction else whole
+    return text
+
+
+def size_text(width, height):
+    return f"{compact_number(width / MM_TO_PT, 0)} × {compact_number(height / MM_TO_PT, 0)} mm"
+
+
+class CompactSpinBox(QDoubleSpinBox):
+    def textFromValue(self, value):
+        locale = self.locale()
+        if not self.isGroupSeparatorShown():
+            locale.setNumberOptions(locale.numberOptions() | QLocale.NumberOption.OmitGroupSeparator)
+        return compact_number(value, self.decimals(), locale=locale)
 
 
 def _paper_sizes_pt():
@@ -375,13 +398,15 @@ class PaperFormatSelector(QWidget):
     """
 
     changed = pyqtSignal()
+    dimensions_edited = pyqtSignal()
 
     def __init__(self, before=(), after=(), width_mm=210.0, height_mm=297.0,
-                 parent=None):
+                 parent=None, *, always_show_dimensions=False):
         super().__init__(parent)
         self._before = list(before)
         self._after = list(after)
         self._custom = tr("Benutzerdefiniert (mm)")
+        self._always_show_dimensions = always_show_dimensions
 
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -396,19 +421,24 @@ class PaperFormatSelector(QWidget):
         box.addWidget(self.combo)
 
         def spin(value):
-            s = QDoubleSpinBox()
-            s.setRange(10, 2000)
+            s = CompactSpinBox()
+            s.setDecimals(0 if always_show_dimensions else 1)
+            s.setRange(1 if always_show_dimensions else 10, 2000)
             s.setSuffix(" mm")
-            s.setDecimals(1)
             s.setFixedWidth(90)
             s.setValue(value)                     # set BEFORE connecting
-            s.valueChanged.connect(lambda _=None: self.changed.emit())
+            signal = self.dimensions_edited if always_show_dimensions else self.changed
+            s.valueChanged.connect(lambda _: signal.emit())
             return s
 
         self.width_mm = spin(width_mm)
         self.height_mm = spin(height_mm)
         self._w_lbl = QLabel(tr("B")); self._w_lbl.setObjectName("dimLabel")
         self._h_lbl = QLabel(tr("H")); self._h_lbl.setObjectName("dimLabel")
+        for label, field, name in ((self._w_lbl, self.width_mm, tr("Breite")),
+                                   (self._h_lbl, self.height_mm, tr("Höhe"))):
+            label.setBuddy(field)
+            field.setAccessibleName(name)
         row = QHBoxLayout(); row.setSpacing(4)
         row.addWidget(self._w_lbl); row.addWidget(self.width_mm)
         row.addWidget(self._h_lbl); row.addWidget(self.height_mm)
@@ -416,7 +446,7 @@ class PaperFormatSelector(QWidget):
         box.addLayout(row)
 
         self.landscape = QCheckBox(tr("Querformat"))
-        self.landscape.toggled.connect(lambda _=None: self.changed.emit())
+        self.landscape.toggled.connect(self._orientation_changed)
         box.addWidget(self.landscape)
 
         self._sync_custom_row()
@@ -445,7 +475,10 @@ class PaperFormatSelector(QWidget):
         if size is None:
             return None
         w, h = size
-        return (h, w) if self.landscape.isChecked() else (w, h)
+        # The always-visible editors show the displayed axes, even in custom
+        # landscape. The other selectors keep their unrotated custom fields.
+        swap = self.landscape.isChecked() and not (self.is_custom() and self._always_show_dimensions)
+        return (h, w) if swap else (w, h)
 
     # ── driving it ───────────────────────────────────────────────────────────
 
@@ -469,8 +502,16 @@ class PaperFormatSelector(QWidget):
             self.combo.setCurrentIndex(idx)
 
     def set_custom_size(self, width_mm, height_mm):
-        self.width_mm.setValue(width_mm)
-        self.height_mm.setValue(height_mm)
+        with QSignalBlocker(self.width_mm), QSignalBlocker(self.height_mm):
+            self.width_mm.setValue(width_mm)
+            self.height_mm.setValue(height_mm)
+        self.changed.emit()
+
+    def _orientation_changed(self):
+        if self._always_show_dimensions and self.is_custom():
+            self.set_custom_size(self.height_mm.value(), self.width_mm.value())
+        else:
+            self.changed.emit()
 
     def reset(self):
         """Back to the first entry, without telling anyone."""
@@ -484,7 +525,7 @@ class PaperFormatSelector(QWidget):
         self.changed.emit()
 
     def _sync_custom_row(self):
-        show = self.is_custom()
+        show = self._always_show_dimensions or self.is_custom()
         for w in (self.width_mm, self.height_mm, self._w_lbl, self._h_lbl):
             w.setVisible(show)
         # Nothing to turn when the entry is not a sheet.

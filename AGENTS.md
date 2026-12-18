@@ -226,16 +226,21 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   Blattgröße" (use the sheet as the BleedBox area) and the fixed/custom size
   selector, plus content scaling modes (proportional fit, scale-and-crop,
   scale-and-stretch) applied when a target is active. It is centred inside
-  the sheet and can never exceed it. Signed per-side fields grow (−) or
-  shrink (+) the BleedBox on every side within the sheet; they ride on
-  `PressBoxes.bleed`, so preview, N-Up preparation and the written box share
-  one geometry. It writes `/BleedBox`; the output page's
+  the sheet and can never exceed it. Width/height fields show the chosen
+  BleedBox dimensions, stay in sync with the fixed/custom format selector, and
+  scale content into the resulting box. Editing either field selects the custom
+  format; an edit started from Unverändert keeps the source BleedBox as its
+  resize reference. The absolute override rides on `PressBoxes.bleed_size`,
+  so preview, N-Up preparation and the written box share one geometry. The
+  preview paints the BleedBox outline by default; a TrimBox equal to it is
+  not painted over it in green. It writes `/BleedBox`; the output page's
   MediaBox and CropBox stay at the chosen sheet size (never shrink CropBox to
   the BleedBox, or the resulting page looks wrong in viewers). The old
   separate BleedBox artwork/inset section is gone; TrimBox sits inside the
   new BleedBox. Write TrimBox even with zero insets when writing a smaller
-  BleedBox, since the PDF default for TrimBox is CropBox. A run with default
-  settings keeps existing boxes and forms. Actual layout edits, including
+  BleedBox, since the PDF default for TrimBox is CropBox. Default trim is
+  3 mm inside BleedBox on every edge; applying just that default preserves
+  the source coordinates and editable forms. Actual layout edits, including
   sheet-only changes, bake printable appearances on the processed pages
   before moving the artwork. Preview and export share box, placement and
   cut-mark geometry. Corner ticks align with TrimBox and begin outside BleedBox;
@@ -244,9 +249,8 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   from BleedBox, excluding the slug used for marks. Mark activation is separate
   from the pattern dropdown in TrimBox. The paired cutting guides and the
   continuous hand-cut outline sit in the waste strip, which may include bleed.
-  When adding marks with BleedBox set to Unchanged, use the source's declared
-  bleed and trim (unless the operator sets a trim size or insets). Added stock
-  must stay outside the bleed so it makes room for marks.
+  With BleedBox set to Unchanged, use the source's declared bleed or visible
+  page fallback. Added stock stays outside the bleed so it makes room for marks.
   Document box overlays are screen-only. The TrimBox format is either edge
   insets from BleedBox or a fixed size centred inside BleedBox; there is no
   add-bleed-to-finished-size option.

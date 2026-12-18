@@ -186,9 +186,16 @@ class NUpSettings:
         auto_h = source_height * self.rows + top + bottom + gv * (self.rows - 1)
         return auto_w, auto_h
 
+    @property
+    def needs_declared_boxes(self):
+        if self.preparation is not None:
+            return self.preparation.needs_declared_boxes
+        return self.page_marks
+
     def source_page(self, width, height, declared=None):
         if self.preparation is not None:
-            size, _, (bleed, trim, artwork, _) = self.preparation.geometry(width, height)
+            size, _, (bleed, trim, artwork, _) = self.preparation.geometry(
+                width, height, declared)
             return NUpPage(size, artwork, bleed, bleed, trim)
         visible = (0, 0, width, height)
         bleed, trim = declared or (visible, visible)
@@ -196,8 +203,8 @@ class NUpSettings:
 
     def pdf_source_page(self, page):
         declared = (declared_piece_boxes(page)
-                    if self.page_marks and self.preparation is None else None)
-        return self.source_page(*_visible_size(page), declared)
+                    if self.needs_declared_boxes else None)
+        return self.source_page(*_visible_size(page), declared=declared)
 
     def layout(self, width, height):
         mt, mb, ml, mr = self.margins

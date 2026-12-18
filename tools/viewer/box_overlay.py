@@ -25,5 +25,7 @@ def paint_boxes(painter, sheet, width, height, boxes):
         painter.setPen(pen)
         # Keep sheet-edge strokes inside the pixmap. Interior boxes keep their
         # true position so the preview can be used to judge the slug/bleed.
-        painter.drawRect(rect.adjusted(0.5, 0.5, -0.5, -0.5))
+        painter.drawRect(rect.adjusted(
+            .5 if x0 == 0 else 0, .5 if y1 == height else 0,
+            -.5 if x1 == width else 0, -.5 if y0 == 0 else 0))
     painter.restore()

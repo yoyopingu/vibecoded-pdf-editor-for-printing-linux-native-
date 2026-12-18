@@ -1,6 +1,6 @@
 """Shared geometry for prepared pages in Scale/Crop and imposition."""
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 import shutil
 import tempfile
@@ -13,6 +13,10 @@ from tools.pagebox import (_box_rect, _display_matrix, _inherited_rotate, _mat_i
                            _visible_box, _visible_size, apply_visible_transform,
                            transform_rect)
 from tools.panels._cropmarks import _crop_mark_stream, _trim_mark_segments
+from tools.paper import MM_TO_PT
+
+
+DEFAULT_TRIM_MM = 3
 
 
 def resolve_sheet(pw, ph, media_margins, media_target):
@@ -81,11 +85,13 @@ class PressBoxes:
     factors: tuple = (1, 1)
     trim_offset: tuple = None
     crop_scale: str = None
+    bleed_size: tuple = None
 
     @property
     def has_boxes(self):
         return bool(any(self.bleed) or any(self.trim) or self.trim_size or self.marks
-                    or any(self.offset) or self.placement in ("safe", "custom", "fill"))
+                    or any(self.offset) or self.placement in ("safe", "custom", "fill")
+                    or self.bleed_size is not None)
 
     def bleed_frame(self, width, height, bleed_target):
         bw, bh = width, height
@@ -102,30 +108,35 @@ class PressBoxes:
         """Fit the bleed area inside the sheet before laying out trim and ink."""
         outer = (0.0, 0.0, width, height)
         dx, dy = -margins[2], -margins[1]
-        if self.marks and bleed_target is None:
-            # With Unchanged selected, extra paper becomes space for marks.
-            # Growing the BleedBox with the sheet would consume that space.
+        if bleed_target is None:
+            # Unchanged follows the source, even when the sheet adds stock.
+            # Cutting the sheet can still clip the source box at its edges.
             visible = (0.0, 0.0, source_width, source_height)
-            source_bleed, source_trim = declared or (visible, visible)
+            source_bleed = declared[0] if declared is not None else visible
             move = (1, 0, 0, 1, dx, dy)
             bleed = _intersection(transform_rect(source_bleed, move), outer)
             if bleed is None:
                 raise ValueError(tr("Die BleedBox liegt außerhalb der gewählten Fläche."))
-            trim = _intersection(transform_rect(source_trim, move), bleed)
             return self.layout(bleed[2] - bleed[0], bleed[3] - bleed[1],
                                source_width, source_height, margins,
                                origin=bleed[:2], source_offset=(dx, dy),
-                               outer_sheet=outer, default_trim=trim)
+                               outer_sheet=outer,
+                               artwork_area=source_bleed if self.bleed_size is not None else None)
         bw, bh, origin = self.bleed_frame(width, height, bleed_target)
         return self.layout(bw, bh, source_width, source_height, margins,
                            origin=origin, source_offset=(dx, dy), outer_sheet=outer)
 
-    def box_geometry(self, width, height, origin, outer_sheet=None, default_trim=None):
+    def box_geometry(self, width, height, origin, outer_sheet=None):
         sheet = (origin[0], origin[1], origin[0] + width, origin[1] + height)
         # Marks may use the slug between the BleedBox and the sheet's outer
         # edge (the MediaBox), while the artwork and trim stay in the box.
         outer = outer_sheet or sheet
         bleed = _inset(sheet, self.bleed)
+        if self.bleed_size is not None:
+            bw, bh = self.bleed_size
+            cx = (bleed[0] + bleed[2]) / 2
+            cy = (bleed[1] + bleed[3]) / 2
+            bleed = (cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2)
         if self.trim_offset is not None:
             # A job specified as "A4 plus 3 mm" fixes the finished size and
             # grows bleed outwards. Centre the finished piece on each sheet.
@@ -143,13 +154,11 @@ class PressBoxes:
                     min(bleed[2], x + tw), min(bleed[3], y + th))
             if tw > bleed[2] - bleed[0] + 0.001 or th > bleed[3] - bleed[1] + 0.001:
                 raise ValueError(tr("Die TrimBox passt nicht in die BleedBox."))
-        elif default_trim is not None and not any(self.trim):
-            trim = default_trim
         else:
             trim = _inset(bleed, self.trim)
-        # The Beschnitt section can grow the BleedBox back into the slug
-        # between the chosen area and the sheet, so the containment limit
-        # is the sheet, not the area the format selector chose.
+        # The Beschnitt size fields can grow the BleedBox back into the slug
+        # between the chosen area and the sheet, so the containment limit is
+        # the sheet, not the area the format selector chose.
         if (min(bleed[2] - bleed[0], bleed[3] - bleed[1]) < 1
                 or min(bleed[0] - outer[0], bleed[1] - outer[1],
                        outer[2] - bleed[2], outer[3] - bleed[3]) < -0.001):
@@ -165,8 +174,8 @@ class PressBoxes:
 
     def layout(self, width, height, source_width, source_height,
                margins=(0, 0, 0, 0), origin=(0, 0), source_offset=None,
-               outer_sheet=None, default_trim=None):
-        bleed, trim, segments = self.box_geometry(width, height, origin, outer_sheet, default_trim)
+               outer_sheet=None, artwork_area=None):
+        bleed, trim, segments = self.box_geometry(width, height, origin, outer_sheet)
         frame = bleed
         if self.placement == "safe":
             # Keep even edge-to-edge artwork inside the finished cut. Offsets
@@ -177,17 +186,22 @@ class PressBoxes:
             if frame[2] <= frame[0] or frame[3] <= frame[1]:
                 raise ValueError(tr("Abstand und Versatz sind zu groß für das Endformat."))
         if self.crop_scale and self.placement == "actual":
-            # Scale the page contents into the chosen BleedBox: stretch ignores
-            # proportions, cut covers the BleedBox (overflow trimmed), fit
-            # contains it (white bands on the short axis).
-            sx = width / source_width
-            sy = height / source_height
+            # Scale the page contents into the resulting BleedBox, including
+            # the size-field adjustments: stretch ignores proportions, cut
+            # covers the BleedBox (overflow trimmed), fit contains it (white
+            # bands on the short axis).
+            bx, by = bleed[0], bleed[1]
+            bw, bh = bleed[2] - bx, bleed[3] - by
+            ax, ay, ar, at = artwork_area or (0, 0, source_width, source_height)
+            aw, ah = ar - ax, at - ay
+            sx = bw / aw
+            sy = bh / ah
             if self.crop_scale == "cut":
                 sx = sy = max(sx, sy)
             elif self.crop_scale == "fit":
                 sx = sy = min(sx, sy)
-            dx = origin[0] + (width - source_width * sx) / 2 + self.offset[0]
-            dy = origin[1] + (height - source_height * sy) / 2 - self.offset[1]
+            dx = bx + (bw - aw * sx) / 2 - ax * sx + self.offset[0]
+            dy = by + (bh - ah * sy) / 2 - ay * sy - self.offset[1]
         else:
             sx = (frame[2] - frame[0]) / source_width
             sy = (frame[3] - frame[1]) / source_height
@@ -235,6 +249,10 @@ class PagePreparation:
     def changes_page(self):
         return bool(self.boxes.has_boxes or self.bleed_target is not None
                     or self.media_target is not None or any(self.margins))
+
+    @property
+    def needs_declared_boxes(self):
+        return self.bleed_target is None
 
     def geometry(self, source_width, source_height, declared=None):
         width, height, edges = resolve_sheet(
@@ -293,6 +311,12 @@ def write_press_boxes(src, out, positions, margins, media_target, crop_target, s
     changed = 0
     preparation = PagePreparation(margins, media_target, crop_target, settings)
     write_boxes = settings.has_boxes or crop_target is not None
+    # The default finished-size inset alone is a box edit. Leave the original
+    # page coordinates and editable forms intact when no layout edit was made.
+    default_trim_only = (all(abs(edge - DEFAULT_TRIM_MM * MM_TO_PT) < .001
+                             for edge in settings.trim)
+                         and not replace(preparation, boxes=replace(
+                             settings, trim=(0, 0, 0, 0))).changes_page)
     directory = os.path.dirname(os.path.abspath(out))
     with tempfile.TemporaryDirectory(prefix=".copyshop-boxes-", dir=directory) as stage:
         staged = os.path.join(stage, "layout.pdf")
@@ -306,16 +330,23 @@ def write_press_boxes(src, out, positions, margins, media_target, crop_target, s
             return 0
         with pikepdf.open(src) as pdf:
             report.check()
-            _bake_print_appearances(pdf, positions)
+            if not default_trim_only:
+                _bake_print_appearances(pdf, positions)
             for index, page in enumerate(pdf.pages):
                 report.check()
                 if positions is not None and index not in positions:
                     continue
-                declared = declared_piece_boxes(page) if settings.marks and crop_target is None else None
+                declared = (declared_piece_boxes(page)
+                            if preparation.needs_declared_boxes
+                            else None)
                 (width, height), _, press = preparation.geometry(*_visible_size(page), declared=declared)
                 bleed, trim, placement, marks = press
                 visible = _visible_box(page)
                 display = _display_matrix(visible, _inherited_rotate(page))
+                if default_trim_only:
+                    page.obj["/TrimBox"] = pikepdf.Array(transform_rect(trim, _mat_inv(display)))
+                    changed += 1
+                    continue
                 matrix = _mat_mul(display, placement)
                 source_bleed = transform_rect(bleed, _mat_inv(matrix))
                 # Clip in original page coordinates, before the move/scale,

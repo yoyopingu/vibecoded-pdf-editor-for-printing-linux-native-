@@ -15,10 +15,10 @@ from tools.app_state import AppState
 from tools._base import BasePanel, make_separator
 from tools.i18n import tr
 from tools.pagebox import is_quarter_turned, transform_rect
-from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, PreviewPageBar
+from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, PreviewPageBar, size_text
 from tools.panels._crop_controls import BoxSection, Insets, field_pair, measurement
 from tools.panels._cropmarks import DEFAULT_TRIM_MARK_PATTERN
-from tools.panels._press_boxes import (PagePreparation, PressBoxes, read_piece_boxes,
+from tools.panels._press_boxes import (DEFAULT_TRIM_MM, PagePreparation, PressBoxes, read_piece_boxes,
                                       resolve_sheet, write_press_boxes)
 from tools.panels.nup import NUpSettings, _nup_sheet_count, _nup_sheet_pages, write_nup
 from tools.render.placeholder import paint_page_number
@@ -48,6 +48,7 @@ class CropResizePanel(BasePanel):
         self._preview_meta_job = None
         self._preview_meta_key = None
         self._preview_meta_error = None
+        self._bleed_override = False
         self._piece_boxes = {}
         self._grid_tasks = {}
         self._grid_signals = _ThumbSignals()
@@ -233,7 +234,7 @@ class CropResizePanel(BasePanel):
         self._scope.addWidget(self._sel_info)
 
         self._crop_format.changed.connect(self._crop_format_changed)
-        self._bleed_edges.changed.connect(self._update_preview)
+        self._crop_format.dimensions_edited.connect(self._bleed_size_changed)
         self._crop_scale.currentIndexChanged.connect(self._update_preview)
         self._crop_edges.changed.connect(self._manual_margin_edited)
         self._media_format.changed.connect(self._media_changed)
@@ -246,18 +247,9 @@ class CropResizePanel(BasePanel):
 
     def _build_sheet_controls(self):
         self._crop_format = PaperFormatSelector(
-            before=[tr("Unverändert"), tr("Wie Blattgröße")])
+            before=[tr("Unverändert"), tr("Wie Blattgröße")], always_show_dimensions=True)
         self.sheet.form.addWidget(self._crop_format)
-        # The sign convention is the inverse of the sheet's Ränder: here a
-        # negative inset grows the box. The points ride on PressBoxes.bleed,
-        # so preview, N-Up preparation and the written /BleedBox share one
-        # geometry.
-        self._bleed_edges = Insets(tr("BleedBox je Kante"), signed=True)
-        self.sheet.form.addWidget(self._bleed_edges)
-        self._bleed_hint = QLabel(tr("+ verkleinert die BleedBox, − vergrößert sie."))
-        self._bleed_hint.setObjectName("dimLabel")
-        self._bleed_hint.setWordWrap(True)
-        self.sheet.form.addWidget(self._bleed_hint)
+        self._bleed_size = (self._crop_format.width_mm, self._crop_format.height_mm)
         self._crop_scale = QComboBox()
         self._crop_scale.setAccessibleName(tr("Inhalt skalieren"))
         for label, key in (
@@ -443,6 +435,8 @@ class CropResizePanel(BasePanel):
         self.trim.form.addWidget(self._trim_format)
         self._trim_insets = Insets(tr("Anschnitt"))
         self._trim_edges = self._trim_insets.fields
+        for field in self._trim_edges:
+            field.setValue(DEFAULT_TRIM_MM)
         self.trim.form.addWidget(self._trim_insets)
         self._press_marks = QCheckBox(tr("Schnittmarken hinzufügen"))
         self.trim.form.addWidget(self._press_marks)
@@ -473,8 +467,29 @@ class CropResizePanel(BasePanel):
         # Stop takes Reset's space while running, even on narrow sidebars.
         self.stop_btn.installEventFilter(self)
 
+    def _set_bleed_fields_mm(self, width_mm, height_mm):
+        for field, value in zip(self._bleed_size, (width_mm, height_mm)):
+            with QSignalBlocker(field):
+                field.setValue(value)
+
+    def _reset_bleed_size(self):
+        size = self._current_preview_size()
+        if size is None:
+            self._set_bleed_fields_mm(210, 297)
+        else:
+            self._set_bleed_fields_mm(size[0] / MM_TO_PT, size[1] / MM_TO_PT)
+
+    def _sync_format_to_bleed_size(self):
+        with QSignalBlocker(self._crop_format), QSignalBlocker(self._crop_format.landscape):
+            self._crop_format.landscape.setChecked(False)
+            self._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
+        self._crop_format_changed()
+
     def _crop_format_changed(self):
         """React to BleedBox format changes."""
+        # A custom size entered from Unchanged still resizes around the
+        # source BleedBox. Replacing it with a preset ends that override.
+        self._bleed_override = self._bleed_override and self._crop_format.is_custom()
         special = self._crop_format.special()
         size = self._crop_format.target_size_pt()
         if special == tr("Wie Blattgröße"):
@@ -482,15 +497,25 @@ class CropResizePanel(BasePanel):
             # decides how the page is fitted into it.
             self._crop_target = ("media", None)
         elif size is not None:
-            self._crop_target = ("size", size)
+            self._crop_target = None if self._bleed_override else ("size", size)
         else:
             self._crop_target = None
+        if size is not None:
+            self._set_bleed_fields_mm(size[0] / MM_TO_PT, size[1] / MM_TO_PT)
         self._crop_format.landscape.setVisible(size is not None)
-        self._crop_scale.setEnabled(self._crop_target is not None)
+        self._crop_scale.setEnabled(self._bleed_scales_content())
         self._update_preview()
 
-    def _crop_scale_mode(self):
+    def _bleed_scales_content(self):
+        return self._crop_target is not None or self._bleed_override
+
+    def _bleed_size_changed(self, *_):
         if self._crop_target is None:
+            self._bleed_override = True
+        self._sync_format_to_bleed_size()
+
+    def _crop_scale_mode(self):
+        if not self._bleed_scales_content():
             return None
         return self._crop_scale.currentData()
 
@@ -518,14 +543,17 @@ class CropResizePanel(BasePanel):
         trim_size = self._trim_format.target_size_pt()
         pattern = (self._mark_pattern.currentData()
                    if include_marks and self._press_marks.isChecked() else None)
+        bleed_size = (tuple(field.value() * MM_TO_PT for field in self._bleed_size)
+                      if self._bleed_override else None)
         return PressBoxes(
-            bleed=self._bleed_edges.points(),
+            bleed=(0.0, 0.0, 0.0, 0.0),
             trim=self._trim_insets.points() if trim_size is None else (0.0, 0.0, 0.0, 0.0),
             placement="actual",
             offset=(0.0, 0.0),
             marks=pattern,
             trim_size=trim_size,
-            crop_scale=self._crop_scale_mode())
+            crop_scale=self._crop_scale_mode(),
+            bleed_size=bleed_size)
 
     def _page_preparation(self):
         return PagePreparation(
@@ -642,6 +670,7 @@ class CropResizePanel(BasePanel):
         self.crop_marks.setChecked(False)
         self._media_target = None
         self._crop_target = None
+        self._bleed_override = False
         for selector in (self._crop_format, self._media_format, self._trim_format):
             with QSignalBlocker(selector):
                 selector.reset()
@@ -652,11 +681,12 @@ class CropResizePanel(BasePanel):
         with QSignalBlocker(self._crop_scale):
             self._crop_scale.setCurrentIndex(self._crop_scale.findData("fit"))
         self._crop_scale.setEnabled(False)
-        for editor in (self._crop_edges, self._bleed_edges, self._trim_insets):
+        for editor in (self._crop_edges, self._trim_insets):
             editor.link.setChecked(False)
             for field in editor.fields:
                 with QSignalBlocker(field):
-                    field.setValue(0)
+                    field.setValue(DEFAULT_TRIM_MM if editor is self._trim_insets else 0)
+        self._reset_bleed_size()
         self._press_marks.setChecked(False)
         self._mark_pattern.setCurrentIndex(self._mark_pattern.findData(DEFAULT_TRIM_MARK_PATTERN))
         self.media.button.setChecked(True)
@@ -943,8 +973,9 @@ class CropResizePanel(BasePanel):
         missing = {source for source, size in sizes.items() if min(size) <= 0}
         declared = {}
         piece_keys = {}
-        if settings.page_marks and settings.preparation is None:
-            for source in visible:
+        preparation = settings.preparation
+        if settings.needs_declared_boxes:
+            for source in visible | ({representative} if preparation is not None else set()):
                 revision = _revision(source[0])
                 if (source, revision) in self._piece_boxes:
                     declared[source] = self._piece_boxes[source, revision]
@@ -964,15 +995,14 @@ class CropResizePanel(BasePanel):
                     declared.update(read_piece_boxes(piece_keys, null_progress()))
 
         reference_size = sizes[representative]
-        preparation = settings.preparation
         try:
             size = reference_size
             if min(reference_size) > 0 and preparation is not None:
-                size, edges, press = preparation.geometry(*reference_size)
-                self._sync_media_pct(*size, *reference_size)
-                if self._media_target is not None:
-                    self._show_media_margins(edges)
-                self._show_page_box_sizes(size, *press[:2])
+                width, height, _ = self._sync_media_fields(*reference_size)
+                size = (width, height)
+                if representative in declared or not preparation.needs_declared_boxes:
+                    _, _, press = preparation.geometry(*reference_size, declared.get(representative))
+                    self._show_page_box_sizes(size, *press[:2])
             elif preparation is not None and preparation.media_target is not None:
                 kind, value = preparation.media_target
                 if kind == "size":
@@ -994,7 +1024,8 @@ class CropResizePanel(BasePanel):
                 if source is None:
                     continue
                 size = sizes[source]
-                page = settings.source_page(*size, declared.get(source)) if min(size) > 0 else None
+                ready = min(size) > 0 and (not settings.needs_declared_boxes or source in declared)
+                page = settings.source_page(*size, declared.get(source)) if ready else None
                 pieces.append((source, slot, layout.place(page, slot) if page else None))
         except ValueError as exc:
             return None, str(exc)
@@ -1025,9 +1056,7 @@ class CropResizePanel(BasePanel):
                 painter.drawImage(screen(transform_rect((0, 0, pw, ph), piece.artwork)), image)
                 painter.setClipping(False)
             if piece is not None and (settings.preparation is not None or source in declared):
-                boxes = {name: box for name, box in (("BleedBox", piece.bleed),
-                                                     ("TrimBox", piece.trim))
-                         if box is not None and box != piece.page}
+                boxes = self._piece_guides(piece.bleed, piece.trim)
                 paint_boxes(painter, QRectF(result.rect()), width, height, boxes)
         # A full preview pixel stays legible at fit zoom. The PDF uses
         # the physical half-point stroke defined by the mark stream.
@@ -1044,7 +1073,7 @@ class CropResizePanel(BasePanel):
         painter.setPen(QPen(QColor(_TV["border"]), 1))
         painter.drawRect(0, 0, result.width() - 1, result.height() - 1)
         painter.end()
-        info = f"{width / MM_TO_PT:.1f} × {height / MM_TO_PT:.1f} mm  ·  "
+        info = f"{size_text(width, height)}  ·  "
         info += tr("{p0}×{p1} = {p2} Plätze").format(
             p0=settings.cols, p1=settings.rows, p2=settings.cells)
         return result, f"{info}  ·  {tr('rendert …')}" if pending else info
@@ -1083,7 +1112,7 @@ class CropResizePanel(BasePanel):
             media_box = (0.0, 0.0, media_w, media_h)
             paint_boxes(painter, QRectF(pm.rect()), media_w, media_h, {
                 "MediaBox": media_box, "CropBox": media_box,
-                "BleedBox": bleed, "TrimBox": trim})
+                **self._piece_guides(bleed, trim)})
         painter.end()
         return pm, tr('rendert …')
 
@@ -1147,7 +1176,8 @@ class CropResizePanel(BasePanel):
         bypass = nup and not self.nup_use_preparation.isChecked()
         settings = self._press_settings(include_marks=not nup)
         declared = None
-        if settings.marks and self._crop_target is None:
+        pending_boxes = False
+        if not bypass and self._crop_target is None:
             revision = _revision(source[0])
             declared = self._piece_boxes.get((source, revision))
             if declared is None:
@@ -1157,13 +1187,11 @@ class CropResizePanel(BasePanel):
                     if error is not None and error[0] == key:
                         return None, tr("Vorschau: {p0}").format(p0=error[1])
                     self._request_preview_sizes((), {source: revision})
-                    try:
-                        width, height, _ = self._sync_media_fields(pw, ph)
-                    except ValueError as exc:
-                        return None, str(exc)
-                    return self._pending_preview(avail_w, avail_h, zoom, source[1],
-                                                 (width, height))
-                declared = read_piece_boxes((source,), null_progress())[source]
+                    pending_boxes = True
+                    for section in (self.sheet, self.trim):
+                        section.size_label.setText("—")
+                else:
+                    declared = read_piece_boxes((source,), null_progress())[source]
         try:
             if bypass:
                 media_w, media_h = pw, ph
@@ -1171,13 +1199,19 @@ class CropResizePanel(BasePanel):
                 press = (visible, visible, (1, 0, 0, 1, 0, 0), ())
             else:
                 media_w, media_h, edges = self._sync_media_fields(pw, ph)
-                press = settings.on_sheet(
-                    media_w, media_h, pw, ph, edges, self._crop_target, declared)
+                if pending_boxes:
+                    # Reuse the raster while metadata is pending, without
+                    # advertising provisional box coordinates or marks.
+                    media = (0, 0, media_w, media_h)
+                    press = (media, media, (1, 0, 0, 1, -edges[2], -edges[1]), ())
+                else:
+                    press = settings.on_sheet(
+                        media_w, media_h, pw, ph, edges, self._crop_target, declared)
         except ValueError as exc:
             for section in self.sections:
                 section.size_label.setText("—")
             return None, str(exc)
-        if not bypass:
+        if not bypass and not pending_boxes:
             self._show_page_box_sizes((media_w, media_h), *press[:2])
         self._pane.sheet_size_pt = (media_w, media_h)
         fit = min(avail_w / media_w, avail_h / media_h)
@@ -1208,17 +1242,28 @@ class CropResizePanel(BasePanel):
             self._cancel_preview_image()
         if image is None:
             return self._pending_preview(avail_w, avail_h, zoom, source[1],
-                                         (media_w, media_h), press)
+                                         (media_w, media_h), None if pending_boxes else press)
         return self._render_sheet(image, pw, ph, media_w, media_h, cw_px, ch_px,
-                                  press, sharp)
+                                  press, sharp, guides=not pending_boxes)
 
     def _show_page_box_sizes(self, size, bleed, trim):
         self.media.set_size(*size)
-        self.sheet.set_size(bleed[2] - bleed[0], bleed[3] - bleed[1])
+        bw, bh = bleed[2] - bleed[0], bleed[3] - bleed[1]
+        self.sheet.set_size(bw, bh)
+        if not self._bleed_override:
+            self._set_bleed_fields_mm(bw / MM_TO_PT, bh / MM_TO_PT)
         self.trim.set_size(trim[2] - trim[0], trim[3] - trim[1])
 
+    @staticmethod
+    def _piece_guides(bleed, trim):
+        # The same guide policy applies to pending pages and imposed pieces.
+        boxes = {"TrimBox": trim} if trim is not None and trim != bleed else {}
+        if bleed is not None:
+            boxes["BleedBox"] = bleed
+        return boxes
+
     def _render_sheet(self, image, pw, ph, width, height, px_w, px_h, press,
-                      sharp):
+                       sharp, *, guides=True):
         media = (0.0, 0.0, width, height)
         bleed, trim, placement, marks = press
         result = QPixmap(px_w, px_h)
@@ -1234,24 +1279,29 @@ class CropResizePanel(BasePanel):
         painter.setClipRect(screen(bleed))
         painter.drawImage(screen(transform_rect((0, 0, pw, ph), placement)), image)
         painter.setClipping(False)
+        if not guides:
+            painter.end()
+            return result, tr('rendert …')
         painter.setPen(QPen(QColor(INK), max(1.0, 0.5 * sx)))
         for x0, y0, x1, y1 in marks:
             painter.drawLine(QPointF(x0 * sx, (height - y0) * sy),
                              QPointF(x1 * sx, (height - y1) * sy))
         boxes = {"MediaBox": media, "CropBox": media,
                  "BleedBox": bleed, "TrimBox": trim}
+        # A TrimBox equal to the BleedBox is the same line; painting the green
+        # TrimBox on top hid the BleedBox colour that matches its settings.
+        painted = {"MediaBox": media, "CropBox": media, **self._piece_guides(bleed, trim)}
         if media == bleed == trim:
             painter.setPen(QPen(QColor(_TV['acc']), 2))
             painter.drawRect(screen(media).adjusted(1, 1, -1, -1))
-            info = f"{width / MM_TO_PT:.1f} × {height / MM_TO_PT:.1f} mm"
+            info = size_text(width, height)
             if abs(width - pw) > .01 or abs(height - ph) > .01:
-                info = f"{pw / MM_TO_PT:.1f} × {ph / MM_TO_PT:.1f} mm  →  {info}"
+                info = f"{size_text(pw, ph)}  →  {info}"
         else:
-            paint_boxes(painter, screen(media), width, height, boxes)
             info = "  ·  ".join(
-                f"{name} {(box[2] - box[0])/MM_TO_PT:.1f} × "
-                f"{(box[3] - box[1])/MM_TO_PT:.1f} mm"
+                f"{name} {size_text(box[2] - box[0], box[3] - box[1])}"
                 for name, box in boxes.items())
+        paint_boxes(painter, screen(media), width, height, painted)
         painter.end()
         return result, info if sharp else f"{info}  ·  {tr('rendert …')}"
 

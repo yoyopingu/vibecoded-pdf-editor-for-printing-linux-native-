@@ -324,19 +324,25 @@ cut marks print. The coloured guides stay on screen.
    page. The percentage readout follows mm and stock changes. The **Ränder**
    fields cut the sheet from the source page (+ crops, − extends the paper).
    This is the base size everything else is placed on.
-2. In **BleedBox**, **Unchanged** (the default) leaves the area equal to the
-   sheet, **Same as sheet size** uses the whole sheet as the BleedBox area, and
+2. In **BleedBox**, **Unchanged** (the default) uses the original BleedBox, or
+   the original visible page if no BleedBox is declared. Added sheet space
+   stays outside that box. **Same as sheet size** uses the whole sheet, and
    a fixed or custom size centres a smaller BleedBox inside the sheet. The
-   signed **BleedBox per edge** fields grow (−) or shrink (+) the BleedBox on
-   every side inside the sheet.
+   **Breite** and **Höhe** fields show the current BleedBox dimensions and
+   stay in sync with the selected fixed or custom size. Editing either field
+   selects **Custom**. If the edit starts from **Unchanged**, the resized box
+   stays centred on the source BleedBox. Content scales into the resized box.
+   The preview shows the BleedBox outline by
+   default; a TrimBox that coincides with it keeps the BleedBox colour.
    **Scale content** decides how the page fills that area: **Scale
    proportionally** leaves white bands where proportions differ, **Scale and
    crop** fills every edge and cuts the overflow, and **Scale and stretch**
-   distorts to fit exactly. Scaling is off for **Unchanged**. The output
+   distorts to fit exactly. **Unchanged** keeps the original artwork scale
+   until you edit the BleedBox dimensions. The output
    page's MediaBox and CropBox remain the sheet size; the BleedBox is stored
    as the PDF BleedBox inside that sheet.
-3. In **Finished size**, choose **Abstände zur BleedBox** and set the
-   **Anschnitt** insets, or pick a fixed format to centre it inside the
+3. In **Finished size**, the TrimBox starts 3 mm inside the BleedBox on each
+   side. Adjust the **Anschnitt** insets, or pick a fixed format to centre it inside the
    BleedBox. For A4 with 3 mm bleed, set the BleedBox to 216 × 303 mm and
    choose A4 as the finished size. Turn on **Add crop marks** and choose a
    **Crop mark pattern**. **Corner marks with 1 mm cutting guides** add two

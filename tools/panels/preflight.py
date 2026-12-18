@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QVBoxLayout, QComboBox, QGroupBox, QCheckBox, QTextE
 from tools._base import BasePanel, make_label
 from tools.i18n import tr
 from tools.pagebox import _visible_size
-from tools.panels._shared import _paper_sizes_pt, row
+from tools.panels._shared import _paper_sizes_pt, compact_number, row
 from tools.panels._colour import _colour_histogram, _hist_stats
 from tools.panels._prepress import MIN_PRESS_DPI
 from tools.render.document_cache import open_document as _open_pdf
@@ -116,8 +116,10 @@ def _press_readiness(src, checks, min_dpi, report):
                                  p0=", ".join(str(p) for p in untrimmed[:10])))
         else:
             low, high = min(bleeds), max(bleeds)
-            where = (tr('Anschnitt: {p0:.1f} mm').format(p0=low) if high - low < 0.1
-                     else tr('Anschnitt: {p0:.1f}–{p1:.1f} mm').format(p0=low, p1=high))
+            low_text = compact_number(low, 1)
+            where = (tr('Anschnitt: {p0} mm').format(p0=low_text) if high - low < 0.1
+                     else tr('Anschnitt: {p0}–{p1} mm').format(
+                         p0=low_text, p1=compact_number(high, 1)))
             # 3 mm is the usual minimum a shop asks for; less than 2 mm leaves
             # nothing for the cutter's tolerance.
             (oks if low >= 2.0 else issues).append(
