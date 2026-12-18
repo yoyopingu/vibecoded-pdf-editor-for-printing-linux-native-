@@ -1414,12 +1414,13 @@ class PrintDialog(QDialog):
     def _remember_duplex_choice(self):
         """Store the sides choice for the printer it was made on, at once.
 
-        Remembering only when a job succeeds left the choice invisible until
-        then: untick duplex, switch printers, switch back, and the queue's own
-        default ticked the box again — the setting the operator had just made
-        was gone, which is what made it look flaky. Written here it sticks
-        across switches and across sessions, and _apply_queue_info_now reads
-        the same store, so the queue's default has nothing left to override."""
+        Remembering only when a job succeeded left a choice made but not yet
+        printed invisible until the job ran: cancel the dialog, and the next
+        open started one-sided. Written here it sticks across sessions, and
+        the next *open* restores it — _restore_saved reads the same store. A
+        switch does not carry it: the target printer starts from its
+        system-defined default, and the remembered job is an open's, not a
+        switch's."""
         name = self.printer_combo.currentData()
         if not name or name in ("lp", "none"):
             return
@@ -1508,14 +1509,12 @@ class PrintDialog(QDialog):
             self.source_combo.setEnabled(False)
 
         if self._use_system_printer_defaults:
-            # The queue's duplex default speaks only for a printer this app
-            # knows nothing about: what the operator last used on it — the
-            # remembered job, or the choice stored the moment the box is
-            # touched — already sits on the controls, and an edit made since
-            # the switch is flagged. An answer that took a second to arrive
-            # may not undo either.
-            saved = prefs.for_printer(printer_name)
-            if not self._duplex_touched and "duplex" not in saved:
+            # A switch resets to the system-defined default: the queue's duplex
+            # setting when it reports one, one-sided when it has none. The
+            # remembered job is what an *open* restores, not a switch — only an
+            # edit made since the switch is flagged, and an answer that took a
+            # second to arrive may not undo it.
+            if not self._duplex_touched:
                 defaults = info.get("defaults") or {}
                 self.duplex_check.setChecked(defaults.get("duplex") is True)
                 edge = "short" if defaults.get("duplex_edge") == "short" else "long"
@@ -1854,17 +1853,18 @@ class PrintDialog(QDialog):
             self.paper_combo.blockSignals(False)
 
             # ── Duplex ────────────────────────────────────────────────────────
-            # Start from what this printer was last used with — an open and a
-            # switch alike. The queue's own default fills in a printer with no
-            # remembered job, and it arrives with the queue info, not here;
-            # until then the box keeps the operator's setting instead of
-            # blinking one-sided on a duplex-default press.
+            # An open starts from what this printer was last used with. A
+            # switch is a reset: the job in flight belongs to the printer
+            # being left, so the target starts one-sided and the queue's own
+            # default — which arrives with the queue info, not here — raises
+            # it. Resetting here is also what keeps a printer with no duplex
+            # default from inheriting the previous printer's two-sided state.
             # _applying around the setup: this is the dialog setting itself
             # up, and _note_duplex_change must not read a rebuilt control as
             # an operator choice — it would store the printer's own starting
             # state over it and smother the queue default with it.
             self.duplex_check.setEnabled(True)
-            saved = prefs.for_printer(printer_name)
+            saved = {} if index is not None else prefs.for_printer(printer_name)
             self._applying = True
             try:
                 self.duplex_check.setChecked(saved.get("duplex") is True)

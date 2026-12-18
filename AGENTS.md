@@ -408,11 +408,14 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
 - Collate is the `collate` property (bool), not a checkbox. `orient_idx` is
   0 auto, 1 portrait, 2 landscape.
 - An explicit printer switch reloads CUPS defaults for the selected queue.
-  Leave paper, tray and colour on printer-default entries. Duplex is the
-  exception: what the operator last used on that printer — remembered, or
-  stored the moment the box is touched — outranks the reported duplex setting,
-  which only fills in a printer with no remembered job. The initial dialog
-  open still restores the last successful job and otherwise starts one-sided.
+  Leave paper, tray and colour on printer-default entries. Duplex resets
+  with them: the job in flight belongs to the printer being left, so the
+  target starts from the queue's duplex setting — one-sided when the queue
+  reports none — and the remembered job is restored by an *open*, not by a
+  switch. There, and for the job being spooled, what the operator last used
+  on that printer (remembered, or stored the moment the box is touched)
+  outranks the reported duplex setting. The initial dialog open still
+  restores the last successful job and otherwise starts one-sided.
 - Enter prints (`_make_enter_print`). The preview's page arrows are
   `QPushButton`s and would otherwise become the dialog's default button.
   A focused Abbrechen still cancels.

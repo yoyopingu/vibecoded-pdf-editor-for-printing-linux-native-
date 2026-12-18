@@ -20,10 +20,10 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
     easy to believe it was fixed.
 
     Opening on a printer without saved settings starts one-sided. Switching
-    printers instead reloads system defaults for the selected queue — the
-    duplex excepted: what was last used on that printer outranks the queue's
-    default, or the box would flip to two-sided under an operator who prints
-    one-sided there."""
+    printers reloads system defaults for the selected queue — duplex
+    included: the target starts from the queue's setting, one-sided when it
+    reports none, and the remembered job is restored by an open, not by a
+    switch."""
     import tools.printing.dialog as dialog_mod
     from PyQt6.QtPrintSupport import QPrinter
     from PyQt6.QtGui import QPageSize
@@ -94,11 +94,12 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
                 assert dlg.color_combo.currentData() == "auto"
                 assert dlg.source_combo.currentData() is None
                 assert dlg.copies_spin.value() == 2
-                # …but not the duplex: office is remembered as two-sided, and
-                # that outranks the queue's one-sided default.
-                assert dlg.duplex_check.isChecked()
-                assert dlg.duplex_edge_combo.isEnabled()
-                assert dlg.duplex_edge_combo.currentData() == "long"
+                # …and the duplex resets too: office is remembered as
+                # two-sided, but a switch starts from the system-defined
+                # default — the queue's one-sided setting — and the
+                # remembered job is restored by an open, not by a switch.
+                assert not dlg.duplex_check.isChecked()
+                assert not dlg.duplex_edge_combo.isEnabled()
 
                 answer = switch("press")
                 dlg.duplex_check.setChecked(True)
@@ -113,13 +114,13 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
         _app.processEvents()
 
 
-def test_an_untick_survives_switching_away_and_back():
-    """The queue's duplex default ticked the box on every switch to a
-    duplex-default queue, even right after the operator had unticked it: the
-    choice was stored only when a job succeeded, so it vanished on the next
-    switch — which is what made the box look flaky. The choice is stored the
-    moment it is made, and the queue's default speaks only for a printer with
-    no remembered job."""
+def test_a_switch_back_resets_the_printer_to_its_system_default():
+    """A switch is a reset, not a carry-over: the target printer starts from
+    its system-defined default — the queue's duplex setting when it reports
+    one, one-sided when it has none — because the job in flight belongs to
+    the printer being left. The remembered job is restored by an *open*, not
+    by a switch, which is why the operator's choice stays in prefs while the
+    switch ignores it."""
     import tools.printing.dialog as dialog_mod
     from tools.printing import prefs
 
@@ -159,7 +160,7 @@ def test_an_untick_survives_switching_away_and_back():
             switch("press")                    # a duplex-default queue
             queued[-1]({"defaults": {"duplex": True}})
             assert dlg.duplex_check.isChecked(), \
-                "the queue's duplex default did not reach a printer with no job"
+                "the queue's duplex default did not reach the printer"
 
             dlg.duplex_check.setChecked(False)  # the operator wants one-sided
             assert not dlg.duplex_check.isChecked()
@@ -169,8 +170,11 @@ def test_an_untick_survives_switching_away_and_back():
             switch("office")                    # away, and back again
             switch("press")
             queued[-1]({"defaults": {"duplex": True}})   # late, duplex-default
-            assert not dlg.duplex_check.isChecked(), \
-                "the operator's untick did not survive the switch"
+            assert dlg.duplex_check.isChecked(), \
+                "the switch back did not reset to the system default"
+            # The reset is the box, not the memory: the operator's choice is
+            # what the next *open* restores.
+            assert prefs.for_printer("press").get("duplex") is False
     finally:
         dialog_mod._PRINTER_LIST_CACHE = old_list
         prefs.forget()

@@ -6,7 +6,7 @@ from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
 from tools.jobs import null_progress
 from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
+from tests.support import FX, _TMP, _app, _open, _page_labels, _spin, _wait_for
 from tests.printing_support import _print_dialog, _stub_queue, _fake_qt_printer
 
 
@@ -38,8 +38,10 @@ def test_a_remembered_setting_survives_qt_disagreeing_with_it():
             dlg.printer_combo.addItem("office", "office")
             dlg.printer_combo.blockSignals(False)
             dlg._on_printer_changed()
-            _spin(40, 0.0)
-            assert dlg.paper_combo.currentData() == "A3", "forgot the paper"
+            # The restore lands with the queue answer, off the GUI thread; a
+            # fixed spin can out-run it under load, so wait for the result.
+            assert _wait_for(lambda: dlg.paper_combo.currentData() == "A3",
+                             timeout=10), "forgot the paper"
             assert dlg.duplex_check.isChecked() is True, "forgot two-sided"
             assert dlg.duplex_edge_combo.currentData() == "short", "forgot the edge"
     finally:
