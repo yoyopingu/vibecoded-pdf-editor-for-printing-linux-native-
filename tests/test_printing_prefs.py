@@ -40,6 +40,7 @@ def test_a_printer_appearing_later_shows_up_without_a_restart():
         def clear(self): self.items = []; self.idx = -1
         def addItem(self, text, data=None): self.items.append((text, data))
         def count(self): return len(self.items)
+        def itemData(self, i): return self.items[i][1]
         def setEnabled(self, v): self.enabled = v
         def blockSignals(self, v): pass
         def findData(self, d):
@@ -100,6 +101,7 @@ def test_a_refresh_never_undoes_a_deliberate_choice():
         def clear(self): self.items = []; self.idx = -1
         def addItem(self, text, data=None): self.items.append((text, data))
         def count(self): return len(self.items)
+        def itemData(self, i): return self.items[i][1]
         def setEnabled(self, v): pass
         def blockSignals(self, v): pass
         def findData(self, d):

@@ -1606,8 +1606,17 @@ class PrintDialog(QDialog):
         Usually it says exactly what the cache already said, and then there is
         nothing to do — rebuilding the combo under someone who is using it is
         worse than not refreshing at all. Only a real change redraws, and it
-        keeps whatever printer is selected if that printer still exists."""
-        if _PRINTER_LIST_CACHE == (list(names), default):
+        keeps whatever printer is selected if that printer still exists.
+
+        The cache is shared, and it is not the whole question: another dialog's
+        job can set it while this dialog still shows the loading placeholder,
+        and then an answer identical to the cache is the only thing that can
+        fill this combo in. Compare against what the combo shows as well — a
+        dialog stuck on the placeholder has to take the answer."""
+        listed = [self.printer_combo.itemData(i)
+                  for i in range(self.printer_combo.count())]
+        if _PRINTER_LIST_CACHE == (list(names), default) and \
+                listed == [PDF_PRINTER] + list(names):
             return
         current = self.printer_combo.currentData()
         self._apply_printer_list(names, default,
