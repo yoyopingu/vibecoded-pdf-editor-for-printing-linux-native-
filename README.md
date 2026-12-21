@@ -382,6 +382,13 @@ The grid uses the Page Manager selection in displayed order. **All PDF pages**
 includes the entire document, as does leaving the selection empty. Run writes
 the assembled PDF in one export.
 
+**Cut and stack (single-sided)** deals consecutive page runs into slot piles.
+**Cut and stack (double-sided)** emits front/back sheet sides and pairs
+consecutive source pages on each physical piece. Its back-side slots are
+mirrored within each row for long-edge duplex printing on portrait stock;
+print the exported sides in their displayed order. Uneven jobs retain blank
+padding, including a blank back for an unpaired final page.
+
 ### Crop with the mouse
 
 In the single-page viewer, click the crop icon in the navigation rail and drag

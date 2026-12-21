@@ -65,6 +65,7 @@ def test_nup_source_modes():
     assert sheets(0) == 2, "sequential 5p 2x2 should be 2 sheets"
     assert sheets(1) == 5, "repeat-each-page should be 5 sheets"
     assert sheets(2) == 2, "cut-and-stack 5p 2x2 should be 2 sheets"
+    assert sheets(3) == 2, "duplex cut-and-stack 5p 2x2 should be 2 sides"
 
 
 def test_nup_switches_source_modes_on_a_long_document():
@@ -131,6 +132,32 @@ def test_nup_cut_stack_pile_order():
     assert _nup_sheet_pages(5, 4, 2, 1) == [1, 3, None, None]
 
 
+def test_nup_duplex_cut_stack_pile_order():
+    """Front/back pairs must recover source order after cutting duplex sheets."""
+    for pages in (1, 2, 5, 19, 20, 21):
+        for slots, cols in ((1, 1), (2, 2), (4, 2), (6, 3)):
+            sides = [_nup_sheet_pages(pages, slots, 3, sheet, cols)
+                     for sheet in range(_nup_sheet_count(pages, slots, 3))]
+            assert len(sides) % 2 == 0
+            piles = [[] for _ in range(slots)]
+            for physical in range(len(sides) // 2):
+                front, back = sides[2 * physical:2 * physical + 2]
+                for slot in range(slots):
+                    row, col = divmod(slot, cols)
+                    back_slot = row * cols + cols - 1 - col
+                    piles[slot].extend(page for page in (front[slot], back[back_slot])
+                                       if page is not None)
+            stacked = [page for pile in piles for page in pile]
+            assert stacked == list(range(pages)), (pages, slots, cols, sides)
+
+    assert _nup_sheet_pages(20, 2, 3, 0, 2) == [0, 10]
+    assert _nup_sheet_pages(20, 2, 3, 1, 2) == [11, 1]
+    assert _nup_sheet_pages(5, 4, 3, 0, 2) == [0, 2, 4, None]
+    assert _nup_sheet_pages(5, 4, 3, 1, 2) == [3, 1, None, None]
+    assert _nup_sheet_pages(1, 4, 3, 0, 2) == [0, None, None, None]
+    assert _nup_sheet_pages(1, 4, 3, 1, 2) == [None, None, None, None]
+
+
 def test_nup_cut_stack_export_and_preview():
     """Actual exported slots and preview placeholders use the same pile order."""
     for count in (20, 19, 1):
@@ -170,6 +197,50 @@ def test_nup_cut_stack_export_and_preview():
         finally:
             p.close()
             p.deleteLater()
+
+
+def test_nup_duplex_cut_stack_export_and_preview():
+    count = 8
+    source = os.path.join(_TMP, "duplex-cut-stack-source.pdf")
+    doc = canvas.Canvas(source, pagesize=(200, 200))
+    for page in range(count):
+        doc.drawString(40, 80, str(page + 1))
+        doc.showPage()
+    doc.save()
+    _open(source)
+    p = _nup_panel()
+    try:
+        p.cols.setValue(2); p.rows.setValue(1)
+        p.src_combo.setCurrentIndex(3)
+        out = os.path.join(_TMP, "duplex-cut-stack.pdf")
+        p.save_pdf = lambda *a, **k: out
+        p.open_result = lambda *a: None
+        _sync_async(p)
+        p._run_action()
+        expected = [[1, 5], [6, 2], [3, 7], [8, 4]]
+        with PdfReader(out) as reader:
+            assert len(reader.pages) == len(expected)
+            actual = [[int(value) for value in page.extract_text().split()]
+                      for page in reader.pages]
+        assert actual == expected
+
+        p._grid_image = lambda *a: None
+        for sheet, expected_pages in enumerate(expected):
+            p._sheet_index = sheet
+            shown = []
+            with patch("tools.panels.crop_resize.paint_page_number",
+                       side_effect=lambda _p, _r, page: shown.append(page + 1)):
+                p._render_preview(400, 400, 1.0)
+            assert shown == expected_pages
+            assert p._page_bar.property("page_total") == len(expected)
+            side = "Vorderseite" if sheet % 2 == 0 else "Rückseite"
+            assert side in p._page_status.text()
+        AppState.get().current_page = count - 1
+        assert p._sheet_index == 3
+    finally:
+        p.close()
+        p.deleteLater()
+        _app.processEvents()
 
 
 def test_nup_preview_differs_by_mode():
