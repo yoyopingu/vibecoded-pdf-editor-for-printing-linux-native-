@@ -142,15 +142,23 @@ class CropResizePanel(BasePanel):
         else:
             self._set_page_range([], 0)
 
-    def _set_sheet_range(self, total):
+    def _set_sheet_range(self, total, *, duplex=False):
         self._sheet_index = min(self._sheet_index, max(0, total - 1))
         with QSignalBlocker(self._page_bar):
             self._page_bar.setRange(0, max(0, total - 1))
             self._page_bar.setValue(self._sheet_index)
         self._page_bar.setEnabled(total > 1)
         self._pane.set_page_total(total)
-        self._page_status.setText(tr("Blatt {p0} / {p1}").format(
-            p0=self._sheet_index + 1 if total else 0, p1=total))
+        if duplex:
+            self._page_bar.setAccessibleName(tr("Blattseite"))
+            self._page_status.setText(tr("Blatt {p0} / {p1} · {p2}").format(
+                p0=self._sheet_index // 2 + 1 if total else 0,
+                p1=(total + 1) // 2,
+                p2=tr("Vorderseite") if self._sheet_index % 2 == 0 else tr("Rückseite")))
+        else:
+            self._page_bar.setAccessibleName(tr("Blatt"))
+            self._page_status.setText(tr("Blatt {p0} / {p1}").format(
+                p0=self._sheet_index + 1 if total else 0, p1=total))
 
     def _nup_reference(self, positions):
         current = AppState.get().current_page
@@ -168,6 +176,11 @@ class CropResizePanel(BasePanel):
                 self._sheet_index = position // settings.cells
             elif settings.order == 1:
                 self._sheet_index = position
+            elif settings.order == 3:
+                physical_sheets = _nup_sheet_count(
+                    len(positions), settings.cells, settings.order) // 2
+                pair = position // 2
+                self._sheet_index = 2 * (pair % physical_sheets) + position % 2
             else:
                 self._sheet_index = position % _nup_sheet_count(
                     len(positions), settings.cells, settings.order)
@@ -297,7 +310,8 @@ class CropResizePanel(BasePanel):
         self.src_combo = QComboBox()
         self.src_combo.addItems([tr("Alle Seiten der Reihe nach"),
                                  tr("Jede Seite wiederholt (ein Blatt je Seite)"),
-                                 tr("Schneiden und Stapeln (einseitig)")])
+                                 tr("Schneiden und Stapeln (einseitig)"),
+                                 tr("Schneiden und Stapeln (beidseitig)")])
         self.src_combo.setAccessibleName(tr("Reihenfolge der Quellseiten"))
         self.src_combo.setToolTip(tr(
             "Schneiden und Stapeln: Einseitig drucken, Blattreihenfolge beibehalten, "
@@ -369,7 +383,7 @@ class CropResizePanel(BasePanel):
         self._page_view.setChecked(True)
         self._sheet_view.toggled.connect(self._preview_mode_changed)
         self._preview_modes.hide()
-        self.src_combo.currentIndexChanged.connect(self._nup_changed)
+        self.src_combo.currentIndexChanged.connect(self._nup_source_changed)
         self.nup.button.toggled.connect(self._nup_toggled)
 
     def _nup_toggled(self, enabled):
@@ -405,6 +419,21 @@ class CropResizePanel(BasePanel):
             with QSignalBlocker(self.gap_v):
                 self.gap_v.setValue(self.gap_h.value())
         self._update_preview()
+
+    def _nup_source_changed(self):
+        if self.src_combo.currentIndex() == 3:
+            self.src_combo.setToolTip(tr(
+                "Schneiden und Stapeln: Beidseitig drucken (lange Seite, Hochformat), "
+                "Blattreihenfolge beibehalten, schneiden und die Stapel zeilenweise "
+                "von links nach rechts aufeinanderlegen (erster Stapel oben). "
+                "Aufeinanderfolgende Quellseiten bilden Vorder- und Rückseite "
+                "desselben Stücks; die Rückseite ist zeilenweise horizontal gespiegelt."))
+        else:
+            self.src_combo.setToolTip(tr(
+                "Schneiden und Stapeln: Einseitig drucken, Blattreihenfolge beibehalten, "
+                "schneiden und die Stapel zeilenweise von links nach rechts "
+                "aufeinanderlegen (erster Stapel oben)."))
+        self._nup_changed()
 
     def _nup_changed(self):
         self._sheet_index = 0
@@ -979,11 +1008,12 @@ class CropResizePanel(BasePanel):
         positions = self._preview_positions()
         settings = self._nup_settings()
         total = _nup_sheet_count(len(positions), settings.cells, settings.order)
-        self._set_sheet_range(total)
+        self._set_sheet_range(total, duplex=settings.order == 3)
         self._sel_info.setText(tr("{p0} Seiten").format(p0=len(positions)))
         if not total:
             return None, tr("Keine Seiten ausgewaehlt.")
-        pages = _nup_sheet_pages(len(positions), settings.cells, settings.order, self._sheet_index)
+        pages = _nup_sheet_pages(len(positions), settings.cells, settings.order,
+                                 self._sheet_index, settings.cols)
         sources = [self._preview_source(pdf_path, positions[i]) if i is not None else None
                    for i in pages]
         representative = self._preview_source(pdf_path, self._nup_reference(positions))

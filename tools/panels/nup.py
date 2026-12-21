@@ -16,20 +16,42 @@ from tools.panels._press_boxes import PagePreparation, _intersection, declared_p
 
 
 def _nup_sheet_count(n_pages, n_slot, mode):
-    return n_pages if mode == 1 else math.ceil(n_pages / n_slot)
+    if mode == 1:
+        return n_pages
+    if mode == 3:
+        return 2 * math.ceil(n_pages / (2 * n_slot))
+    return math.ceil(n_pages / n_slot)
 
 
-def _nup_sheet_pages(n_pages, n_slot, mode, sheet):
+def _nup_sheet_pages(n_pages, n_slot, mode, sheet, cols=None):
     """Share source ordering between preview and export.
 
     Cut-and-stack deals consecutive runs into separate piles, in reading order
     across the grid. Padding belongs at the end of those runs, not at the end
     of a sequential sheet list, or cutting an uneven job scrambles its order.
+    Double-sided mode pairs consecutive source pages on each physical piece;
+    its back slots mirror each row for long-edge duplex on portrait stock.
     The older modes retain their single-page repeat convenience.
     """
     if mode == 1 or (n_pages == 1 and mode == 0):
         return [sheet] * n_slot
     sheets = _nup_sheet_count(n_pages, n_slot, mode)
+    if mode == 3:
+        physical_sheets = sheets // 2
+        side = sheet % 2
+        physical_sheet = sheet // 2
+        cols = cols or n_slot
+        if n_slot % cols:
+            cols = n_slot
+        pages = []
+        for slot in range(n_slot):
+            pile = slot
+            if side:
+                row, col = divmod(slot, cols)
+                pile = row * cols + cols - 1 - col
+            page = 2 * (pile * physical_sheets + physical_sheet) + side
+            pages.append(page if page < n_pages else None)
+        return pages
     pages = [(slot * sheets + sheet if mode == 2 else sheet * n_slot + slot)
              for slot in range(n_slot)]
     return [page if page < n_pages else None for page in pages]
@@ -247,7 +269,8 @@ def write_nup(src, out, pages, representative, settings, report):
     cells = settings.cells
     positions = [pages[i] if i is not None else None
                  for sheet in range(_nup_sheet_count(len(pages), cells, settings.order))
-                 for i in _nup_sheet_pages(len(pages), cells, settings.order, sheet)]
+                 for i in _nup_sheet_pages(len(pages), cells, settings.order, sheet,
+                                           settings.cols)]
     with tempfile.TemporaryDirectory(prefix=".copyshop-nup-",
                                      dir=os.path.dirname(os.path.abspath(out))) as temp:
         staged = os.path.join(temp, "layout.pdf")

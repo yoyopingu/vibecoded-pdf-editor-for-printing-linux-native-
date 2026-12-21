@@ -282,9 +282,13 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   Marks stay clear of neighbouring artwork and remain inside the physical sheet.
 - N-Up's single-sided cut-and-stack source mode puts consecutive page runs
   into slot piles in reading order (left to right, then top to bottom).
-  Preview and export share `_nup_sheet_pages`; retain blank padding so uneven
-  jobs stack in order. Unlike sequential/repeat mode, a one-page cut-and-stack
-  job places that page only once.
+  Double-sided mode emits front/back sheet sides, pairs consecutive source
+  pages on each physical piece, and mirrors back-side slots within each row
+  for long-edge duplex on portrait stock. Preview and export share
+  `_nup_sheet_pages`, including the grid column count; retain blank padding so
+  uneven jobs stack in order. Unlike sequential/repeat mode, a one-page
+  cut-and-stack job places that page only once (with a blank back in
+  double-sided mode).
 - The booklet sidebar preview walks `_booklet_sides` front/back faces, including
   padding, using `PreviewPane` for navigation and zoom. Resolve PageModel
   sources directly and reuse the shared screen caches; never flatten or
