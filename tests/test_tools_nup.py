@@ -404,6 +404,75 @@ def test_tools_see_the_page_manager():
         f"the inserted blank belongs on the inside of the cover, got {got[1]}"
 
 
+def test_nup_full_scale_preview_outlines_enlarged_prepared_page():
+    from tools.i18n import tr
+
+    _open(FX["normal"])
+    p = _nup_panel()
+    try:
+        p.cols.setValue(1); p.rows.setValue(1)
+        for field in p._nup_edges.fields:
+            field.setValue(0.0)
+        p.gap_h.setValue(0.0); p.gap_v.setValue(0.0)
+        p.out_fmt.set_format(tr("Benutzerdefiniert (mm)"))
+        p.out_fmt.set_custom_size(1000, 1000)
+        p.full_scale.setChecked(True)
+        p._grid_image = lambda *_: None
+
+        shown = {}
+        with patch("tools.panels.crop_resize.paint_boxes") as paint:
+            for pct in (100, 150, 200, 50):
+                paint.reset_mock()
+                p._media_pct.setValue(pct)
+                preview, info = p._render_preview(500, 500, 1.0)
+                assert preview is not None, info
+                calls = paint.call_args_list
+                assert len(calls) == 1
+                shown[pct] = calls[0].args[-1]
+
+        def width(box):
+            return box[2] - box[0]
+
+        source_width = width(shown[100]["BleedBox"])
+        for pct in (150, 200):
+            media = shown[pct]["MediaBox"]
+            assert abs(width(media) - source_width * pct / 100) < .01
+            assert media == shown[pct]["CropBox"]
+        # Enlargement adds page space without moving or resizing the artwork.
+        for actual, expected in zip(shown[200]["BleedBox"], shown[100]["BleedBox"]):
+            assert abs(actual - expected) < .01
+        # Shrinking still clips the source instead of merely adding a guide.
+        assert width(shown[50]["BleedBox"]) < source_width
+    finally:
+        p.close(); p.deleteLater(); _app.processEvents()
+
+
+def test_nup_full_scale_enlargement_grows_automatic_stock():
+    _open(FX["normal"])
+    p = _nup_panel()
+    try:
+        p.cols.setValue(1); p.rows.setValue(1)
+        for field in p._nup_edges.fields:
+            field.setValue(0.0)
+        p.gap_h.setValue(0.0); p.gap_v.setValue(0.0)
+        p.full_scale.setChecked(True)
+        p.out_fmt.reset()
+        _sync_async(p)
+        sizes = {}
+        for pct in (100, 200):
+            p._media_pct.setValue(pct)
+            out = os.path.join(_TMP, f"nup-enlarged-{pct}.pdf")
+            p.save_pdf = lambda *_args, out=out: out
+            p.open_result = lambda *_args: None
+            p._run_action()
+            page = PdfReader(out).pages[0]
+            sizes[pct] = (float(page.mediabox.width), float(page.mediabox.height))
+        for actual, original in zip(sizes[200], sizes[100]):
+            assert abs(actual - 2 * original) < .01
+    finally:
+        p.close(); p.deleteLater(); _app.processEvents()
+
+
 def test_nup_at_full_scale_does_not_resize_the_page():
     """"Quellseiten in Originalgröße" places each page at its own size instead of
     scaling it to fill the slot. A4 pages 2×2 on A2 fit exactly, so every page

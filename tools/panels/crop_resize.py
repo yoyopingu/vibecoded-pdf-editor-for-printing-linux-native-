@@ -1057,6 +1057,10 @@ class CropResizePanel(BasePanel):
                 painter.setClipping(False)
             if piece is not None and (settings.preparation is not None or source in declared):
                 boxes = self._piece_guides(piece.bleed, piece.trim)
+                if settings.preparation is not None and piece.page != piece.bleed:
+                    # Added sheet space is white on white stock. Outline the
+                    # prepared page so enlarging it remains visible at 100%.
+                    boxes = {"MediaBox": piece.page, "CropBox": piece.page, **boxes}
                 paint_boxes(painter, QRectF(result.rect()), width, height, boxes)
         # A full preview pixel stays legible at fit zoom. The PDF uses
         # the physical half-point stroke defined by the mark stream.
