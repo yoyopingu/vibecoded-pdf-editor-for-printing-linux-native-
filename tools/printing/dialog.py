@@ -979,6 +979,15 @@ class PrintDialog(QDialog):
         self.duplex_edge_combo.setEnabled(False)
         self.duplex_check.toggled.connect(self.duplex_edge_combo.setEnabled)
         fg.addWidget(self.duplex_edge_combo, 1, 1)
+        self._duplex_loading = QLabel(tr(_LOADING_PRINTER_DEFAULTS))
+        self._duplex_loading.setObjectName("dimLabel")
+        self._duplex_loading.setWordWrap(True)
+        self._duplex_loading.hide()
+        fg.addWidget(self._duplex_loading, 1, 0, 1, 2)
+        for control in (self.duplex_check, self.duplex_edge_combo):
+            policy = control.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            control.setSizePolicy(policy)
 
         # Acrobat's "Comments & Forms": which of the interactive layer goes
         # on paper. Default is "Dokument" — the page and the filled-in
@@ -1450,6 +1459,7 @@ class PrintDialog(QDialog):
         import weakref
         self_ref = weakref.ref(self)
         request = self._queue_request = object()
+        self._set_duplex_defaults_loading(self._use_system_printer_defaults)
 
         def _ask(job):
             return {"sources": paper_sources(printer_name),
@@ -1465,10 +1475,18 @@ class PrintDialog(QDialog):
             if obj is not None and not _is_gone(obj) and obj._queue_request is request:
                 obj._queue_request = None
                 obj._apply_queue_info(printer_name, info)
+                obj._set_duplex_defaults_loading(False)
                 obj._clear_printer_defaults_status()
 
         submit(_ask, owner=self, name="queue-info", on_done=_done,
                on_error=lambda _: _done({}))
+
+    def _set_duplex_defaults_loading(self, loading):
+        # An unchecked placeholder looks like a one-sided setting. Reveal the
+        # controls only after applying the selected queue's answer.
+        self.duplex_check.setVisible(not loading)
+        self.duplex_edge_combo.setVisible(not loading)
+        self._duplex_loading.setVisible(loading)
 
     def _clear_printer_defaults_status(self):
         if self.status_lbl.text() == tr(_LOADING_PRINTER_DEFAULTS):
@@ -1787,6 +1805,7 @@ class PrintDialog(QDialog):
         if index is not None:
             self._use_system_printer_defaults = True
         self._queue_request = None
+        self._set_duplex_defaults_loading(False)
         self._clear_printer_defaults_status()
         try:
             from PyQt6.QtPrintSupport import QPrinterInfo, QPrinter
@@ -1853,18 +1872,13 @@ class PrintDialog(QDialog):
             self.paper_combo.blockSignals(False)
 
             # ── Duplex ────────────────────────────────────────────────────────
-            # An open starts from what this printer was last used with. A
-            # switch is a reset: the job in flight belongs to the printer
-            # being left, so the target starts one-sided and the queue's own
-            # default — which arrives with the queue info, not here — raises
-            # it. Resetting here is also what keeps a printer with no duplex
-            # default from inheriting the previous printer's two-sided state.
-            # _applying around the setup: this is the dialog setting itself
-            # up, and _note_duplex_change must not read a rebuilt control as
-            # an operator choice — it would store the printer's own starting
-            # state over it and smother the queue default with it.
+            # Restore saved sides on open. After a switch the controls stay
+            # hidden while the queue supplies its default; start from simplex
+            # so a queue with no answer cannot inherit the previous setting.
+            # Rebuilding the controls must not overwrite saved preferences.
             self.duplex_check.setEnabled(True)
-            saved = {} if index is not None else prefs.for_printer(printer_name)
+            saved = ({} if self._use_system_printer_defaults
+                     else prefs.for_printer(printer_name))
             self._applying = True
             try:
                 self.duplex_check.setChecked(saved.get("duplex") is True)

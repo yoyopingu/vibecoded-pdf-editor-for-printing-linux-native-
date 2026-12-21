@@ -45,6 +45,7 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
                 dlg.printer_combo.clear()
                 dlg.printer_combo.addItem("office", "office")
                 dlg.printer_combo.addItem("press", "press")
+                dlg.printer_combo.addItem("PDF", dialog_mod.PDF_PRINTER)
                 dlg.printer_combo.blockSignals(False)
                 dlg._on_printer_changed()
                 assert not dlg.duplex_check.isChecked(), "Qt briefly enabled two-sided"
@@ -76,14 +77,20 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
 
                 for target in ("press", "office", "press"):
                     queued.append(switch(target))
-                assert not dlg.duplex_check.isChecked()
+                # A slow queue must never show an unchecked placeholder.
+                assert dlg.duplex_check.isHidden()
+                assert dlg.duplex_edge_combo.isHidden()
+                assert not dlg._duplex_loading.isHidden()
                 dlg._do_print()
                 assert dlg.status_lbl.text() == dialog_mod.tr(dialog_mod._LOADING_PRINTER_DEFAULTS)
                 duplex_default = {"defaults": {"duplex": True, "duplex_edge": "short"}}
                 queued[0](duplex_default)
-                assert not dlg.duplex_check.isChecked(), "a stale answer changed the current printer"
+                assert dlg.duplex_check.isHidden(), "a stale answer ended loading"
                 queued[2](duplex_default)
                 assert dlg.status_lbl.text() != dialog_mod.tr(dialog_mod._LOADING_PRINTER_DEFAULTS)
+                assert dlg._duplex_loading.isHidden()
+                assert not dlg.duplex_check.isHidden()
+                assert not dlg.duplex_edge_combo.isHidden()
                 assert dlg.duplex_check.isChecked()
                 assert dlg.duplex_edge_combo.currentData() == "short"
 
@@ -105,6 +112,20 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
                 dlg.duplex_check.setChecked(True)
                 answer({"defaults": {"duplex": False}})
                 assert dlg.duplex_check.isChecked(), "a late answer overwrote an operator choice"
+
+                answer = switch("office")
+                answer({})  # No defaults were reported.
+                assert not dlg.duplex_check.isHidden()
+                assert not dlg.duplex_check.isChecked()
+
+                answer = switch("press")
+                dlg.printer_combo.setCurrentIndex(
+                    dlg.printer_combo.findData(dialog_mod.PDF_PRINTER))
+                answer(duplex_default)
+                assert dlg._duplex_loading.isHidden()
+                assert not dlg.duplex_check.isHidden()
+                assert not dlg.duplex_check.isEnabled()
+                assert not dlg.duplex_check.isChecked()
                 prefs.forget()
     finally:
         prefs.forget()
@@ -181,4 +202,3 @@ def test_a_switch_back_resets_the_printer_to_its_system_default():
         dlg.close()
         dlg.deleteLater(); tab.deleteLater()
         _app.processEvents()
-
