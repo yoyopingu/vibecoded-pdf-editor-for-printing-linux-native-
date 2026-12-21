@@ -29,6 +29,12 @@ from tools.viewer.box_overlay import paint_boxes
 _NUP_EDGE_MM = 3
 _NUP_GAP_MM = 6
 
+
+def _same_box(a, b):
+    return (a is not None and b is not None
+            and all(abs(x - y) < .001 for x, y in zip(a, b)))
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # CROP / RESIZE
 # ══════════════════════════════════════════════════════════════════════════════
@@ -240,7 +246,7 @@ class CropResizePanel(BasePanel):
         self._media_format.changed.connect(self._media_changed)
         self._media_pct.valueChanged.connect(self._on_media_pct_edited)
         self._trim_format.changed.connect(self._trim_format_changed)
-        self._trim_insets.changed.connect(self._update_preview)
+        self._trim_format.dimensions_edited.connect(self._trim_size_changed)
         self._press_marks.toggled.connect(self._update_preview)
         self._mark_pattern.currentIndexChanged.connect(self._update_preview)
         self.apply_all.toggled.connect(self._update_preview)
@@ -431,13 +437,10 @@ class CropResizePanel(BasePanel):
         self.media.form.addWidget(self._crop_hint)
 
     def _build_trim_controls(self):
-        self._trim_format = PaperFormatSelector(before=[tr("Abstände zur BleedBox")])
+        self._trim_format = PaperFormatSelector(
+            before=[tr("Abstände zur BleedBox")], always_show_dimensions=True)
         self.trim.form.addWidget(self._trim_format)
-        self._trim_insets = Insets(tr("Anschnitt"))
-        self._trim_edges = self._trim_insets.fields
-        for field in self._trim_edges:
-            field.setValue(DEFAULT_TRIM_MM)
-        self.trim.form.addWidget(self._trim_insets)
+        self._trim_size = (self._trim_format.width_mm, self._trim_format.height_mm)
         self._press_marks = QCheckBox(tr("Schnittmarken hinzufügen"))
         self.trim.form.addWidget(self._press_marks)
         label = QLabel(tr("Schnittmarkenmuster"))
@@ -533,11 +536,29 @@ class CropResizePanel(BasePanel):
                 field.setValue(mm)
         self._crop_edges.sync_fields()
 
+    def _set_trim_fields_mm(self, width_mm, height_mm):
+        for field, value in zip(self._trim_size, (width_mm, height_mm)):
+            with QSignalBlocker(field):
+                field.setValue(value)
+
+    def _trim_size_changed(self):
+        with QSignalBlocker(self._trim_format), QSignalBlocker(self._trim_format.landscape):
+            self._trim_format.landscape.setChecked(False)
+            self._trim_format.set_format(tr("Benutzerdefiniert (mm)"))
+        self._trim_format_changed()
+
     def _trim_format_changed(self):
-        manual = self._trim_format.target_size_pt() is None
-        self._trim_insets.setVisible(manual)
-        self._trim_format.landscape.setVisible(not manual)
+        size = self._trim_format.target_size_pt()
+        if size is not None:
+            self._set_trim_fields_mm(size[0] / MM_TO_PT, size[1] / MM_TO_PT)
+        self._trim_format.landscape.setVisible(size is not None)
         self._update_preview()
+
+    def _reset_trim_size(self):
+        size = self._current_preview_size() or (210 * MM_TO_PT, 297 * MM_TO_PT)
+        self._set_trim_fields_mm(
+            max(1, size[0] / MM_TO_PT - 2 * DEFAULT_TRIM_MM),
+            max(1, size[1] / MM_TO_PT - 2 * DEFAULT_TRIM_MM))
 
     def _press_settings(self, *, include_marks=True):
         trim_size = self._trim_format.target_size_pt()
@@ -547,7 +568,8 @@ class CropResizePanel(BasePanel):
                       if self._bleed_override else None)
         return PressBoxes(
             bleed=(0.0, 0.0, 0.0, 0.0),
-            trim=self._trim_insets.points() if trim_size is None else (0.0, 0.0, 0.0, 0.0),
+            trim=((DEFAULT_TRIM_MM * MM_TO_PT,) * 4 if trim_size is None
+                  else (0.0, 0.0, 0.0, 0.0)),
             placement="actual",
             offset=(0.0, 0.0),
             marks=pattern,
@@ -681,12 +703,12 @@ class CropResizePanel(BasePanel):
         with QSignalBlocker(self._crop_scale):
             self._crop_scale.setCurrentIndex(self._crop_scale.findData("fit"))
         self._crop_scale.setEnabled(False)
-        for editor in (self._crop_edges, self._trim_insets):
-            editor.link.setChecked(False)
-            for field in editor.fields:
-                with QSignalBlocker(field):
-                    field.setValue(DEFAULT_TRIM_MM if editor is self._trim_insets else 0)
+        self._crop_edges.link.setChecked(False)
+        for field in self._crop_edges.fields:
+            with QSignalBlocker(field):
+                field.setValue(0)
         self._reset_bleed_size()
+        self._reset_trim_size()
         self._press_marks.setChecked(False)
         self._mark_pattern.setCurrentIndex(self._mark_pattern.findData(DEFAULT_TRIM_MARK_PATTERN))
         self.media.button.setChecked(True)
@@ -1057,7 +1079,7 @@ class CropResizePanel(BasePanel):
                 painter.setClipping(False)
             if piece is not None and (settings.preparation is not None or source in declared):
                 boxes = self._piece_guides(piece.bleed, piece.trim)
-                if settings.preparation is not None and piece.page != piece.bleed:
+                if settings.preparation is not None and not _same_box(piece.page, piece.bleed):
                     # Added sheet space is white on white stock. Outline the
                     # prepared page so enlarging it remains visible at 100%.
                     boxes = {"MediaBox": piece.page, "CropBox": piece.page, **boxes}
@@ -1257,11 +1279,15 @@ class CropResizePanel(BasePanel):
         if not self._bleed_override:
             self._set_bleed_fields_mm(bw / MM_TO_PT, bh / MM_TO_PT)
         self.trim.set_size(trim[2] - trim[0], trim[3] - trim[1])
+        if self._trim_format.target_size_pt() is None:
+            self._set_trim_fields_mm((trim[2] - trim[0]) / MM_TO_PT,
+                                     (trim[3] - trim[1]) / MM_TO_PT)
 
     @staticmethod
     def _piece_guides(bleed, trim):
         # The same guide policy applies to pending pages and imposed pieces.
-        boxes = {"TrimBox": trim} if trim is not None and trim != bleed else {}
+        boxes = ({"TrimBox": trim} if trim is not None and not _same_box(trim, bleed)
+                 else {})
         if bleed is not None:
             boxes["BleedBox"] = bleed
         return boxes
@@ -1295,7 +1321,7 @@ class CropResizePanel(BasePanel):
         # A TrimBox equal to the BleedBox is the same line; painting the green
         # TrimBox on top hid the BleedBox colour that matches its settings.
         painted = {"MediaBox": media, "CropBox": media, **self._piece_guides(bleed, trim)}
-        if media == bleed == trim:
+        if _same_box(media, bleed) and _same_box(bleed, trim):
             painter.setPen(QPen(QColor(_TV['acc']), 2))
             painter.drawRect(screen(media).adjusted(1, 1, -1, -1))
             info = size_text(width, height)

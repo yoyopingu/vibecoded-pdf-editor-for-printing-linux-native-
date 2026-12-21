@@ -237,13 +237,13 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   MediaBox and CropBox stay at the chosen sheet size (never shrink CropBox to
   the BleedBox, or the resulting page looks wrong in viewers). The old
   separate BleedBox artwork/inset section is gone; TrimBox sits inside the
-  new BleedBox. Write TrimBox even with zero insets when writing a smaller
-  BleedBox, since the PDF default for TrimBox is CropBox. Default trim is
-  3 mm inside BleedBox on every edge; applying just that default preserves
-  the source coordinates and editable forms. Actual layout edits, including
-  sheet-only changes, bake printable appearances on the processed pages
-  before moving the artwork. Preview and export share box, placement and
-  cut-mark geometry. Corner ticks align with TrimBox and begin outside BleedBox;
+  new BleedBox. Write TrimBox even when it coincides with the BleedBox, since
+  the PDF default for TrimBox is CropBox. Default trim is 3 mm inside BleedBox
+  on every edge; applying just that default preserves the source coordinates
+  and editable forms. Actual layout edits, including sheet-only changes, bake
+  printable appearances on the processed pages before moving the artwork.
+  Preview and export share box, placement and cut-mark geometry. Corner ticks
+  align with TrimBox and begin outside BleedBox;
   `PressBoxes.layout(..., outer_sheet=...)` lets them use the slug between
   BleedBox and the outer MediaBox sheet. Preflight measures declared bleed
   from BleedBox, excluding the slug used for marks. Mark activation is separate
@@ -251,9 +251,11 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   continuous hand-cut outline sit in the waste strip, which may include bleed.
   With BleedBox set to Unchanged, use the source's declared bleed or visible
   page fallback. Added stock stays outside the bleed so it makes room for marks.
-  Document box overlays are screen-only. The TrimBox format is either edge
-  insets from BleedBox or a fixed size centred inside BleedBox; there is no
-  add-bleed-to-finished-size option.
+  Document box overlays are screen-only. TrimBox has always-visible width/height
+  fields synchronized with its format selector. The default mode derives those
+  fields from the 3 mm inset geometry; editing either field selects Custom and
+  centres the absolute size inside BleedBox. There are no per-edge TrimBox
+  editors and no add-bleed-to-finished-size option.
 - The viewer's rough-crop tool is the icon in `DocumentNavigation` (hidden in
   shared `PreviewPane`s). `PdfPageCanvas` turns the drag into fractions of the
   displayed page; `SinglePageView` asks whether to apply the crop to the

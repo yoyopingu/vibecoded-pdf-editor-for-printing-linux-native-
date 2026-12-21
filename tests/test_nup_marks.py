@@ -140,10 +140,12 @@ def test_nup_combines_independent_piece_and_stock_formats_with_marks():
         custom = tr("Benutzerdefiniert (mm)")
         for selector, size in ((panel._media_format, (80, 60)),
                                (panel._crop_format, (72, 54)),
-                               (panel._trim_format, (66, 48)),
                                (panel.out_fmt, (200, 150))):
             selector.set_format(custom)
             selector.set_custom_size(*size)
+        for field, value in zip(panel._trim_size, (66, 48)):
+            field.setValue(value)
+        assert panel._trim_format.is_custom()
         panel.nup_sheet_marks.setChecked(True)
         panel.crop_marks.setChecked(True)
         panel._crop_scale.setCurrentIndex(panel._crop_scale.findData("cut"))

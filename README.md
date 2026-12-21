@@ -344,9 +344,12 @@ cut marks print. The coloured guides stay on screen.
    until you edit the BleedBox dimensions. The output
    page's MediaBox and CropBox remain the sheet size; the BleedBox is stored
    as the PDF BleedBox inside that sheet.
-3. In **Finished size**, the TrimBox starts 3 mm inside the BleedBox on each
-   side. Adjust the **Anschnitt** insets, or pick a fixed format to centre it inside the
-   BleedBox. For A4 with 3 mm bleed, set the BleedBox to 216 × 303 mm and
+3. In **Finished size**, the TrimBox starts 3 mm inside the BleedBox on every
+   side by default. The **Breite** and **Höhe** fields show its current dimensions
+   and stay in sync with the format selector. Editing either field selects
+   **Custom**; fixed and custom sizes are centred inside the BleedBox and cannot
+   exceed it. The default mode continues to apply 3 mm independently to each
+   page. For A4 with 3 mm bleed, set the BleedBox to 216 × 303 mm and
    choose A4 as the finished size. Turn on **Add crop marks** and choose a
    **Crop mark pattern**. **Corner marks with 1 mm cutting guides** add two
    guides per edge that survive the perpendicular cuts. **Corner marks with

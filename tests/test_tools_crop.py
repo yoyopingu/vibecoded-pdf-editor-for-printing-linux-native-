@@ -35,7 +35,9 @@ def test_finished_size_with_bleed_and_trim_marks_on_custom_stock():
         _app.processEvents()
         assert panel._tool_scroll.horizontalScrollBar().maximum() == 0
         assert panel.trim.body.isVisible() and not panel.sheet.body.isVisible()
-        assert not panel._trim_insets.isVisible() and panel._press_marks.isVisible()
+        assert all(field.isVisible() for field in panel._trim_size)
+        assert tuple(field.value() for field in panel._trim_size) == (210, 297)
+        assert panel._press_marks.isVisible()
         assert _wait_for(lambda: "TrimBox" in panel._preview_info.text())
         assert "210 × 297" in panel.trim.size_label.text()
         out = os.path.join(_TMP, "trim_bleed.pdf")
@@ -125,7 +127,10 @@ def test_crop_sections_show_sheet_size_and_bleedbox_labels():
         assert not hasattr(panel, "bleed") and not hasattr(panel, "_grow_bleed")
         panel._reset.click()
         assert panel.media.button.isChecked() and not panel.sheet.button.isChecked()
-        assert tuple(field.value() for field in panel._trim_edges) == (3, 3, 3, 3)
+        assert not hasattr(panel, "_trim_insets")
+        assert panel._render_preview(400, 500, 1)[0] is not None
+        assert tuple(field.value() for field in panel._trim_size) == (204, 291)
+        assert panel._press_settings().trim_size is None
     finally:
         _dispose(panel)
 
@@ -194,8 +199,8 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
         panel._media_format.set_format("A5")
         panel._crop_format.set_format(tr("Benutzerdefiniert (mm)"))
         panel._crop_format.set_custom_size(123, 190)
-        for field, inset in zip(panel._trim_edges, (5, 3, 3, 3)):
-            field.setValue(inset)
+        panel._trim_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._trim_format.set_custom_size(115, 184)
         panel._press_marks.setChecked(True)
         preview, status = panel._render_preview(445, 630, 1)
         assert preview is not None
@@ -214,7 +219,7 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
             page = output.pages[0]
             close_rect(page.cropbox, (0, 0, 148, 210))
             close_rect(page.bleedbox, (12.5, 10, 135.5, 200))
-            close_rect(page.trimbox, (17.5, 13, 132.5, 197))
+            close_rect(page.trimbox, (16.5, 13, 131.5, 197))
             assert int(page.obj.Rotate) == 0
             assert list(output.pages[1].cropbox) == list(original.pages[1].cropbox)
             assert "/TrimBox" not in output.pages[1].obj
@@ -237,7 +242,7 @@ def test_press_layout_writes_nested_boxes_and_trim_marks_on_selected_pages():
         assert abs(page_bleed(out)[1][0] - 3) < 0.02
         width, height, boxes = read_display_boxes(out, 0, 90)
         close_rect((0, 0, width, height), (0, 0, 210, 148))
-        close_rect(boxes["TrimBox"], (13, 15.5, 197, 130.5))
+        close_rect(boxes["TrimBox"], (13, 16.5, 197, 131.5))
     finally:
         _dispose(panel)
 
@@ -296,6 +301,7 @@ def test_press_layout_validates_stock_and_can_position_artwork_off_center():
 def test_press_layout_moves_printed_form_values_without_flattening_other_pages():
     from reportlab.pdfgen import canvas
     import pikepdf
+    from tools.i18n import tr
 
     source = os.path.join(_TMP, "press_layout_form.pdf")
     form = canvas.Canvas(source)
@@ -310,8 +316,8 @@ def test_press_layout_moves_printed_form_values_without_flattening_other_pages()
         panel.save_pdf = lambda *_: out
         panel.open_result = lambda *_: None
         _sync_async(panel)
-        panel._trim_insets.link.setChecked(True)
-        panel._trim_edges[0].setValue(4)
+        panel._trim_format.set_format(tr("Benutzerdefiniert (mm)"))
+        panel._trim_format.set_custom_size(202, 289)
 
         def leftmost_printed_value():
             panel._run_action()
@@ -325,9 +331,9 @@ def test_press_layout_moves_printed_form_values_without_flattening_other_pages()
             return _ink_margins(out)[0]
 
         left = leftmost_printed_value()
-        # A sheet-only change must move the printed value too, even without
-        # explicit bleed, trim or marks.
-        panel._trim_edges[0].setValue(0)
+        # A sheet-only change must move the printed value too, even with the
+        # TrimBox equal to the BleedBox and no explicit bleed or marks.
+        panel._trim_format.set_custom_size(210, 297)
         panel.cl2.setValue(-10)
         assert abs(leftmost_printed_value() - left - 10) < .3
     finally:
@@ -862,6 +868,46 @@ def test_bleedbox_size_fields_stay_in_sync_with_the_format_selector():
         _dispose(panel)
 
 
+def test_trimbox_size_fields_stay_in_sync_with_the_format_selector():
+    from PyQt6.QtWidgets import QDoubleSpinBox
+
+    _open(FX["normal"])
+    panel = CropResizePanel()
+    try:
+        assert panel._render_preview(400, 500, 1)[0] is not None
+        assert tuple(field.value() for field in panel._trim_size) == (204, 291)
+        settings = panel._press_settings()
+        assert settings.trim_size is None
+        assert all(abs(edge - 3 * MM) < .001 for edge in settings.trim)
+        assert panel.trim.body.findChildren(QDoubleSpinBox) == list(panel._trim_size)
+
+        panel._trim_format.set_format("A5  (148x210mm)")
+        assert tuple(field.value() for field in panel._trim_size) == (148, 210)
+        panel._trim_format.landscape.setChecked(True)
+        assert tuple(field.value() for field in panel._trim_size) == (210, 148)
+
+        panel._trim_size[0].setValue(205)
+        assert panel._trim_format.is_custom()
+        assert not panel._trim_format.landscape.isChecked()
+        assert tuple(field.value() for field in panel._trim_size) == (205, 148)
+        with patch.object(panel, "_render_sheet", wraps=panel._render_sheet) as draw:
+            preview, info = panel._render_preview(400, 500, 1)
+        assert preview is not None, info
+        bleed, trim = draw.call_args.args[-2][:2]
+        assert abs((trim[2] - trim[0]) - 205 * MM) < .01
+        assert abs((trim[3] - trim[1]) - 148 * MM) < .01
+        assert abs(trim[0] + trim[2] - bleed[0] - bleed[2]) < .01
+        assert abs(trim[1] + trim[3] - bleed[1] - bleed[3]) < .01
+
+        panel._reset.click()
+        assert not panel._trim_format.is_custom()
+        assert panel._press_settings().trim_size is None
+        assert panel._render_preview(400, 500, 1)[0] is not None
+        assert tuple(field.value() for field in panel._trim_size) == (204, 291)
+    finally:
+        _dispose(panel)
+
+
 def test_crop_preview_paints_the_bleedbox_by_default_and_without_trim_overlap():
     _open(FX["normal"])
     panel = CropResizePanel()
@@ -874,8 +920,8 @@ def test_crop_preview_paints_the_bleedbox_by_default_and_without_trim_overlap():
             assert "BleedBox" in boxes
             assert "TrimBox" in boxes and boxes["TrimBox"] != boxes["BleedBox"]
 
-        for field in panel._trim_edges:
-            field.setValue(0)
+        for field, value in zip(panel._trim_size, (210, 297)):
+            field.setValue(value)
         with patch.object(crop_resize, "paint_boxes",
                           wraps=crop_resize.paint_boxes) as paint:
             pm, _info = panel._render_preview(400, 500, 1)
