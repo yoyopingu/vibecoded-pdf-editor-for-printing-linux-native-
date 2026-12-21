@@ -195,8 +195,8 @@ def test_queue_defaults_come_from_cups_not_qt():
     Both defaults were read from QPrinterInfo, and on a CUPS queue that is not
     reliable — the note on the duplex control already recorded
     defaultDuplexMode() reporting DuplexNone for printers that plainly duplex.
-    The starred choice in `lpoptions -l` is what the queue is actually set to,
-    and it is what the desktop writes when the user sets one there.
+    The starred choice in `lpoptions -l` is the fallback when the queue
+    does not provide an IPP default.
 
     The queue's paper size stays out of it: applying the queue's default named
     a size on the job — the SRA3 bug — so queue_defaults does not answer for
@@ -229,6 +229,39 @@ def test_queue_defaults_come_from_cups_not_qt():
         assert queue_defaults("q") == {}
     with _stub_queue("ColorModel/Color Mode: *RGB Gray\n"):
         assert queue_defaults("q") == {"color_mode": "color"}
+
+
+def test_ipp_sides_default_wins_over_the_driver_default():
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from tools.printing.spool import queue_defaults
+
+    simplex = "        sides-default (keyword) = one-sided\n"
+    long_edge = "        sides-default (keyword) = two-sided-long-edge\n"
+    short_edge = "        sides-default (keyword) = two-sided-short-edge\n"
+    success = "        status-code = successful-ok (successful-ok)\n"
+    duplicate = '        Duplicate "sides-default" attribute in printer-attributes-tag group\n'
+
+    def run(cmd, **kwargs):
+        if cmd[0] == "ipptool":
+            assert "requested-attributes sides-default" in Path(cmd[-1]).read_text()
+            assert cmd[-2] == "ipp://localhost/printers/Copy_1"
+            return SimpleNamespace(stdout=reply, returncode=rc)
+        assert cmd == ["lpoptions", "-p", "Copy_1", "-l"]
+        return SimpleNamespace(stdout="Duplex/2 Sided Printing: None *DuplexNoTumble DuplexTumble\n",
+                               returncode=0)
+
+    with patch("shutil.which", return_value="/usr/bin/ipptool"), patch("subprocess.run", run):
+        for reply, rc, expected in (
+            (success + simplex, 0, (False, "long")),
+            (success + simplex + long_edge + duplicate, 1, (False, "long")),
+            (success + long_edge + simplex + duplicate, 1, (False, "long")),
+            (success + short_edge, 0, (True, "short")),
+            (success, 0, (True, "long")),
+            ("        status-code = client-error-not-found\n" + simplex, 1, (True, "long")),
+        ):
+            assert queue_defaults("Copy_1") == dict(zip(("duplex", "duplex_edge"), expected))
 
 
 def test_bitmap_color_default_reads_the_cups_queue():

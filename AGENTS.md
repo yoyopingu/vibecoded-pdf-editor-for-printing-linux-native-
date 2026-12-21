@@ -411,7 +411,9 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   Leave paper, tray and colour on printer-default entries. Duplex resets
   with them: the job in flight belongs to the printer being left, so the
   target starts from the queue's duplex setting — one-sided when the queue
-  reports none. Show a loading message in place of the duplex controls while
+  reports none. IPP `sides-default` outranks the starred driver option from
+  `lpoptions -l`; conflicting IPP defaults resolve to one-sided. Show a
+  loading message in place of the duplex controls while
   the switch waits for CUPS, so a provisional one-sided value cannot look like
   the effective setting. The remembered job is restored by an *open*, not by a
   switch. There, and for the job being spooled, what the operator last used

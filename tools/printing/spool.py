@@ -277,7 +277,7 @@ def printer_options(printer_name, timeout=10):
 
         InputSlot/Media Source: Auto *Tray1 Tray2 Manual
 
-    The starred choice is the queue's default. Keywords are PPD names on a
+    The starred choice is the option list's default. Keywords are PPD names on a
     driver queue (InputSlot, MediaType, OutputBin) and IPP names on a driverless
     one (media-source, media-type), so callers ask for both spellings rather
     than assuming which kind of queue this is.
@@ -317,15 +317,69 @@ def printer_options(printer_name, timeout=10):
 PAPER_SOURCE_KEYWORDS = ("InputSlot", "media-source")
 
 
+def _ipp_queue_attributes(printer_name, attribute, timeout):
+    """Ask the local CUPS queue, which may report more than its driver options."""
+    import os
+    import shutil
+    import tempfile
+    from urllib.parse import quote
+
+    if not printer_name or printer_name in ("lp", "none") or not shutil.which("ipptool"):
+        return ""
+    script = None
+    try:
+        fd, script = tempfile.mkstemp(suffix=".test")
+        with os.fdopen(fd, "w") as f:
+            f.write("{\n"
+                    "    OPERATION Get-Printer-Attributes\n"
+                    "    GROUP operation-attributes-tag\n"
+                    "    ATTR charset attributes-charset utf-8\n"
+                    "    ATTR naturalLanguage attributes-natural-language en\n"
+                    "    ATTR uri printer-uri $uri\n"
+                    f"    ATTR keyword requested-attributes {attribute}\n"
+                    "}\n")
+        uri = f"ipp://localhost/printers/{quote(printer_name, safe='')}"
+        r = _run_capturing(["ipptool", "-tv", uri, script], timeout=timeout)
+        return r.stdout or ""
+    except Exception:
+        logging.debug("could not read %s from %s", attribute, printer_name,
+                      exc_info=True)
+        return ""
+    finally:
+        if script:
+            unlink(script)
+
+
+_IPP_SIDES = {"one-sided": None, "two-sided-long-edge": "long",
+              "two-sided-short-edge": "short"}
+
+
+def _ipp_sides_default(printer_name):
+    import re
+
+    out = _ipp_queue_attributes(printer_name, "sides-default", timeout=3)
+    # ipptool exits nonzero for a duplicate attribute even when the IPP
+    # request succeeded. Inspect the status and both values, in either order.
+    if not re.search(r"^\s*status-code = successful-[\w-]+\b", out, re.M):
+        return None
+    sides = set(re.findall(r"^\s*sides-default \(keyword\) = ([\w-]+)\s*$",
+                           out, re.M)) & _IPP_SIDES.keys()
+    if len(sides) > 1:
+        logging.info("queue_defaults: %s reports conflicting sides-default values: %s",
+                     printer_name, sorted(sides))
+        return "one-sided"
+    return next(iter(sides), None)
+
+
 def queue_defaults(printer_name):
     """What the queue itself is set to: duplex and colour.
 
     Read from CUPS rather than from Qt. QPrinterInfo.defaultPageSize() and
     defaultDuplexMode() are what this used to ask, and on a CUPS queue they are
     not reliable — the note on the duplex control records defaultDuplexMode()
-    reporting DuplexNone for printers that plainly duplex. The starred choice in
-    `lpoptions -l` is the queue's effective default, and it is exactly what the
-    desktop's own printer settings write when the user sets one there.
+    reporting DuplexNone for printers that plainly duplex. Prefer the queue's
+    IPP sides-default; the starred driver option can disagree with a one-sided
+    system setting, as on Copy_1 and Copy_2. Use the option list as a fallback.
 
     The queue's paper size is deliberately not part of this. Applying it named
     a size on the job — "whatever this queue is set to" became the size said
@@ -339,14 +393,17 @@ def queue_defaults(printer_name):
 
     # Apply duplex only for an understood system default. A driver may
     # report "Off" or a vendor-specific value instead of "None".
-    for keyword, modes in (
-        ("sides", {"one-sided": None, "two-sided-long-edge": "long",
-                   "two-sided-short-edge": "short"}),
-        ("Duplex", {"none": None, "off": None, "simplex": None,
-                    "duplexnotumble": "long", "duplextumble": "short"}),
-    ):
+    def listed_default(keyword):
         entry = options.get(keyword)
-        default = (entry[2] or "").lower() if entry else ""
+        return (entry[2] or "").lower() if entry else None
+
+    for default, modes in (
+        (_ipp_sides_default(printer_name), _IPP_SIDES),
+        (listed_default("sides"), _IPP_SIDES),
+        (listed_default("Duplex"),
+         {"none": None, "off": None, "simplex": None,
+          "duplexnotumble": "long", "duplextumble": "short"}),
+    ):
         if default in modes:
             edge = modes[default]
             found["duplex"] = edge is not None
@@ -382,35 +439,8 @@ def ready_media(printer_name, timeout=15):
     when the printer cannot say — an older queue, no network, no ipptool — and
     the caller then behaves as it did before.
     """
-    import os
     import re
-    import shutil
-    import tempfile
-    if not printer_name or printer_name in ("lp", "none"):
-        return {}
-    if not shutil.which("ipptool"):
-        return {}
-
-    fd, script = tempfile.mkstemp(suffix=".test")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write("{\n"
-                    "    OPERATION Get-Printer-Attributes\n"
-                    "    GROUP operation-attributes-tag\n"
-                    "    ATTR charset attributes-charset utf-8\n"
-                    "    ATTR naturalLanguage attributes-natural-language en\n"
-                    "    ATTR uri printer-uri $uri\n"
-                    "    ATTR keyword requested-attributes media-col-ready\n"
-                    "}\n")
-        uri = f"ipp://localhost/printers/{printer_name}"
-        r = _run_capturing(["ipptool", "-tv", uri, script], timeout=timeout)
-        out = r.stdout or ""
-    except Exception:
-        logging.debug("could not ask %s what paper is loaded", printer_name,
-                      exc_info=True)
-        return {}
-    finally:
-        unlink(script)
+    out = _ipp_queue_attributes(printer_name, "media-col-ready", timeout)
 
     ready = {}
     # One collection per tray:
