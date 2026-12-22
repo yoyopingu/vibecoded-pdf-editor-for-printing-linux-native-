@@ -1767,8 +1767,9 @@ class SinglePageView(QWidget):
         self._drop_text_preview()
         self._text_generation += 1
         if self._text_job is not None:
+            # Keep the slot occupied until the child has exited. A run of page
+            # turns can arrive faster than cancellation stops the subprocess.
             self._text_job.cancel()
-            self._text_job = None
         self._text_key = None
         self._text_regions = ()
         self._text_editor.close_field()
@@ -1819,10 +1820,12 @@ class SinglePageView(QWidget):
         key = self._editable_text_key()
         if key is None or self._text_key == key:
             return
-        self._clear_editable_text()
-        self._text_key = key
+        if self._text_key is not None:
+            self._clear_editable_text()
         self._text_editor.message(tr("Textbereiche werden gesucht …"))
-        self._run_text_edit()
+        if self._text_job is None:
+            self._text_key = key
+            self._run_text_edit()
 
     def _pick_text(self, index):
         if self._text_job is not None or not 0 <= index < len(self._text_regions):
@@ -1909,8 +1912,9 @@ class SinglePageView(QWidget):
                     and self._editable_text_key() == key)
 
         def finish():
-            if not sip.isdeleted(self) and self._text_job is job:
+            if not sip.isdeleted(self):
                 self._text_job = None
+                self._sync_editable_text()
 
         def failed(_exc):
             if current():
@@ -1958,10 +1962,9 @@ class SinglePageView(QWidget):
         def work(task):
             return run_text_edit(task, source, index, replacement, expected, formats=formats)
 
-        job = submit(work,
-                     owner=owning_tab(self) or self, name="edit-pdf-text",
-                     on_done=done, on_error=failed, on_finished=finish)
-        self._text_job = job
+        self._text_job = submit(
+            work, owner=owning_tab(self) or self, name="edit-pdf-text",
+            on_done=done, on_error=failed, on_finished=finish)
 
     def next_page(self):
         if self.has_unapplied_text():

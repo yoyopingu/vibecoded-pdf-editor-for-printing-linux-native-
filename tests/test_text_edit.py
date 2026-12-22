@@ -1,6 +1,7 @@
 """Exercise the pen through a click and check that the change survives PDF save."""
 import os
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 import pikepdf
@@ -364,6 +365,50 @@ def test_preview_preserves_draft_and_applies_the_staged_color_and_size():
         saved = run_text_edit(Job(lambda _job: None), (source, 0, 0))
         assert saved["regions"][0]["details"] == region["details"]
     finally:
+        viewer.close()
+        viewer.deleteLater()
+        _app.processEvents()
+
+
+def test_rapid_page_turns_wait_for_the_cancelled_text_scan():
+    source = os.path.join(_TMP, "text_scan_queue.pdf")
+    canvas = Canvas(source)
+    for page in range(1, 6):
+        canvas.drawString(30, 500, f"Page {page}")
+        canvas.showPage()
+    canvas.save()
+
+    viewer, single = _open_single_view(source)
+    started = Event()
+    release = Event()
+    pages = []
+
+    def scan(job, source, *args, **kwargs):
+        index = source[1]
+        pages.append(index)
+        if index == 0:
+            started.set()
+            assert release.wait(5)
+        return run_text_edit(job, source, *args, **kwargs)
+
+    try:
+        with patch("tools.viewer.single_page.run_text_edit", side_effect=scan):
+            single._navigation.pen.click()
+            assert _settle(viewer, started.is_set)
+            first = single._text_job
+            for page in range(2, 6):
+                single.go_to(page)
+                _app.processEvents()
+                assert single._text_job is first
+            assert first.cancelled
+            assert pages == [0]
+
+            release.set()
+            assert _settle(viewer, lambda: single._text_job is None and single._text_regions)
+            assert pages == [0, 4]
+            assert [region["text"] for region in single._text_regions] == ["Page 5"]
+    finally:
+        release.set()
         viewer.close()
         viewer.deleteLater()
         _app.processEvents()

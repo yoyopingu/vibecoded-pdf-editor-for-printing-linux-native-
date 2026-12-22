@@ -83,6 +83,8 @@ class Job(QRunnable):
             result = self._fn(self)
             if not self.cancelled:
                 self.signals.done.emit(result)
+        except Cancelled:
+            pass
         except Exception as exc:                       # noqa: BLE001
             logging.exception("background job %r failed", self.name)
             if not self.cancelled:
@@ -102,8 +104,7 @@ class Cancelled(Exception):
     """The user pressed Stop. Not an error — nothing failed, it was stopped.
 
     Raised by Progress.check() and Progress.run(), and swallowed by the panel:
-    a stopped job leaves no error dialog and no half-written output, only a
-    line in the log saying it was stopped.
+    a stopped job leaves no error dialog and no half-written output.
     """
 
 
@@ -150,6 +151,7 @@ class Progress:
         """
         import subprocess
 
+        self.check()
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)
         proc = subprocess.Popen(cmd, **kwargs)
