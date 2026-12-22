@@ -373,6 +373,7 @@ class ManagePanel(QWidget):
         # and rotation offsets cannot be replayed against the rebased PDF.
         self._history.clear()
         self._redo_stack.clear()
+        AppState.get().history_changed.emit()
         self._cancel_orientation_selection()
         self._swap_source(path)
         self.grid._rebuild()
@@ -382,6 +383,7 @@ class ManagePanel(QWidget):
         self._history.append(self._snapshot())
         self._redo_stack.clear()   # new action clears redo branch
         if len(self._history) > 50: self._history.pop(0)
+        AppState.get().history_changed.emit()
 
     def _cap_redo(self):
         if len(self._redo_stack) > 50: self._redo_stack.pop(0)
@@ -452,6 +454,7 @@ class ManagePanel(QWidget):
         self._restore_snapshot(self._history.pop())
         self.grid._rebuild(); self.grid.order_changed.emit()
         self.status.setText(tr("Rueckgaengig.  Strg+Y = Wiederholen."))
+        AppState.get().history_changed.emit()
 
     def _redo(self):
         if not self._redo_stack:
@@ -461,6 +464,13 @@ class ManagePanel(QWidget):
         self._restore_snapshot(self._redo_stack.pop())
         self.grid._rebuild(); self.grid.order_changed.emit()
         self.status.setText(tr("Wiederholt."))
+        AppState.get().history_changed.emit()
+
+    def history(self, redo=False):
+        (self._redo if redo else self._undo)()
+
+    def history_state(self):
+        return bool(self._history), bool(self._redo_stack)
 
     def _extract(self):
         self._split_selection(tr("Extrahieren als"))

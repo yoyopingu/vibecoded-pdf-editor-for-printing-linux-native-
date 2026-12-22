@@ -180,6 +180,7 @@ class SinglePageView(GuideHost, QWidget):
         self._rulers_on = False
         # Crop, text edits and ruler guides share it, to undo in actual order.
         self._quick_crop_undo = QUndoStack(self)
+        self._quick_crop_undo.indexChanged.connect(AppState.get().history_changed)
         self._text_job = None
         self._text_generation = 0
         self._text_preview = None
@@ -1916,6 +1917,15 @@ class SinglePageView(GuideHost, QWidget):
             self._quick_crop_undo.redo()
         else:
             self._quick_crop_undo.undo()
+
+    def history_state(self):
+        """(can undo, can redo), for what history() would act on."""
+        if self._text_editor.region is not None:
+            if self._text_editor.input.isReadOnly() or self._text_preview is not None:
+                return False, False
+            draft = self._text_editor.input.document()
+            return draft.isUndoAvailable(), draft.isRedoAvailable()
+        return self._quick_crop_undo.canUndo(), self._quick_crop_undo.canRedo()
 
     def _guide_stack(self):
         return self._quick_crop_undo

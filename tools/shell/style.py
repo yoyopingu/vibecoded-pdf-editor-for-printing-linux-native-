@@ -372,6 +372,11 @@ QFrame#separator {{ background: {_LINE}; max-height: 1px; min-height: 1px; }}
 QWidget#workspaceToolbar {{
     background: {_TAB_P}; border-bottom: 1px solid {_LINE};
 }}
+QWidget#workspaceHistoryBox {{ background: transparent; }}
+QToolButton#workspaceHistory, QToolButton#workspaceHistory:hover,
+QToolButton#workspaceHistory:pressed, QToolButton#workspaceHistory:disabled {{
+    background: transparent; border: none;
+}}
 QPushButton#workspaceButton {{
     background: transparent; color: {_DIM}; border: none;
     border-bottom: 2px solid transparent; padding: 0 10px;

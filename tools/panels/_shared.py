@@ -561,6 +561,12 @@ class PreviewPane(GuideHost, QWidget):
             stack = self._guide_stack()
             (stack.redo if redo else stack.undo)()
 
+    def history_state(self):
+        if self._guides is None:
+            return False, False
+        stack = self._guide_stack()
+        return stack.canUndo(), stack.canRedo()
+
     def _guide_surface(self):
         return self.label
 

@@ -35,6 +35,7 @@ class AppState(QObject):
     current_page_changed = pyqtSignal(int)          # aktuell angezeigte Seite gewechselt (0-basiert)
     preview_overlay_changed = pyqtSignal(object)    # tool preview drawn over the current page
     page_boxes_changed = pyqtSignal(bool)
+    history_changed     = pyqtSignal()             # what undo/redo can do may have changed
 
     _instance = None
 

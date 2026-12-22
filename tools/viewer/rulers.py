@@ -34,6 +34,7 @@ from PyQt6.QtCore import Qt, QPointF, QRectF, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen, QFont, QUndoCommand, QUndoStack
 from PyQt6.QtWidgets import QMenu, QWidget
 
+from tools.app_state import AppState
 from tools.i18n import tr
 from tools.viewer import dimensions
 from tools.theme import _TV
@@ -251,7 +252,8 @@ class GuideHost:
     def _guide_stack(self):
         key = self._document_key()
         if key not in self._guide_stacks:
-            self._guide_stacks[key] = QUndoStack(self)
+            stack = self._guide_stacks[key] = QUndoStack(self)
+            stack.indexChanged.connect(AppState.get().history_changed)
         return self._guide_stacks[key]
 
     def _copy_guides(self):

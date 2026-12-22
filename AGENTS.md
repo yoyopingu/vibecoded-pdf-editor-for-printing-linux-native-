@@ -233,7 +233,8 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   (`tools/viewer/dimensions.py`). Guide changes are undo steps (the page view
   shares its page-edit stack, Layout has one per document). The toolbar arrows
   call `PageViewerPanel.history()`, which must match what Ctrl+Z does in the
-  view on screen.
+  view on screen. They are hidden until usable, so anything that changes a
+  history or swaps the view emits `AppState.history_changed`.
 - Scale/Crop has no mouse drawing and no crop undo stack. Its first section
   is the outer base sheet and is labelled **Blattgröße / Sheet size** (the PDF
   MediaBox): it holds the standard/custom size, synced percentage/readout and

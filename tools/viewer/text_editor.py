@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
     QLabel, QLineEdit, QListWidget, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
+from tools.app_state import AppState
 from tools.i18n import tr
 from tools.theme import _TV, _register_themed
 
@@ -198,6 +199,8 @@ class PageTextEditor(QWidget):
         self.input.setAccessibleName(tr("Text im ausgewählten Bereich"))
         self.input.installEventFilter(self)
         self.input.textChanged.connect(self._draft_changed)
+        for signal in (self.input.undoAvailable, self.input.redoAvailable):
+            signal.connect(AppState.get().history_changed)
         self.input.selectionChanged.connect(self._sync_format)
         self.input.cursorPositionChanged.connect(self._sync_format)
         canvas.repainted.connect(self.place_input)
@@ -265,6 +268,7 @@ class PageTextEditor(QWidget):
         self.region = index
         self.actions.show()
         self.show_preview(False)
+        AppState.get().history_changed.emit()
 
     def close_field(self):
         self.region = self.original = None
@@ -273,6 +277,7 @@ class PageTextEditor(QWidget):
         self.tools.hide()
         self.actions.hide()
         self.previewing = False
+        AppState.get().history_changed.emit()
 
     def show_preview(self, enabled):
         self.previewing = enabled
@@ -429,6 +434,7 @@ class PageTextEditor(QWidget):
         self.tools.setEnabled(not busy)
         self.cancel.setEnabled(not busy)
         self._sync_controls()
+        AppState.get().history_changed.emit()
 
     def _preview(self):
         if self.previewing:

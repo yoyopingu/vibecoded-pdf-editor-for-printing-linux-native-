@@ -153,6 +153,7 @@ class PdfTab(PdfTabBase):
         self._on_manage_exit = on_exit
         self.single.set_manager_active(True)
         self._stack.setCurrentWidget(self._manage_view)
+        AppState.get().history_changed.emit()
         self._update_manage_status()
         self._manage_status.show()
         self._manage_widget.setFocus()
@@ -180,6 +181,7 @@ class PdfTab(PdfTabBase):
     def _leave_manage_view(self):
         self.single.set_manager_active(False)
         self._stack.setCurrentWidget(self.single)
+        AppState.get().history_changed.emit()
         self._manage_status.hide()
 
     def _print(self):

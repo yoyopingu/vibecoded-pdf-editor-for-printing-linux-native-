@@ -166,6 +166,32 @@ def test_guides_are_undone_and_redone():
     return "add and clear, undone and redone"
 
 
+def test_history_arrows_appear_only_when_they_can_do_something():
+    vp, sv = _open_single_view(FX["normal"], 900, 700)
+    undo, redo = vp._history_btns
+
+    def shown():
+        _spin(5)
+        if vp._history_box.isHidden():
+            return None
+        return undo.isEnabled(), redo.isEnabled()
+
+    try:
+        sv.toggle_rulers(); _spin(10)
+        assert shown() is None
+        sv._drop_guide("h", _at_mm(sv, "h", 30.0))
+        assert shown() == (True, False)
+        undo.click()
+        assert shown() == (False, True)
+        redo.click()
+        assert shown() == (True, False)
+        sv.reset_page_edits()
+        assert shown() is None
+    finally:
+        vp.deleteLater(); _app.processEvents()
+    return "hidden, then each enabled only when it has work"
+
+
 def test_distances_run_from_edge_to_edge_through_the_guides():
     mm = 72 / 25.4
     stretches = chain([150 * mm, 50 * mm, 400 * mm], 210 * mm)

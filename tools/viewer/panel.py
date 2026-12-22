@@ -9,7 +9,7 @@ large PDF is hundreds of megabytes, so a tab that is gone must not keep one.
 import os, shutil, atexit, logging
 from PyQt6 import sip
 from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFileDialog, QApplication, QLineEdit, QSizePolicy, QAbstractSpinBox
-from PyQt6.QtCore import Qt, pyqtSignal, QObject, QEvent
+from PyQt6.QtCore import Qt, pyqtSignal, QObject, QEvent, QTimer
 from PyQt6.QtGui import QKeySequence, QShortcut
 from tools.app_state import AppState
 from tools.i18n import tr
@@ -288,6 +288,7 @@ class PageViewerPanel(QWidget):
         self._sync_workspace_buttons()
 
     def _sync_workspace_buttons(self):
+        self._history_timer.start()
         managing = self._manage_tab is not None
         self._manage_btn.setChecked(managing)
         self._preview_btn.setChecked(not managing and not self._layout_btn.isChecked())
@@ -350,17 +351,29 @@ class PageViewerPanel(QWidget):
         tbl.addWidget(self._viewer_info, 1)
 
 
+        # Shown once there is something to undo or redo.
+        self._history_box = QWidget()
+        self._history_box.setObjectName("workspaceHistoryBox")
+        row = QHBoxLayout(self._history_box)
+        row.setContentsMargins(0, 0, 8, 0)
+        row.setSpacing(4)
         self._history_btns = []
         for glyph, label, redo in (("undo", tr("Rückgängig (Strg+Z)"), False),
                                    ("redo", tr("Wiederholen (Strg+Y)"), True)):
             button = NavigationButton(glyph, label)
-            button.setAutoRaise(True)
+            button.setObjectName("workspaceHistory")
             # The view keeps the keyboard, and an open text field its caret.
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.clicked.connect(lambda _, redo=redo: self.history(redo))
             self._history_btns.append(button)
-            tbl.addWidget(button)
-        tbl.addSpacing(8)
+            row.addWidget(button)
+        self._history_box.hide()
+        tbl.addWidget(self._history_box)
+        # Deferred, so that a change is read after it is complete.
+        self._history_timer = QTimer(self)
+        self._history_timer.setSingleShot(True)
+        self._history_timer.timeout.connect(self._sync_history_buttons)
+        AppState.get().history_changed.connect(self._history_timer.start)
 
         self._print_btn = QPushButton(tr("Drucken"))
         self._print_btn.setObjectName("workspacePrint")
@@ -392,20 +405,31 @@ class PageViewerPanel(QWidget):
 
         AppState.get().status_message.connect(self._on_status)
 
-    def history(self, redo=False):
-        """Undo or redo in whatever is on screen, as Ctrl+Z / Ctrl+Y would."""
+    def _history_view(self):
+        """What on screen undo and redo act on, or None."""
         tab = self.tabs.currentWidget()
         if isinstance(tab, MergeOrderWidget):
-            if not tab._busy:
-                (tab._redo if redo else tab._undo)()
-        elif not isinstance(tab, PdfTab):
-            return
-        elif tab._stack.currentWidget() is not tab.single:
-            (tab._manage_panel._redo if redo else tab._manage_panel._undo)()
-        elif self.active_tool_preview is not None:
-            self.active_tool_preview.history(redo)
-        elif not self.tabs.pages.isHidden():
-            tab.single.history(redo)
+            return tab
+        if not isinstance(tab, PdfTab):
+            return None
+        if tab._stack.currentWidget() is not tab.single:
+            return tab._manage_panel
+        if self.active_tool_preview is not None:
+            return self.active_tool_preview
+        return None if self.tabs.pages.isHidden() else tab.single
+
+    def history(self, redo=False):
+        """Undo or redo in whatever is on screen, as Ctrl+Z / Ctrl+Y would."""
+        view = self._history_view()
+        if view is not None:
+            view.history(redo)
+
+    def _sync_history_buttons(self):
+        view = self._history_view()
+        state = view.history_state() if view is not None else (False, False)
+        for button, possible in zip(self._history_btns, state):
+            button.setEnabled(possible)
+        self._history_box.setVisible(any(state))
 
     def _on_status(self, msg):
         pass  # Status wird in der Info-Leiste der SinglePageView angezeigt
@@ -628,8 +652,6 @@ class PageViewerPanel(QWidget):
         until the preview had been clicked, because the keys were still going
         to whatever was focused before — usually the Öffnen button.
         """
-        from PyQt6.QtCore import QTimer
-
         def _focus():
             widget = self._current()
             if widget is not None and widget.isVisible():
@@ -1119,6 +1141,7 @@ class PageViewerPanel(QWidget):
             AppState.get().open_pdf(path)
 
     def _on_tab_changed(self, idx):
+        self._history_timer.start()
         if self._manage_tab is not None:
             old_tab = self._manage_tab
             old_tab._leave_manage_view()

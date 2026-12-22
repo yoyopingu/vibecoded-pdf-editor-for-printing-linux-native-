@@ -12,6 +12,7 @@ from tools.render.images import pil_to_qpixmap
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFrame, QApplication, QScrollArea, QSizePolicy, QSplitter, QLineEdit
 from PyQt6.QtCore import Qt, pyqtSignal, QMimeData, QTimer
 from PyQt6.QtGui import QPixmap, QImage, QColor, QDrag, QPainter, QFont
+from tools.app_state import AppState
 from tools.i18n import tr
 from tools.render.caches import _ThumbnailCache
 from tools.render.queue import _ThumbSignals, _ThumbTask, _render_queue, _thumb_render_width
@@ -586,6 +587,7 @@ class MergeOrderWidget(QWidget):
         self._history.append((self._grid.get_paths(), set(self._grid._selected)))
         del self._history[:-40]
         self._redo_stack.clear()
+        AppState.get().history_changed.emit()
 
     def append_paths(self, paths):
         """Add a later file-manager delivery to this preview without losing its order.
@@ -634,6 +636,7 @@ class MergeOrderWidget(QWidget):
         self._grid.set_state(paths, sel)
         self._on_order_changed()
         self.status.setText(tr("Rueckgaengig."))
+        AppState.get().history_changed.emit()
 
     def _redo(self):
         if not self._redo_stack:
@@ -643,6 +646,16 @@ class MergeOrderWidget(QWidget):
         self._grid.set_state(paths, sel)
         self._on_order_changed()
         self.status.setText(tr("Wiederhergestellt."))
+        AppState.get().history_changed.emit()
+
+    def history(self, redo=False):
+        if not self._busy:
+            (self._redo if redo else self._undo)()
+
+    def history_state(self):
+        if self._busy:
+            return False, False
+        return bool(self._history), bool(self._redo_stack)
 
     def _sep(self):
         f = QFrame()
