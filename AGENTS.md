@@ -224,6 +224,11 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   re-renders the visible part at the exact size when the cached image is too
   coarse. Do not allocate a whole zoomed sheet or cap its pages at the cache's
   resolution.
+- Both views have one vertical track for the whole document
+  (`viewport.sync_document_track`); do not add a second bar for panning. The
+  panels' `PreviewPageBar` only holds the page index and stays hidden.
+- Guides are shared too (`GuideHost` / `GuideSurface` in `rulers.py`). The page
+  view keeps them per page. Layout keeps them per document, on purpose.
 - Scale/Crop has no mouse drawing and no crop undo stack. Its first section
   is the outer base sheet and is labelled **Blattgröße / Sheet size** (the PDF
   MediaBox): it holds the standard/custom size, synced percentage/readout and

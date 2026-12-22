@@ -1,5 +1,5 @@
 """
-Zoom and scroll rules shared by the page view and the output-sheet previews.
+Zoom, scroll and document-track rules shared by the page view and the output-sheet previews.
 
 One copy, so Ctrl+wheel keeps the same point under the pointer and "100%" means
 the same size on screen in the Preview and in Layout.
@@ -34,6 +34,44 @@ def anchored_scroll(old_size, new_size, avail, scroll, point):
 
 def wheel_step(avail):
     return max(50.0, avail * 0.18)
+
+
+def sync_document_track(bar, page, pages, view_h, max_sy, scroll_y):
+    """Make one vertical bar cover the whole document, and return the height it
+    gives each page.
+
+    One screen per page when the sheet fits, so dragging the thumb turns pages.
+    A sheet taller than the window adds that extra height, and the same thumb
+    pans inside the page. The thumb is left alone while the user is holding it
+    — writing the value back there pulls it out from under the pointer.
+    """
+    view_h = max(1, int(view_h))
+    max_sy = max(0.0, max_sy)
+    slot = view_h + int(max_sy)
+    maximum = max(0, (pages - 1) * slot + int(max_sy))
+    value = int(round(page * slot + scroll_y))
+    # A drag lands anywhere inside a fitted page's slot. Snapping the thumb to
+    # the top of that slot is what made it jump off the cursor.
+    shown, offset = document_position(bar.value(), slot, pages, view_h)
+    matches = shown == page and abs(offset - scroll_y) < 1.0
+    blocked = bar.blockSignals(True)
+    bar.setRange(0, maximum)
+    if max_sy <= 1:
+        bar.setSingleStep(slot)
+        bar.setPageStep(slot)
+    else:
+        bar.setSingleStep(max(16, int(view_h * 0.08)))
+        bar.setPageStep(max(1, int(view_h * 0.9)))
+    if not bar.isSliderDown() and not matches:
+        bar.setValue(max(0, min(value, maximum)))
+    bar.blockSignals(blocked)
+    return slot
+
+
+def document_position(value, slot, pages, view_h):
+    """(page, scroll within it) for a value of the document track."""
+    page = min(max(0, pages - 1), max(0, int(value) // slot))
+    return page, min(float(int(value) - page * slot), float(max(0, slot - view_h)))
 
 
 class ScreenWatcher:

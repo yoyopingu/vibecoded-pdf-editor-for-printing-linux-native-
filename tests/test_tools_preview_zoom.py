@@ -1,6 +1,7 @@
 """Layout's preview zooms, pans and sharpens the way the page view does."""
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtTest import QTest
 
 from tests.support import _app, _open, _spin, _wait_for, FX
 from tools.panels.crop_resize import CropResizePanel
@@ -33,7 +34,7 @@ def test_zoom_keeps_the_pointed_at_spot_and_sharpens_what_is_on_screen():
         for _ in range(12):
             _wheel(pane, 120, Qt.KeyboardModifier.ControlModifier, point)
         assert abs(fraction() - before) < .01, (before, fraction())
-        assert pane._vbar.isVisibleTo(pane) and pane._hbar.isVisibleTo(pane)
+        assert pane._hbar.isVisibleTo(pane) and not panel._page_bar.isVisibleTo(pane)
         assert _wait_for(lambda: pane._details and all(
             image is not None for _, image in pane._details.values()))
 
@@ -52,7 +53,54 @@ def test_zoom_keeps_the_pointed_at_spot_and_sharpens_what_is_on_screen():
         assert pane._window_covers()
 
         pane.zoom_fit()
-        assert not pane._vbar.isVisibleTo(pane) and not pane._details
+        assert not pane._hbar.isVisibleTo(pane) and not pane._details
+    finally:
+        panel.close()
+        panel.deleteLater()
+        _app.processEvents()
+
+
+def test_one_track_turns_pages_and_guides_drawn_from_a_ruler_stay_on_every_page():
+    _open(FX["normal"])
+    panel = CropResizePanel()
+    panel.resize(1100, 800)
+    try:
+        panel.apply_all.setChecked(True)
+        panel.show()
+        pane = panel._pane
+        assert _wait_for(lambda: pane.label.pixmap().width() > 1)
+        _spin(20)
+        left, top, scale = pane._sheet_on_screen()
+        # A real drag out of the top ruler, ending 40 points down the sheet.
+        start = QPoint(100, 5)
+        end = QPoint(100, int(top + 40 * scale) + pane._ruler_top.height())
+        QTest.mousePress(pane._ruler_top, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseRelease(pane._ruler_top, Qt.MouseButton.LeftButton, pos=end)
+        assert len(pane.label._guides_h) == 1
+        [placed] = pane._guides[pane._guide_key()]["h"]
+        assert abs(placed - 40) < 2
+
+        pane._vbar.setValue(pane._vbar.maximum())
+        assert panel._page_bar.value() == panel._page_bar.maximum() > 0
+        # Lines return as soon as the new page's size is known.
+        assert _wait_for(lambda: len(pane.label._guides_h) == 1)
+        _spin(20)
+
+        # Zoomed, the line stays as far down the sheet, and the same track pans.
+        pane._set_zoom(3)
+        left, top, scale = pane._sheet_on_screen()
+        assert abs(pane.label._guides_h[0] - (top + placed * scale)) < 2
+        page = panel._page_bar.value()
+        pane._vbar.setValue(page * pane._v_slot + 30)
+        assert panel._page_bar.value() == page and abs(pane._scroll_y - 30) < 1
+
+        # Dragging it back off the sheet removes it.
+        pane.zoom_fit()
+        at = QPoint(50, int(pane.label._guides_h[0]))
+        QTest.mousePress(pane.label, Qt.MouseButton.LeftButton, pos=at)
+        QTest.mouseMove(pane.label, QPoint(50, 0))
+        QTest.mouseRelease(pane.label, Qt.MouseButton.LeftButton, pos=QPoint(50, 0))
+        assert not pane.label._guides_h
     finally:
         panel.close()
         panel.deleteLater()

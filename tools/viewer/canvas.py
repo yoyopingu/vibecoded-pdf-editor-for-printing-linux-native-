@@ -13,7 +13,7 @@ from tools.page_numbering import number_label, number_position
 from tools.theme import PAPER, _TV
 from tools.render.placeholder import paint_page_number
 from tools.viewer.box_overlay import paint_boxes
-from tools.viewer.rulers import GUIDE_COLOUR
+from tools.viewer.rulers import GuideSurface
 
 
 def _selection_stripes(chars):
@@ -56,7 +56,7 @@ def _selection_stripes(chars):
         yield stripe
 
 
-class PdfPageCanvas(QWidget):
+class PdfPageCanvas(GuideSurface, QWidget):
     """
     Zeigt eine PDF-Seite als Pixmap und ermöglicht
     Textauswahl per Maus sowie Kopieren mit Strg+C.
@@ -85,13 +85,7 @@ class PdfPageCanvas(QWidget):
         self._page_boxes = None
         self._placeholder_page = None
         self._number_overlay = None
-        # Guides, in this widget's pixels. The view owns them in page
-        # coordinates and hands down where they land on screen — see
-        # tools/viewer/rulers.py.
-        self._guides_h   = []     # y positions
-        self._guides_v   = []     # x positions
-        self._preview    = None   # ("h"|"v", px) while one is being dragged out
-        self._drag_guide = None   # ("h"|"v", index) while one is being moved
+        self._init_guides()
         self._crop_mode   = False
         self._text_edit_mode = False
         self._text_regions = ()
@@ -218,46 +212,9 @@ class PdfPageCanvas(QWidget):
 
     # ── guides ───────────────────────────────────────────────────────────────
 
-    GUIDE_GRAB_PX = 4          # how near the pointer counts as "on the guide"
-
-    def set_guides(self, horizontal, vertical):
-        """Where the guides sit in widget pixels, from the view."""
-        if horizontal != self._guides_h or vertical != self._guides_v:
-            self._guides_h = list(horizontal)
-            self._guides_v = list(vertical)
-            self._refresh_cursor()
-            self.update()
-
-    def set_guide_preview(self, preview):
-        """("h"|"v", px) while one is being dragged out of a ruler, or None."""
-        if preview != self._preview:
-            self._preview = preview
-            self.update()
-
-    def _guide_at(self, point):
-        """The guide under `point` as ("h"|"v", index), or None."""
-        for i, y in enumerate(self._guides_h):
-            if abs(point.y() - y) <= self.GUIDE_GRAB_PX:
-                return ("h", i)
-        for i, x in enumerate(self._guides_v):
-            if abs(point.x() - x) <= self.GUIDE_GRAB_PX:
-                return ("v", i)
-        return None
-
-    def _paint_guides(self, p):
-        pen = QPen(GUIDE_COLOUR, 1)
-        p.setPen(pen)
-        for y in self._guides_h:
-            p.drawLine(0, int(y), self.width(), int(y))
-        for x in self._guides_v:
-            p.drawLine(int(x), 0, int(x), self.height())
-        if self._preview is not None:
-            axis, pos = self._preview
-            p.setPen(QPen(GUIDE_COLOUR, 1, Qt.PenStyle.DashLine))
-            if axis == "h":
-                p.drawLine(0, int(pos), self.width(), int(pos))
-            else:
-                p.drawLine(int(pos), 0, int(pos), self.height())
+    def _guides_changed(self):
+        self._refresh_cursor()
+        self.update()
 
     def set_page(self, pixmap, chars, offset_x, offset_y, page_rect=None):
         """
@@ -402,8 +359,7 @@ class PdfPageCanvas(QWidget):
             if guide is None and point is not None and not self._dragging:
                 guide = self._guide_at(point)
             if guide is not None:
-                shape = (Qt.CursorShape.SplitVCursor if guide[0] == "h"
-                         else Qt.CursorShape.SplitHCursor)
+                shape = self._guide_shape(guide)
             elif point is not None and (self._dragging or self._char_at(point, exact=True) >= 0):
                 shape = Qt.CursorShape.IBeamCursor
             else:
@@ -438,9 +394,7 @@ class PdfPageCanvas(QWidget):
             # Within a few pixels of a guide, the drag moves the guide. Only
             # then — anywhere else on the page this is still a text selection,
             # which is what the canvas is mostly for.
-            grabbed = self._guide_at(e.position().toPoint())
-            if grabbed is not None:
-                self._drag_guide = grabbed
+            if self._grab_guide(e.position().toPoint()):
                 self._update_cursor(e.position())
                 return
             idx = self._char_at(e.position())
@@ -460,13 +414,7 @@ class PdfPageCanvas(QWidget):
                 self._crop_end = self._clamp_to_sheet(e.position(), sheet)
                 self.update()
             return
-        if self._drag_guide is not None:
-            axis, index = self._drag_guide
-            point = e.position().toPoint()
-            store = self._guides_h if axis == "h" else self._guides_v
-            if 0 <= index < len(store):
-                store[index] = point.y() if axis == "h" else point.x()
-                self.update()
+        if self._move_guide(e.position().toPoint()):
             return
         self._update_cursor(e.position())
         if self._dragging:
@@ -492,12 +440,7 @@ class PdfPageCanvas(QWidget):
                     (chosen.bottom() - sheet.top()) / sheet.height())
             return
         if e.button() == Qt.MouseButton.LeftButton:
-            if self._drag_guide is not None:
-                axis, index = self._drag_guide
-                self._drag_guide = None
-                store = self._guides_h if axis == "h" else self._guides_v
-                if 0 <= index < len(store):
-                    self.guide_moved.emit(axis, index, float(store[index]))
+            if self._release_guide():
                 self._update_cursor(e.position())
                 return
             self._dragging = False

@@ -42,12 +42,13 @@ from tools.render.queue import _PageRenderTask, _PageSignals, _RegionRenderTask,
 from tools.render.region import cached_page_size_pt, covers, page_px_size, region_for_viewport, snap_scale
 from tools.viewer.canvas import PdfPageCanvas
 from tools.viewer.navigation import DocumentNavigation, physical_dpi
-from tools.viewer.rulers import RulerBar, RulerCorner
+from tools.viewer.rulers import GuideHost, RulerBar, RulerCorner
 from tools.viewer.scrollbar import SlimScrollBar
 from tools.viewer.tab_base import owning_tab
 from tools.viewer.text_editor import PageTextEditor
 from tools.viewer.viewport import (ScreenWatcher, anchored_scroll,
-                                   clamp_scroll, clamp_zoom, sheet_offset, wheel_step)
+                                   clamp_scroll, clamp_zoom, document_position,
+                                   sheet_offset, sync_document_track, wheel_step)
 from tools.preview_status import PreviewStatusBar
 from tools.theme import _TV, _register_themed
 
@@ -105,7 +106,7 @@ class _PageSourceCommand(QUndoCommand):
         AppState.get().status_message.emit(self._status)
 
 
-class SinglePageView(QWidget):
+class SinglePageView(GuideHost, QWidget):
     page_changed = pyqtSignal(int)
 
     def __init__(self, parent=None):
@@ -176,10 +177,6 @@ class SinglePageView(QWidget):
         self._render_signals.ready.connect(self._on_page_ready)
         # Pre-render (background warm-up) state
         self._prerender_tasks: list = []
-        # Guides, per page, in points from the sheet's top-left corner. Page
-        # coordinates rather than pixels so a guide 20 mm into the sheet stays
-        # 20 mm into the sheet through a zoom, a scroll and a page turn.
-        self._guides: dict = {}
         self._rulers_on = False
         # Both tools replace the page source. Undo them in their actual order.
         self._quick_crop_undo = QUndoStack(self)
@@ -275,11 +272,7 @@ class SinglePageView(QWidget):
         for w in (self._ruler_top, self._ruler_left, self._ruler_corner):
             w.setVisible(False)
 
-        for bar in (self._ruler_top, self._ruler_left):
-            bar.guide_previewed.connect(self._preview_guide)
-            bar.guide_dropped.connect(self._drop_guide)
-            bar.clear_requested.connect(self._clear_guides)
-        self._view.guide_moved.connect(self._guide_moved)
+        self._init_guide_host()
         self._view.repainted.connect(self._sync_rulers)
 
         layout.addLayout(main, 1)
@@ -704,61 +697,25 @@ class SinglePageView(QWidget):
         if sheet is None:
             self._ruler_top.set_scale(0, 0)
             self._ruler_left.set_scale(0, 0)
-            self._view.set_guides([], [])
+            self._show_guides(None)
             return
         ox, oy, px_per_pt = sheet
         px_per_mm = px_per_pt / self.MM_PER_PT
         self._ruler_top.set_scale(ox, px_per_mm)
         self._ruler_left.set_scale(oy, px_per_mm)
-        page = self._guides.get(self._current_page_key(), {"h": [], "v": []})
-        self._view.set_guides([oy + y * px_per_pt for y in page["h"]],
-                              [ox + x * px_per_pt for x in page["v"]])
+        self._show_guides(sheet)
 
-    def _preview_guide(self, axis, px_along_ruler):
-        """Dashed line following the drag out of a ruler."""
-        if not self._rulers_on:
-            return
-        self._view.set_guide_preview((axis, px_along_ruler))
+    def _guide_surface(self):
+        return self._view
 
-    def _drop_guide(self, axis, px_along_ruler):
-        """A guide was let go. Off the page it is discarded, which is also how
-        an unwanted one is thrown away: drag it back over its ruler."""
-        self._view.set_guide_preview(None)
-        sheet = self._sheet_on_screen()
-        if sheet is None:
-            return
-        ox, oy, px_per_pt = sheet
-        origin = oy if axis == "h" else ox
-        extent = (self._page_h_pt if axis == "h" else self._page_w_pt) * px_per_pt
-        if not (-1 <= px_along_ruler - origin <= extent + 1):
-            return          # let go outside the sheet: nothing to measure from
-        pt = (px_along_ruler - origin) / px_per_pt
-        page = self._guides.setdefault(self._current_page_key(),
-                                       {"h": [], "v": []})
-        page[axis].append(pt)
-        self._sync_rulers()
+    def _guide_key(self):
+        return self._current_page_key()
 
-    def _guide_moved(self, axis, index, px):
-        """A guide was dragged across the page — or off it, which removes it."""
-        sheet = self._sheet_on_screen()
-        page = self._guides.get(self._current_page_key())
-        if sheet is None or page is None or not (0 <= index < len(page[axis])):
-            return
-        ox, oy, px_per_pt = sheet
-        origin = oy if axis == "h" else ox
-        extent = (self._page_h_pt if axis == "h" else self._page_w_pt) * px_per_pt
-        if not (-1 <= px - origin <= extent + 1):
-            page[axis].pop(index)
-        else:
-            page[axis][index] = (px - origin) / px_per_pt
-        self._sync_rulers()
+    def _sheet_size(self):
+        return self._page_w_pt, self._page_h_pt
 
-    def _clear_guides(self, everywhere):
-        if everywhere:
-            self._guides.clear()
-        else:
-            self._guides.pop(self._current_page_key(), None)
-        self._sync_rulers()
+    def _rulers_shown(self):
+        return self._rulers_on
 
     def _place_scroll(self, page_px_w, page_px_h, avail_w, avail_h):
         """Clamp the scroll to the page, honouring a pending "start at bottom".
@@ -786,47 +743,12 @@ class SinglePageView(QWidget):
         return 1
 
     def _sync_scrollbars(self, max_sx, max_sy):
-        """The vertical bar covers the whole document, not just this page.
-
-        One screen per page when the sheet fits, so dragging the thumb
-        turns pages. A sheet taller than the window adds that extra
-        height, and the same thumb pans inside the page. The thumb is
-        left alone while the user is holding it — writing the value back
-        there pulls it out from under the pointer.
-        """
-        avail_h = max(1, int(self._view.height()))
-        slot = avail_h + int(max_sy)
-        self._v_slot = slot
-        n = self._page_count()
-        maximum = max(0, (n - 1) * slot + int(max_sy))
-        value = int(round(self._current * slot + self._scroll_y))
-        self._vbar.blockSignals(True)
-        self._vbar.setRange(0, maximum)
-        if max_sy <= 1:
-            self._vbar.setSingleStep(slot)
-            self._vbar.setPageStep(slot)
-        else:
-            self._vbar.setSingleStep(max(16, int(avail_h * 0.08)))
-            self._vbar.setPageStep(max(1, int(avail_h * 0.9)))
+        """The vertical bar covers the whole document, not just this page."""
+        self._v_slot = sync_document_track(
+            self._vbar, self._current, self._page_count(), self._view.height(),
+            max_sy, self._scroll_y)
         self._vbar.setVisible(True)
-        if not self._vbar.isSliderDown() and not self._vbar_matches(slot, max_sy):
-            self._vbar.setValue(max(0, min(value, maximum)))
-        self._vbar.blockSignals(False)
         self._set_bar(self._hbar, max_sx, self._scroll_x, self._view.width())
-
-    def _vbar_matches(self, slot, max_sy):
-        """True when the thumb already describes the page on screen.
-
-        A drag lands anywhere inside a fitted page's slot. Snapping the
-        thumb to the top of that slot is what made it jump off the cursor.
-        """
-        if slot <= 0:
-            return False
-        n = self._page_count()
-        cur = self._vbar.value()
-        page = min(n - 1, max(0, cur // slot))
-        offset = min(float(cur - page * slot), float(max_sy))
-        return page == self._current and abs(offset - self._scroll_y) < 1.0
 
     def _set_bar(self, bar, maximum, value, page):
         bar.blockSignals(True)
@@ -843,9 +765,8 @@ class SinglePageView(QWidget):
         n = self._page_count()
         if slot <= 0 or n <= 0:
             return
-        page = min(n - 1, max(0, int(value) // slot))
         max_sy = float(max(0, slot - avail_h))
-        offset = min(float(int(value) - page * slot), max_sy)
+        page, offset = document_position(value, slot, n, avail_h)
         if page != self._current:
             if self.has_unapplied_text():
                 self._sync_scrollbars(self._hbar.maximum(), max_sy)

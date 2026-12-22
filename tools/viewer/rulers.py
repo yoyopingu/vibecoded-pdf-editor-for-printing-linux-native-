@@ -18,8 +18,11 @@ Millimetres, because this is a print shop: every paper size, margin and bleed
 in the rest of the application is in millimetres and a ruler that disagreed
 with them would be one more conversion to do in your head.
 
+The page view and the output-sheet previews share all of this: GuideSurface for
+the widget the lines are drawn on, GuideHost for the view that owns them.
+
 The guides themselves are kept by the view in page coordinates, not in pixels
-— see SinglePageView._guides. A guide 20 mm into the sheet stays 20 mm into
+— see GuideHost. A guide 20 mm into the sheet stays 20 mm into
 the sheet through a zoom, a scroll and a page turn, which is the whole point of
 setting one.
 """
@@ -40,6 +43,165 @@ GUIDE_COLOUR = QColor(0, 170, 230)
 TICK_MAJOR     = 8
 TICK_MINOR     = 4
 LABEL_BASELINE = 10           # px from the outer edge
+
+
+class GuideSurface:
+    """Mixin for the widget under the rulers: draws the guides and lets one be
+    dragged. The class using it declares `guide_moved = pyqtSignal(str, int, float)`.
+    """
+
+    GUIDE_GRAB_PX = 4          # how near the pointer counts as "on the guide"
+
+    def _init_guides(self):
+        # Guides, in this widget's pixels. The view owns them in page
+        # coordinates and hands down where they land on screen.
+        self._guides_h   = []     # y positions
+        self._guides_v   = []     # x positions
+        self._preview    = None   # ("h"|"v", px) while one is being dragged out
+        self._drag_guide = None   # ("h"|"v", index) while one is being moved
+
+    def set_guides(self, horizontal, vertical):
+        """Where the guides sit in widget pixels, from the view."""
+        if horizontal != self._guides_h or vertical != self._guides_v:
+            self._guides_h = list(horizontal)
+            self._guides_v = list(vertical)
+            self._guides_changed()
+
+    def _guides_changed(self):
+        self.update()
+
+    def set_guide_preview(self, preview):
+        """("h"|"v", px) while one is being dragged out of a ruler, or None."""
+        if preview != self._preview:
+            self._preview = preview
+            self.update()
+
+    def _guide_at(self, point):
+        """The guide under `point` as ("h"|"v", index), or None."""
+        for i, y in enumerate(self._guides_h):
+            if abs(point.y() - y) <= self.GUIDE_GRAB_PX:
+                return ("h", i)
+        for i, x in enumerate(self._guides_v):
+            if abs(point.x() - x) <= self.GUIDE_GRAB_PX:
+                return ("v", i)
+        return None
+
+    def _guide_shape(self, guide):
+        return (Qt.CursorShape.SplitVCursor if guide[0] == "h"
+                else Qt.CursorShape.SplitHCursor)
+
+    def _grab_guide(self, point):
+        self._drag_guide = self._guide_at(point)
+        return self._drag_guide is not None
+
+    def _move_guide(self, point):
+        if self._drag_guide is None:
+            return False
+        axis, index = self._drag_guide
+        store = self._guides_h if axis == "h" else self._guides_v
+        if 0 <= index < len(store):
+            store[index] = point.y() if axis == "h" else point.x()
+            self.update()
+        return True
+
+    def _release_guide(self):
+        if self._drag_guide is None:
+            return False
+        axis, index = self._drag_guide
+        self._drag_guide = None
+        store = self._guides_h if axis == "h" else self._guides_v
+        if 0 <= index < len(store):
+            self.guide_moved.emit(axis, index, float(store[index]))
+        return True
+
+    def _paint_guides(self, p):
+        p.setPen(QPen(GUIDE_COLOUR, 1))
+        for y in self._guides_h:
+            p.drawLine(0, int(y), self.width(), int(y))
+        for x in self._guides_v:
+            p.drawLine(int(x), 0, int(x), self.height())
+        if self._preview is not None:
+            axis, pos = self._preview
+            p.setPen(QPen(GUIDE_COLOUR, 1, Qt.PenStyle.DashLine))
+            if axis == "h":
+                p.drawLine(0, int(pos), self.width(), int(pos))
+            else:
+                p.drawLine(int(pos), 0, int(pos), self.height())
+
+
+class GuideHost:
+    """Mixin for a view with rulers: keeps the guides in points from the sheet's
+    top-left corner, so they stay put through a zoom and a scroll.
+
+    The view provides _guide_surface(), _guide_key() (what a set of guides
+    belongs to), _sheet_on_screen() -> (left_px, top_px, px_per_pt) or None,
+    _sheet_size() in points and _rulers_shown().
+    """
+
+    def _init_guide_host(self):
+        self._guides: dict = {}
+        for bar in (self._ruler_top, self._ruler_left):
+            bar.guide_previewed.connect(self._preview_guide)
+            bar.guide_dropped.connect(self._drop_guide)
+            bar.clear_requested.connect(self._clear_guides)
+        self._guide_surface().guide_moved.connect(self._guide_moved)
+
+    def _show_guides(self, sheet):
+        if sheet is None:
+            self._guide_surface().set_guides([], [])
+            return
+        ox, oy, px_per_pt = sheet
+        page = self._guides.get(self._guide_key(), {"h": [], "v": []})
+        self._guide_surface().set_guides([oy + y * px_per_pt for y in page["h"]],
+                                         [ox + x * px_per_pt for x in page["v"]])
+
+    def _preview_guide(self, axis, px_along_ruler):
+        """Dashed line following the drag out of a ruler."""
+        if self._rulers_shown():
+            self._guide_surface().set_guide_preview((axis, px_along_ruler))
+
+    def _on_sheet(self, axis, px, sheet):
+        """`px` in points from the sheet's edge, or None when it is off it."""
+        ox, oy, px_per_pt = sheet
+        origin = oy if axis == "h" else ox
+        width, height = self._sheet_size()
+        extent = (height if axis == "h" else width) * px_per_pt
+        if not (-1 <= px - origin <= extent + 1):
+            return None
+        return (px - origin) / px_per_pt
+
+    def _drop_guide(self, axis, px_along_ruler):
+        """A guide was let go. Off the page it is discarded, which is also how
+        an unwanted one is thrown away: drag it back over its ruler."""
+        self._guide_surface().set_guide_preview(None)
+        sheet = self._sheet_on_screen()
+        if sheet is None:
+            return
+        pt = self._on_sheet(axis, px_along_ruler, sheet)
+        if pt is None:
+            return          # let go outside the sheet: nothing to measure from
+        self._guides.setdefault(self._guide_key(), {"h": [], "v": []})[axis].append(pt)
+        self._sync_rulers()
+
+    def _guide_moved(self, axis, index, px):
+        """A guide was dragged across the page — or off it, which removes it."""
+        sheet = self._sheet_on_screen()
+        page = self._guides.get(self._guide_key())
+        if sheet is None or page is None or not (0 <= index < len(page[axis])):
+            return
+        pt = self._on_sheet(axis, px, sheet)
+        if pt is None:
+            page[axis].pop(index)
+        else:
+            page[axis][index] = pt
+        self._sync_rulers()
+
+    def _clear_guides(self, everywhere):
+        if everywhere:
+            self._guides.clear()
+        else:
+            self._guides.pop(self._guide_key(), None)
+        self._sync_rulers()
 
 
 class RulerCorner(QWidget):
@@ -84,6 +246,7 @@ class RulerBar(QWidget):
         self._px_per_mm  = 0.0    # 0 = nothing measured yet, draw an empty bar
         self._cursor_px  = None   # follows the pointer over the page
         self._dragging   = False
+        self.per_page    = True   # guides belong to a page, not the document
         if horizontal:
             self.setFixedHeight(RULER_THICKNESS)
             self.setCursor(Qt.CursorShape.SplitVCursor)
@@ -228,9 +391,12 @@ class RulerBar(QWidget):
 
     def contextMenuEvent(self, e):
         menu = QMenu(self)
-        here = menu.addAction(tr("Hilfslinien dieser Seite entfernen"))
+        here = (menu.addAction(tr("Hilfslinien dieser Seite entfernen"))
+                if self.per_page else None)
         everywhere = menu.addAction(tr("Alle Hilfslinien entfernen"))
         chosen = menu.exec(e.globalPos())
+        if chosen is None:
+            return
         if chosen is here:
             self.clear_requested.emit(False)
         elif chosen is everywhere:

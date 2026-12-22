@@ -16,9 +16,10 @@ from tools.render.images import MAX_RENDER_PX, _SCALE_EPS
 from tools.render.queue import _WindowRenderTask, _WindowSignals, _render_queue
 from tools.render.region import covers, region_for_viewport
 from tools.viewer.navigation import DocumentNavigation, physical_dpi
-from tools.viewer.rulers import RulerBar, RulerCorner
+from tools.viewer.rulers import GuideHost, GuideSurface, RulerBar, RulerCorner
 from tools.viewer.viewport import (ScreenWatcher, anchored_scroll, clamp_scroll,
-                                   clamp_zoom, sheet_offset, wheel_step)
+                                   clamp_zoom, document_position, sheet_offset,
+                                   sync_document_track, wheel_step)
 
 
 MM_TO_PT = 2.8346456693
@@ -89,7 +90,8 @@ def row(label_text: str, widget, stretch=1, label_w: int = LABEL_W) -> QHBoxLayo
 # SHARED PREVIEW PANE
 # ══════════════════════════════════════════════════════════════════════════════
 class PreviewPageBar(SlimScrollBar):
-    """The document track with a tool-specific accessible page/sheet name."""
+    """The page or sheet a panel is showing, with a tool-specific accessible
+    name. Not shown itself: the pane folds it into its one document track."""
 
     def __init__(self, label, parent=None):
         super().__init__(Qt.Orientation.Vertical, parent)
@@ -98,13 +100,16 @@ class PreviewPageBar(SlimScrollBar):
         self.setAccessibleName(tr(label))
 
 
-class _SheetLabel(QLabel):
+class _SheetLabel(GuideSurface, QLabel):
     """A QLabel that shows its pixmap where the pane has scrolled the sheet to,
     rather than centred and clipped."""
+
+    guide_moved = pyqtSignal(str, int, float)
 
     def __init__(self, pane):
         super().__init__()
         self._pane = pane
+        self._init_guides()
 
     def paintEvent(self, event):
         pixmap = self.pixmap()
@@ -113,10 +118,31 @@ class _SheetLabel(QLabel):
             return
         painter = QPainter(self)
         painter.drawPixmap(*self._pane.pixmap_position(), pixmap)
+        self._paint_guides(painter)
         painter.end()
 
+    def mousePressEvent(self, event):
+        if not (event.button() == Qt.MouseButton.LeftButton
+                and self._grab_guide(event.position().toPoint())):
+            super().mousePressEvent(event)
 
-class PreviewPane(QWidget):
+    def mouseMoveEvent(self, event):
+        point = event.position().toPoint()
+        if self._move_guide(point):
+            return
+        guide = self._guide_at(point)
+        if guide is None:
+            self.unsetCursor()
+        else:
+            self.setCursor(self._guide_shape(guide))
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if not (event.button() == Qt.MouseButton.LeftButton and self._release_guide()):
+            super().mouseReleaseEvent(event)
+
+
+class PreviewPane(GuideHost, QWidget):
     """Reusable preview area shared by tools that show a rendered PDF page
     (Crop, N-Up, …). Owns the preview label, the zoom controls + state, the
     Ctrl+wheel zoom and panning, and the refresh wiring (page change / new PDF / on show /
@@ -179,12 +205,15 @@ class PreviewPane(QWidget):
         # Laid over the sheet: a bar that took layout space would change the fit
         # it appeared because of.
         self._hbar = SlimScrollBar(Qt.Orientation.Horizontal, self.label)
-        self._vbar = SlimScrollBar(Qt.Orientation.Vertical, self.label)
-        for bar in (self._hbar, self._vbar):
-            bar.setCursor(Qt.CursorShape.ArrowCursor)
-            bar.hide()
+        self._hbar.setCursor(Qt.CursorShape.ArrowCursor)
+        self._hbar.hide()
         self._hbar.valueChanged.connect(lambda x: self._set_scroll(x, self._scroll_y))
-        self._vbar.valueChanged.connect(lambda y: self._set_scroll(self._scroll_x, y))
+        # The viewer's vertical track: every page, and the height of each.
+        self._vbar = SlimScrollBar(Qt.Orientation.Vertical)
+        self._vbar.setRange(0, 0)
+        self._vbar.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._v_slot = 1
+        self._vbar.valueChanged.connect(self._on_track)
         self._page_row = QHBoxLayout()
         self._page_row.setContentsMargins(0, 0, 0, 0)
         self._page_row.setSpacing(0)
@@ -201,8 +230,10 @@ class PreviewPane(QWidget):
             grid.addWidget(self._ruler_top, 0, 1)
             grid.addWidget(self._ruler_left, 1, 0)
             grid.addWidget(self.label, 1, 1)
-            for ruler in (self._ruler_corner, self._ruler_top, self._ruler_left):
-                ruler.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._ruler_corner.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            # One set of guides for the whole document, so no "this page" entry.
+            self._ruler_top.per_page = self._ruler_left.per_page = False
+            self._init_guide_host()
             self.navigation.rulers.setToolTip(tr("Lineale"))
             self.navigation.rulers.setAccessibleName(tr("Lineale"))
             self.navigation.rulers.toggled.connect(self._set_rulers_visible)
@@ -219,6 +250,7 @@ class PreviewPane(QWidget):
         self.navigation.zoom_in.clicked.connect(lambda: self._set_zoom(self.zoom * 1.25))
         self.navigation.actual.clicked.connect(self.zoom_actual_size)
         self._page_bar = None
+        self._page_row.addWidget(self._vbar)
         self._page_row.addWidget(self.navigation)
         outer.addLayout(self._page_row, 1)
 
@@ -233,10 +265,11 @@ class PreviewPane(QWidget):
         QTimer.singleShot(400, self.refresh)
 
     def add_navigation(self, bar, status=None):
-        """Attach the same scroll track and navigation column as the viewer."""
+        """Drive the document track and navigation column from `bar`."""
         self._page_bar = bar
         self.navigation.page.setAccessibleName(bar.accessibleName())
-        self._page_row.insertWidget(1, bar)
+        bar.setParent(self)
+        bar.hide()
         bar.valueChanged.connect(self._sync_navigation)
         self._sync_navigation()
         if status is not None:
@@ -246,11 +279,12 @@ class PreviewPane(QWidget):
         if self._page_bar is not None:
             total = self._page_bar.property("page_total") or 0
             self.navigation.set_document(self._page_bar.value() + 1 if total else 0, total)
+            self._sync_track()
 
     def set_page_total(self, total):
         if self._page_bar is not None:
             self._page_bar.setProperty("page_total", total)
-            self.navigation.set_document(self._page_bar.value() + 1 if total else 0, total)
+            self._sync_navigation()
 
     def _move_page(self, direction):
         if self._page_bar is not None:
@@ -394,22 +428,39 @@ class PreviewPane(QWidget):
         return x + self._pm_rect.x(), y + self._pm_rect.y()
 
     def _sync_scrollbars(self):
-        width, height = self._sheet_px or (0, 0)
+        width = self._sheet_px[0] if self._sheet_px is not None else 0
         view_w, view_h = self.label.width(), self.label.height()
-        max_x, max_y = max(0, width - view_w), max(0, height - view_h)
-        for bar, maximum, value, page in ((self._hbar, max_x, self._scroll_x, view_w),
-                                          (self._vbar, max_y, self._scroll_y, view_h)):
-            with QSignalBlocker(bar):
-                bar.setRange(0, int(maximum))
-                bar.setPageStep(max(1, int(page * 0.9)))
-                bar.setSingleStep(max(16, int(page * 0.08)))
-                bar.setValue(int(round(value)))
-            bar.setVisible(maximum > 1)
-        thickness = self._vbar.width()
-        self._hbar.setGeometry(0, view_h - thickness,
-                               view_w - (thickness if max_y > 1 else 0), thickness)
-        self._vbar.setGeometry(view_w - thickness, 0, thickness,
-                               view_h - (thickness if max_x > 1 else 0))
+        maximum = max(0, width - view_w)
+        with QSignalBlocker(self._hbar):
+            self._hbar.setRange(0, int(maximum))
+            self._hbar.setPageStep(max(1, int(view_w * 0.9)))
+            self._hbar.setSingleStep(max(16, int(view_w * 0.08)))
+            self._hbar.setValue(int(round(self._scroll_x)))
+        self._hbar.setVisible(maximum > 1)
+        self._hbar.setGeometry(0, view_h - self._hbar.height(), view_w, self._hbar.height())
+        self._sync_track()
+
+    def _pages(self):
+        return (self._page_bar.property("page_total") or 0) if self._page_bar else 0
+
+    def _sync_track(self):
+        height = self._sheet_px[1] if self._sheet_px is not None else 0
+        page = self._page_bar.value() if self._page_bar is not None else 0
+        self._v_slot = sync_document_track(
+            self._vbar, page, max(1, self._pages()), self.label.height(),
+            height - self.label.height(), self._scroll_y)
+        if self._page_bar is not None:
+            self._vbar.setAccessibleName(self._page_bar.accessibleName())
+
+    def _on_track(self, value):
+        pages = max(1, self._pages())
+        page, offset = document_position(value, self._v_slot, pages, self.label.height())
+        if self._page_bar is not None and page != self._page_bar.value():
+            self._shown_page = page      # keeps begin_sheet from going to its top
+            self._scroll_x, self._scroll_y = 0.0, offset
+            self._page_bar.setValue(page)
+        elif abs(self._scroll_y - offset) >= 0.5:
+            self._set_scroll(self._scroll_x, offset)
 
     def _set_scroll(self, x, y):
         if self._sheet_px is None:
@@ -423,7 +474,7 @@ class PreviewPane(QWidget):
             return
         self.label.update()
         self._sync_scrollbars()
-        self._sync_rulers(self.label.pixmap())
+        self._sync_rulers()
 
     def refresh(self):
         if not self._render_fn or self._rendering:
@@ -456,7 +507,7 @@ class PreviewPane(QWidget):
             self.label.setText(message)
             self.info.setText(message)
             self._sync_scrollbars()
-            self._sync_rulers(None)
+            self._sync_rulers()
             return
         finally:
             self._rendering = False
@@ -469,27 +520,48 @@ class PreviewPane(QWidget):
         self._drop_details(keep=self._used_details)
         self.label.update()
         self._sync_scrollbars()
-        self._sync_rulers(pm)
+        self._sync_rulers()
 
     def _set_rulers_visible(self, visible):
         for ruler in (self._ruler_corner, self._ruler_top, self._ruler_left):
             ruler.setVisible(visible)
         self.refresh()
 
-    def _sync_rulers(self, pixmap):
+    def _sync_rulers(self):
         if self.navigation.rulers.isHidden():
             return
-        if pixmap is None or self.sheet_size_pt is None:
+        sheet = self._sheet_on_screen()
+        if sheet is None:
             self._ruler_top.set_scale(0, 0)
             self._ruler_left.set_scale(0, 0)
-            return
-        # Measure the drawn sheet dimensions, including any N-Up stock and added
-        # margins; the pixmap may hold only a window of a deeply zoomed sheet.
+        else:
+            x, y, px_per_pt = sheet
+            self._ruler_top.set_scale(x, px_per_pt * MM_TO_PT)
+            self._ruler_left.set_scale(y, px_per_pt * MM_TO_PT)
+        self._show_guides(sheet)
+
+    def _sheet_on_screen(self):
+        """Measured on the drawn sheet, including any N-Up stock and added
+        margins; the pixmap may hold only a window of a deeply zoomed one."""
+        pixmap = self.label.pixmap()
+        if pixmap.isNull() or self.sheet_size_pt is None:
+            return None
         width, height = self._sheet_px or (pixmap.width(), pixmap.height())
-        x, y = self._sheet_origin(width, height)
-        width_pt, height_pt = self.sheet_size_pt
-        self._ruler_top.set_scale(x, width * MM_TO_PT / width_pt)
-        self._ruler_left.set_scale(y, height * MM_TO_PT / height_pt)
+        return (*self._sheet_origin(width, height), width / self.sheet_size_pt[0])
+
+    def _guide_surface(self):
+        return self.label
+
+    def _guide_key(self):
+        # Per document rather than per page: a line set on one sheet is there to
+        # compare the others against.
+        return AppState.get().current_pdf
+
+    def _sheet_size(self):
+        return self.sheet_size_pt
+
+    def _rulers_shown(self):
+        return not self._ruler_top.isHidden()
 
     def showEvent(self, event):
         super().showEvent(event)
