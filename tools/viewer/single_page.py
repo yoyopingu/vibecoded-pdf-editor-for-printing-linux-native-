@@ -21,7 +21,7 @@ import math
 import os
 import weakref
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-                             QApplication, QCheckBox, QDialog, QLabel,
+                             QApplication, QCheckBox, QDialog, QInputDialog, QLabel,
                              QPushButton, QSizePolicy)
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QRect, QEvent
 from PyQt6.QtGui import QPixmap, QUndoCommand, QUndoStack
@@ -34,6 +34,7 @@ from tools.app_state import AppState
 from tools.jobs import submit
 from tools.pagebox import crop_page_file, read_display_boxes
 from tools.page_numbering import number_label
+from tools.pdf_text import keep_edited_page, run_text_edit
 from tools.render.caches import _FullPageCache, _ThumbnailCache, _revision
 from tools.render.images import MAX_RENDER_PX, _SCALE_EPS, _good_enough
 from tools.render.queue import _PageRenderTask, _PageSignals, _RegionRenderTask, _RegionSignals, prerender_enabled, _render_queue, _target_scale
@@ -79,16 +80,19 @@ class _QuickCropDialog(QDialog):
         layout.addLayout(buttons)
 
 
-class _QuickCropCommand(QUndoCommand):
-    def __init__(self, view, model, before, after):
-        super().__init__(tr("Grob zuschneiden"))
+class _PageSourceCommand(QUndoCommand):
+    def __init__(self, view, model, before, after, label, status):
+        super().__init__(label)
         self._view = weakref.ref(view)
         self._model = model
         self._before = before
         self._after = after
+        self._status = status
 
     def _apply(self, mapping):
         for uid, value in mapping.items():
+            if uid not in self._model.src:
+                continue
             if value is None:
                 self._model.foreign_src.pop(uid, None)
             else:
@@ -102,8 +106,7 @@ class _QuickCropCommand(QUndoCommand):
 
     def redo(self):
         self._apply(self._after)
-        if any(value is not None for value in self._after.values()):
-            AppState.get().status_message.emit(tr("Seite grob zugeschnitten."))
+        AppState.get().status_message.emit(self._status)
 
 
 class SinglePageView(QWidget):
@@ -183,7 +186,10 @@ class SinglePageView(QWidget):
         # 20 mm into the sheet through a zoom, a scroll and a page turn.
         self._guides: dict = {}
         self._rulers_on = False
+        # Both tools replace the page source. Undo them in their actual order.
         self._quick_crop_undo = QUndoStack(self)
+        self._text_job = None
+        self._text_generation = 0
         self._setup()
         AppState.get().page_boxes_changed.connect(self._set_page_boxes_visible)
         _register_themed(self)
@@ -237,8 +243,11 @@ class SinglePageView(QWidget):
         page_wrap.setRowStretch(0, 1)
         page_wrap.setColumnStretch(0, 1)
         main.addLayout(page_wrap, 1)
-        self._navigation = DocumentNavigation()
+        self._navigation = DocumentNavigation(text_edit=True)
         main.addWidget(self._navigation)
+        self._pen_btn = self._navigation.pen
+        self._pen_btn.toggled.connect(self._set_text_edit_mode)
+        self._view.text_edit_clicked.connect(self._pick_text)
         self._crop_btn = self._navigation.crop
         self._crop_btn.toggled.connect(self._set_quick_crop_mode)
         self._view.crop_selected.connect(self._apply_quick_crop)
@@ -279,6 +288,10 @@ class SinglePageView(QWidget):
         self._number_status.setMinimumWidth(1)
         self._number_status.setMaximumWidth(240)
         self._number_status.hide()
+        self._text_status = self._info_bar.add_label()
+        self._text_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._info_bar.row.setStretchFactor(self._text_status, 1)
+        self._text_status.hide()
 
         layout.addWidget(self._info_bar)
 
@@ -618,7 +631,8 @@ class SinglePageView(QWidget):
                 and self._page_w_pt > 0 and self._page_h_pt > 0):
             if (rot % 180) != (self._dims_rot % 180):
                 self._page_w_pt, self._page_h_pt = self._page_h_pt, self._page_w_pt
-                self._leave_region_mode()   # measured against the old shape
+            if rot != self._dims_rot:
+                self._leave_region_mode()   # these pixels use the old turn
         elif self._dims_key != key or self._page_w_pt <= 0 or self._page_h_pt <= 0:
             # A different page: whatever window is rendered belongs to the old
             # one, and blitting it here would show the wrong page at the right
@@ -1095,7 +1109,7 @@ class SinglePageView(QWidget):
 
     def load(self, pdf_path, model):
         self._clear_page_boxes()
-        self._quick_crop_undo.clear()
+        self.reset_page_edits()
         # Cancel any in-flight pre-render tasks from previous file
         for t in self._prerender_tasks:
             t.cancel()
@@ -1136,6 +1150,7 @@ class SinglePageView(QWidget):
     def stop_background_work(self):
         """Cancel every render this view has outstanding and stop it asking for
         more. Called when the tab closes; safe to call twice."""
+        self.cancel_text_edit()
         self._unwatch_screen()
         self._clear_page_boxes()
         for timer in (self._zoom_timer, self._size_retry_timer,
@@ -1667,6 +1682,7 @@ class SinglePageView(QWidget):
     def _set_quick_crop_mode(self, checked):
         self._view.set_crop_mode(checked)
         if checked:
+            self.cancel_text_edit()
             self._view.setFocus()
 
     def _cancel_quick_crop(self):
@@ -1710,9 +1726,121 @@ class SinglePageView(QWidget):
             AppState.get().status_message.emit(
                 tr("Zuschneiden fehlgeschlagen: {p0}").format(p0=exc))
             return
-        self._quick_crop_undo.push(_QuickCropCommand(self, self.model, before, after))
+        self._quick_crop_undo.push(_PageSourceCommand(
+            self, self.model, before, after, tr("Grob zuschneiden"),
+            tr("Seite grob zugeschnitten.")))
+
+    def _set_text_edit_mode(self, checked):
+        self._view.set_text_edit_mode(checked)
+        if checked:
+            self._cancel_quick_crop()
+            self._view.setFocus()
+            self._show_text_status(tr("Text auf der Seite anklicken."))
+        else:
+            self._text_status.hide()
+            self._text_generation += 1
+            if self._text_job is not None:
+                self._text_job.cancel()
+                self._text_job = None
+
+    def _show_text_status(self, message):
+        self._text_status.setText(message)
+        self._text_status.setToolTip(message)
+        self._text_status.show()
+
+    def cancel_text_edit(self):
+        checked = self._pen_btn.isChecked()
+        if checked:
+            self._pen_btn.setChecked(False)
+        return checked
+
+    def reset_page_edits(self):
+        self.cancel_text_edit()
+        # Once saving rebases the model, its old source mappings no longer
+        # identify the pages they did when the undo commands were recorded.
+        self._quick_crop_undo.clear()
+
+    def _pick_text(self, x, y):
+        source = self._current_page_key()
+        if self._text_job is not None or source is None:
+            return
+        # A page opened at deep zoom can go straight to a viewport render
+        # and never acquire the full-page bitmap used for stand-ins.
+        region_current = (self._region_img is not None and not self._showing_provisional
+                          and source == (*self._dims_key, self._dims_rot))
+        if not region_current and not self._stand_in_is_current():
+            return
+        uid = self.model.order[self._current]
+        self._run_text_edit(uid, source, (x, y))
+
+    def _run_text_edit(self, uid, source, point, replacement=None, expected=None):
+        model = self.model
+        generation = self._text_generation
+        revision = _revision(source[0])
+
+        def current():
+            return (not sip.isdeleted(self) and self._text_generation == generation
+                    and self.isVisible() and self.model is model
+                    and 0 <= self._current < len(model.order)
+                    and model.order[self._current] == uid
+                    and self._current_page_key() == source
+                    and _revision(source[0]) == revision)
+
+        def finish():
+            if not sip.isdeleted(self) and self._text_job is job:
+                self._text_job = None
+
+        def failed(_exc):
+            if current():
+                self._show_text_status(tr("Textbearbeitung fehlgeschlagen."))
+
+        def done(result):
+            if not current():
+                return
+            status = result["status"]
+            if status == "found":
+                if QApplication.activeModalWidget() is not None:
+                    self._show_text_status(tr("Text auf der Seite anklicken."))
+                    return
+                # The modal input runs its own event loop. Check the source
+                # again before submitting the write, just as on its completion.
+                self._text_job = None
+                old = result["text"]
+                value, accepted = QInputDialog.getText(
+                    self, tr("Text bearbeiten"), tr("Neuer Text (leer zum Löschen)"), text=old)
+                if accepted and value != old and current():
+                    self._run_text_edit(uid, source, point, value, old)
+                elif current():
+                    self._show_text_status(tr("Text auf der Seite anklicken."))
+                return
+            if status == "edited":
+                try:
+                    path = keep_edited_page(result["pending"])
+                except OSError as exc:
+                    failed(exc)
+                    return
+                self._quick_crop_undo.push(_PageSourceCommand(
+                    self, model, {uid: model.foreign_src.get(uid)}, {uid: (path, 0)},
+                    tr("Text bearbeiten"), tr("Text geändert. Mit Strg+S speichern.")))
+                self._show_text_status(tr("Text geändert. Mit Strg+S speichern."))
+                return
+            message = {
+                "no-text": tr("Hier wurde kein Text gefunden."),
+                "unsupported": tr("Dieser PDF-Text kann nicht sicher ersetzt werden."),
+                "characters": tr("Dieser Text enthält nicht unterstützte Zeichen."),
+                "too-long": tr("Der Ersatztext passt nicht in den verfügbaren Platz."),
+                "missing": tr("Für die Textbearbeitung fehlt PyMuPDF."),
+            }[status]
+            self._show_text_status(message)
+
+        self._show_text_status(tr("PDF-Text wird verarbeitet …"))
+        job = submit(lambda task: run_text_edit(task, source, point, replacement, expected),
+                     owner=owning_tab(self) or self, name="edit-pdf-text",
+                     on_done=done, on_error=failed, on_finished=finish)
+        self._text_job = job
 
     def next_page(self):
+        self.cancel_text_edit()
         self._cancel_quick_crop()
         if self.model and self._current < len(self.model.order) - 1:
             self._current += 1
@@ -1724,6 +1852,7 @@ class SinglePageView(QWidget):
             self._render()
 
     def prev_page(self, start_at_bottom=False):
+        self.cancel_text_edit()
         self._cancel_quick_crop()
         if self._current > 0:
             self._current -= 1
@@ -1737,6 +1866,7 @@ class SinglePageView(QWidget):
             self._render()
 
     def go_to(self, page_1based):
+        self.cancel_text_edit()
         self._cancel_quick_crop()
         self._current = max(0, min(self._page_count() - 1, page_1based - 1))
         self._scroll_x  = 0.0
@@ -1747,6 +1877,9 @@ class SinglePageView(QWidget):
         self._render()
 
     def eventFilter(self, obj, event):
+        if (obj is self._view and event.type() == QEvent.Type.KeyPress
+                and event.key() == Qt.Key.Key_Escape and self.cancel_text_edit()):
+            return True
         if (obj is self._view and event.type() == QEvent.Type.KeyPress
                 and event.key() == Qt.Key.Key_Escape
                 and self._crop_btn.isChecked()):
@@ -1775,7 +1908,7 @@ class SinglePageView(QWidget):
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
 
         if ctrl:
-            # ── Quick-crop undo (Ctrl+Z / Ctrl+Y) ───────────────────────────
+            # ── Page-edit undo (Ctrl+Z / Ctrl+Y) ────────────────────────────
             if k == Qt.Key.Key_Z and not shift:
                 if self._quick_crop_undo.canUndo():
                     self._quick_crop_undo.undo()
@@ -1832,7 +1965,6 @@ class SinglePageView(QWidget):
         """Ctrl+G / Ctrl+Shift+N: Go-to-page input (like Acrobat)."""
         if not self.model:
             return
-        from PyQt6.QtWidgets import QInputDialog
         n = len(self.model.order)
         page, ok = QInputDialog.getInt(
             self, tr("Gehe zu Seite"), tr('Seite (1 – {p0}):').format(p0=n),

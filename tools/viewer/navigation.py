@@ -114,6 +114,11 @@ class NavigationButton(QToolButton):
             p.drawRoundedRect(QRectF(-8, -5, 16, 10), 1, 1)
             for x in (-4, 0, 4):
                 p.drawLine(QPointF(x, -5), QPointF(x, 0 if x == 0 else -2))
+        elif glyph == "pen":
+            p.drawPolygon(QPolygonF([QPointF(-7, 7), QPointF(-6, 2),
+                                     QPointF(3, -7), QPointF(7, -3),
+                                     QPointF(-2, 6)]))
+            p.drawLine(QPointF(1, -5), QPointF(5, -1))
         elif glyph == "crop":
             # Two overlapping right-angle crop marks.
             p.drawLine(QPointF(-6, 2), QPointF(-6, -6))
@@ -131,7 +136,7 @@ class NavigationButton(QToolButton):
 
 
 class DocumentNavigation(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, text_edit=False):
         super().__init__(parent)
         self.setObjectName("documentNavigation")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -139,6 +144,10 @@ class DocumentNavigation(QWidget):
         layout.setContentsMargins(5, 10, 5, 10)
         layout.setSpacing(3)
 
+        self.pen = NavigationButton("pen", tr("Text bearbeiten")) if text_edit else None
+        if self.pen is not None:
+            self.pen.setCheckable(True)
+            layout.addWidget(self.pen, 0, Qt.AlignmentFlag.AlignHCenter)
         self.rulers = NavigationButton("ruler", tr("Lineale und Hilfslinien"))
         self.rulers.setCheckable(True)
         layout.addWidget(self.rulers, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -179,6 +188,8 @@ class DocumentNavigation(QWidget):
         self.page.setEnabled(total > 0)
         for widget in (self.zoom_in, self.zoom_out, self.actual, self.rulers, self.crop):
             widget.setEnabled(total > 0)
+        if self.pen is not None:
+            self.pen.setEnabled(total > 0)
         # Large manuals still need a readable page count; a fixed two-digit
         # field clips both the current page and the total once they reach 1000.
         width = max(34, self.page.fontMetrics().horizontalAdvance(str(total)) + 14)

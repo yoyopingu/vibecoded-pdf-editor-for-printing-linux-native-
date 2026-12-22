@@ -169,6 +169,8 @@ class _ViewerKeyFilter(QObject):
 
         if k == Qt.Key.Key_Escape:
             tab = self._vp._current()
+            if tab is not None and tab.single.cancel_text_edit():
+                return True
             if tab is not None and tab.single._crop_btn.isChecked():
                 tab.single._cancel_quick_crop()
                 return True
@@ -336,12 +338,6 @@ class PageViewerPanel(QWidget):
         tbl.addSpacing(12)
         tbl.addWidget(self._viewer_info, 1)
 
-        self._edit_text_btn = QPushButton("✎")
-        self._edit_text_btn.setObjectName("workspacePencil")
-        self._edit_text_btn.setAccessibleName(tr("Text bearbeiten"))
-        self._edit_text_btn.setToolTip(tr("Text bearbeiten (noch nicht verfügbar)"))
-        self._edit_text_btn.setEnabled(False)
-        tbl.addWidget(self._edit_text_btn)
 
         self._print_btn = QPushButton(tr("Drucken"))
         self._print_btn.setObjectName("workspacePrint")
@@ -1039,6 +1035,7 @@ class PageViewerPanel(QWidget):
         Re-pathing alone made a reordered or rotated document show the wrong
         pages after Save As."""
         model = tab.model
+        tab.single.reset_page_edits()
         tab.pdf_path        = path
         tab.single.pdf_path = path
         model.src         = {uid: i for i, uid in enumerate(model.order)}
@@ -1070,6 +1067,7 @@ class PageViewerPanel(QWidget):
         for i in range(self.tabs.count()):
             tab = self.tabs.widget(i)
             if isinstance(tab, PdfTab) and tab is not active_widget:
+                tab.single.cancel_text_edit()
                 for t in list(tab.single._prerender_tasks):
                     t.cancel()
                 tab.single._prerender_tasks.clear()

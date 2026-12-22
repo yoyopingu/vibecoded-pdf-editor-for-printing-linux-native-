@@ -71,6 +71,7 @@ class PdfPageCanvas(QWidget):
     # (x0, y0, x1, y1), measured from the top-left like the widget rectangle.
     crop_selected = pyqtSignal(float, float, float, float)
     crop_cancelled = pyqtSignal()
+    text_edit_clicked = pyqtSignal(float, float)
     def __init__(self, parent=None):
         super().__init__(parent)
         self._pixmap     = None
@@ -92,6 +93,7 @@ class PdfPageCanvas(QWidget):
         self._preview    = None   # ("h"|"v", px) while one is being dragged out
         self._drag_guide = None   # ("h"|"v", index) while one is being moved
         self._crop_mode   = False
+        self._text_edit_mode = False
         self._crop_start  = None
         self._crop_end    = None
 
@@ -105,6 +107,13 @@ class PdfPageCanvas(QWidget):
     def set_crop_mode(self, enabled):
         self._crop_mode = bool(enabled)
         self._crop_start = self._crop_end = None
+        self._refresh_cursor()
+        self.update()
+
+    def set_text_edit_mode(self, enabled):
+        self._text_edit_mode = enabled
+        self._sel_start = self._sel_end = -1
+        self._dragging = False
         self._refresh_cursor()
         self.update()
 
@@ -322,6 +331,10 @@ class PdfPageCanvas(QWidget):
     def _update_cursor(self, point):
         if self._crop_mode:
             shape = Qt.CursorShape.CrossCursor
+        elif self._text_edit_mode:
+            sheet = self._sheet_rect()
+            shape = (Qt.CursorShape.IBeamCursor if point is not None and sheet is not None
+                     and sheet.contains(QPointF(point)) else Qt.CursorShape.ArrowCursor)
         else:
             guide = self._drag_guide
             if guide is None and point is not None and not self._dragging:
@@ -345,6 +358,13 @@ class PdfPageCanvas(QWidget):
         super().leaveEvent(e)
 
     def mousePressEvent(self, e):
+        if self._text_edit_mode and e.button() == Qt.MouseButton.LeftButton:
+            sheet = self._sheet_rect()
+            point = e.position()
+            if self._pixmap is not None and sheet.contains(point):
+                self.text_edit_clicked.emit((point.x() - sheet.left()) / sheet.width(),
+                                            (point.y() - sheet.top()) / sheet.height())
+            return
         if self._crop_mode and e.button() == Qt.MouseButton.LeftButton:
             sheet = self._sheet_rect()
             if sheet is None:

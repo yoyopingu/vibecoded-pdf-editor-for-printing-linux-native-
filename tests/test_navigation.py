@@ -91,7 +91,7 @@ def test_rail_fits_small_view_and_theme_switch_preserves_navigation():
             apply_theme_globally(theme)
             _app.processEvents()
             assert nav.page.text() == "3" and sv._current == 2
-            for widget in (nav.rulers, nav.page, nav.previous, nav.next,
+            for widget in (nav.pen, nav.rulers, nav.page, nav.previous, nav.next,
                            nav.zoom_in, nav.zoom_out, nav.actual):
                 assert widget.isVisible() and nav.rect().contains(widget.geometry())
             assert nav.page.height() >= 26, "global input styles squeezed the page field"

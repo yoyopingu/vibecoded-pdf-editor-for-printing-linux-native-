@@ -373,11 +373,8 @@ QPushButton#workspaceButton:focus {{ border-bottom-color: {_IBD}; }}
 QPushButton#workspaceButton:checked {{
     color: {_TEXT}; border-bottom-color: {_ACC};
 }}
-QPushButton#workspaceButton:disabled, QPushButton#workspacePencil:disabled {{
+QPushButton#workspaceButton:disabled {{
     color: {_DIM};
-}}
-QPushButton#workspacePencil {{
-    background: transparent; border: none; padding: 1px 5px; font-size: 19px;
 }}
 QPushButton#workspacePrint {{
     background: {_ACC_PRS}; color: {_ON_ACC}; font-weight: 600;

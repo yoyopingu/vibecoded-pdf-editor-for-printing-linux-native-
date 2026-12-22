@@ -234,6 +234,7 @@ PIP_PACKAGES=(
     pikepdf
     Pillow
     pypdfium2
+    'PyMuPDF>=1.24.12,<2'
     reportlab
     img2pdf
     pdf2image
@@ -403,6 +404,7 @@ checks = [
     ("pikepdf",         "pikepdf"),
     ("PIL",             "Pillow"),
     ("pypdfium2",       "pypdfium2"),
+    ("pymupdf",         "PyMuPDF"),
     ("reportlab",       "reportlab"),
     ("img2pdf",         "img2pdf"),
     ("pdf2image",       "pdf2image"),

@@ -89,7 +89,7 @@ directly.
 ### Python packages
 
 See [`requirements.txt`](requirements.txt). Derived from the actual imports:
-PyQt6, pypdf, pikepdf, pypdfium2, Pillow, img2pdf, reportlab, pdf2image.
+PyQt6, pypdf, pikepdf, pypdfium2, PyMuPDF, Pillow, img2pdf, reportlab, pdf2image.
 
 ---
 
@@ -106,7 +106,7 @@ sudo pacman -S ghostscript poppler tesseract tesseract-data-deu tesseract-data-e
 sudo pacman -S python-pyqt6 python-pypdf python-pikepdf python-pillow \
                python-reportlab img2pdf
 
-# these two are not in the official repos — AUR, or use the venv route below
+# for the remaining packages, use the venv route below
 paru -S python-pypdfium2 python-pdf2image
 ```
 
@@ -120,7 +120,7 @@ sudo apt install ghostscript poppler-utils tesseract-ocr tesseract-ocr-deu \
 # Python packages
 sudo apt install python3-pyqt6 python3-pypdf python3-pikepdf python3-pil \
                  python3-reportlab python3-img2pdf
-pip install pypdfium2 pdf2image      # usually not packaged
+pip install pypdfium2 pdf2image 'PyMuPDF>=1.24.12,<2'
 ```
 
 ### Any distro — virtualenv
@@ -401,6 +401,17 @@ page roughly to that rectangle and refreshes the view; press **Esc** to leave
 the mode or cancel a drag, and **Ctrl+Z** in the viewer undoes the crop.
 Saving the document keeps the rough crop. For precise crop margins use
 **Crop / Scale** instead.
+
+### Edit existing text
+
+Click the pen beside the ruler in the single-page viewer, then click the text
+you want to change. Replace the selected text run or clear the field to remove
+it. **Ctrl+Z** and **Ctrl+Y** undo and redo the edit. **Ctrl+S** saves it.
+
+The editor works on horizontal Western European text that is already part of
+the PDF page. It fits the replacement on the same line using a standard font
+with similar styling. Image-only scans, text outlines and the hidden OCR
+layer of a scan cannot be edited with the pen.
 
 ### Save and convert
 

@@ -806,6 +806,7 @@ def test_full_width_workspace_toolbar_switches_views():
     from unittest.mock import patch
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QPushButton
     from tools.panels._shared import MM_TO_PT
 
     win = MAIN.MainWindow()
@@ -815,8 +816,11 @@ def test_full_width_workspace_toolbar_switches_views():
         viewer.open_file(FX["normal"])
         tab = viewer.tabs.currentWidget()
         strip = viewer.tabs.tabBar().parentWidget()
-        assert not viewer._edit_text_btn.isEnabled()
+        assert viewer._top_bar.findChild(QPushButton, "workspacePencil") is None
         assert viewer._print_btn.isEnabled()
+        pen = tab.single._navigation.pen
+        assert pen.isEnabled() and pen.isVisible()
+        assert pen.mapTo(win, pen.rect().center()).x() > win.width() - 50
 
         def check_full_width():
             _app.processEvents()
@@ -829,6 +833,7 @@ def test_full_width_workspace_toolbar_switches_views():
         viewer._manage_btn.click()
         check_full_width()
         assert tab.in_manage_mode() and viewer._manage_btn.isChecked()
+        assert not pen.isVisible()
         viewer._layout_btn.click()
         check_full_width()
         tool = win._by_nav[win._layout_index]
