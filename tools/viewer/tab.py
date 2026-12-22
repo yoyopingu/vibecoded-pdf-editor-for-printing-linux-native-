@@ -184,7 +184,7 @@ class PdfTab(PdfTabBase):
 
     def _print(self):
         """Oeffnet den vollstaendigen Druckdialog."""
-        if not self.model:
+        if not self.model or self.single.has_unapplied_text():
             return
         dlg = PrintDialog(self.pdf_path, self.model, self)
         dlg.exec()

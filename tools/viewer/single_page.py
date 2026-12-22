@@ -36,6 +36,7 @@ from tools.pagebox import crop_page_file, read_display_boxes
 from tools.page_numbering import number_label
 from tools.pdf_text import keep_edited_page, run_text_edit
 from tools.render.caches import _FullPageCache, _ThumbnailCache, _revision
+from tools.render.document_cache import release
 from tools.render.images import MAX_RENDER_PX, _SCALE_EPS, _good_enough
 from tools.render.queue import _PageRenderTask, _PageSignals, _RegionRenderTask, _RegionSignals, prerender_enabled, _render_queue, _target_scale
 from tools.render.region import cached_page_size_pt, covers, page_px_size, region_for_viewport, snap_scale
@@ -82,13 +83,14 @@ class _QuickCropDialog(QDialog):
 
 
 class _PageSourceCommand(QUndoCommand):
-    def __init__(self, view, model, before, after, label, status):
+    def __init__(self, view, model, before, after, label, status, *, text_edit=False):
         super().__init__(label)
         self._view = weakref.ref(view)
         self._model = model
         self._before = before
         self._after = after
         self._status = status
+        self.text_edit = text_edit
 
     def _apply(self, mapping):
         for uid, value in mapping.items():
@@ -191,6 +193,7 @@ class SinglePageView(QWidget):
         self._quick_crop_undo = QUndoStack(self)
         self._text_job = None
         self._text_generation = 0
+        self._text_preview = None
         self._text_key = None
         self._text_regions = ()
         self._setup()
@@ -212,6 +215,7 @@ class SinglePageView(QWidget):
         self._view.installEventFilter(self)
         self._text_editor = PageTextEditor(self._view, self)
         self._text_editor.applied.connect(self._apply_text)
+        self._text_editor.resume.connect(self._resume_text)
         self._text_editor.cancelled.connect(self._discard_text_field)
         self.page_changed.connect(self._sync_editable_text)
         layout.addWidget(self._text_editor)
@@ -649,6 +653,11 @@ class SinglePageView(QWidget):
 
     def _current_page_key(self):
         """(path, page index, rotation) of the page on screen, or None."""
+        if self._text_preview is not None:
+            return self._preview_source()
+        return self._model_page_key()
+
+    def _model_page_key(self):
         try:
             uid = self.model.order[self._current]
             src_path, orig = self.model.page_source(uid, self.pdf_path)
@@ -1255,9 +1264,9 @@ class SinglePageView(QWidget):
         if n == 0:
             return
         self._current = max(0, min(self._current, n-1))
-        uid      = self.model.order[self._current]
-        src_path, orig = self.model.page_source(uid, self.pdf_path)
-        rot      = self.model.get_rotation(uid)
+        if self._text_preview is not None and self._editable_text_key() != self._text_key:
+            self._clear_editable_text()
+        src_path, orig, rot = self._current_page_key()
         if self._show_page_boxes:
             self._request_page_boxes(src_path, orig, rot)
 
@@ -1755,6 +1764,7 @@ class SinglePageView(QWidget):
             self._clear_editable_text()
 
     def _clear_editable_text(self):
+        self._drop_text_preview()
         self._text_generation += 1
         if self._text_job is not None:
             self._text_job.cancel()
@@ -1772,6 +1782,9 @@ class SinglePageView(QWidget):
         return checked
 
     def escape_text_edit(self):
+        if self._text_preview is not None:
+            self._resume_text()
+            return True
         if self._text_editor.region is not None:
             if not self._text_editor.input.isReadOnly():
                 self._discard_text_field()
@@ -1784,6 +1797,10 @@ class SinglePageView(QWidget):
             return True
         return False
 
+    def has_unsaved_text(self):
+        stack = self._quick_crop_undo
+        return any(stack.command(i).text_edit for i in range(stack.index()))
+
     def reset_page_edits(self):
         self.cancel_text_edit()
         # Once saving rebases the model, its old source mappings no longer
@@ -1791,7 +1808,7 @@ class SinglePageView(QWidget):
         self._quick_crop_undo.clear()
 
     def _editable_text_key(self):
-        source = self._current_page_key()
+        source = self._model_page_key()
         if source is not None:
             return self.model.order[self._current], source, document_revision(source[0])
         return None
@@ -1820,21 +1837,68 @@ class SinglePageView(QWidget):
         self._text_editor.open_field(index, region, self._text_families)
 
     def _discard_text_field(self):
+        if self._text_preview is not None:
+            self._resume_text()
         self._text_editor.close_field()
         self._view.select_text_region(-1)
         self._view.setFocus()
         self._text_editor.message(tr("Einen umrandeten Textbereich anklicken."))
 
-    def _apply_text(self, replacement, size, formats):
-        if self._text_job is None and self._text_editor.region is not None:
-            self._text_editor.set_busy(True)
-            self._text_editor.message(tr("Textänderung wird angewendet …"))
-            # Keep full source precision unless the operator changes the size.
-            font_size = size if size != self._text_editor.original_size else None
-            self._run_text_edit(self._text_editor.region, replacement, self._text_editor.original, font_size, formats)
+    def _preview_source(self):
+        return os.path.join(self._text_preview.name, "page.pdf"), 0, self._text_key[1][2]
 
-    def _run_text_edit(self, index=None, replacement=None, expected=None, size=None, formats=None):
+    def _drop_text_preview(self):
+        if self._text_preview is None:
+            return
+        path, _, _ = self._preview_source()
+        self._render_gen += 1
+        self._leave_region_mode()
+        if self._render_task is not None:
+            self._render_task.cancel()
+            self._render_task = None
+        release(path)
+        _FullPageCache.evict_tab(path)
+        self._text_preview = None
+
+    def _resume_text(self):
+        self._drop_text_preview()
+        self._view.set_text_regions(self._text_regions)
+        self._view.select_text_region(self._text_editor.region)
+        self._text_editor.show_preview(False)
+        self._render()
+
+    def _commit_text(self, pending):
         uid, source, _ = self._text_key
+        self._drop_text_preview()
+        try:
+            path = keep_edited_page(pending, source)
+        except OSError:
+            self._resume_text()
+            self._text_editor.message(tr("Textbearbeitung fehlgeschlagen."))
+            return
+        self._text_editor.close_field()
+        self._view.setFocus()
+        self._quick_crop_undo.push(_PageSourceCommand(
+            self, self.model, {uid: self.model.foreign_src.get(uid)}, {uid: (path, 0)},
+            tr("Text bearbeiten"), tr("Text geändert. Mit Strg+S speichern."), text_edit=True))
+
+    def _apply_text(self, replacement, formats, preview):
+        editor = self._text_editor
+        if self._text_job is not None or editor.region is None:
+            return
+        if self._text_key != self._editable_text_key():
+            editor.message(tr("Dieser PDF-Text kann nicht sicher ersetzt werden."))
+            return
+        if self._text_preview is not None:
+            self._commit_text(self._text_preview)
+            return
+        editor.set_busy(True)
+        editor.message(tr("Textvorschau wird erstellt …") if preview
+                       else tr("Textänderung wird angewendet …"))
+        self._run_text_edit(editor.region, replacement, editor.original, formats, preview)
+
+    def _run_text_edit(self, index=None, replacement=None, expected=None, formats=None, preview=False):
+        source = self._text_key[1]
         model = self.model
         generation = self._text_generation
         key = self._text_key
@@ -1862,21 +1926,24 @@ class SinglePageView(QWidget):
                 self._text_families = result["families"]
                 self._view.set_text_regions(self._text_regions)
                 if self._text_regions:
-                    self._text_editor.message(tr("Einen umrandeten Textbereich anklicken."))
+                    hint = tr("Einen umrandeten Textbereich anklicken.")
                 else:
-                    self._text_editor.message(tr("Keine bearbeitbaren Textbereiche auf dieser Seite."))
+                    hint = tr("Keine bearbeitbaren Textbereiche auf dieser Seite.")
+                if self.has_unsaved_text():
+                    hint = tr("Text geändert. Mit Strg+S speichern.") + "  " + hint
+                self._text_editor.message(hint)
                 return
             if status == "edited":
-                try:
-                    path = keep_edited_page(result["pending"], source)
-                except OSError as exc:
-                    failed(exc)
-                    return
-                self._text_editor.close_field()
-                self._view.setFocus()
-                self._quick_crop_undo.push(_PageSourceCommand(
-                    self, model, {uid: model.foreign_src.get(uid)}, {uid: (path, 0)},
-                    tr("Text bearbeiten"), tr("Text geändert. Mit Strg+S speichern.")))
+                if preview:
+                    # Only the screen sees the staged page. Keep the model,
+                    # undo history and draft intact until Apply.
+                    self._text_preview = result["pending"]
+                    self._leave_region_mode()
+                    self._view.set_text_regions()
+                    self._text_editor.show_preview(True)
+                    self._render()
+                else:
+                    self._commit_text(result["pending"])
                 return
             message = {
                 "unsupported": tr("Dieser PDF-Text kann nicht sicher ersetzt werden."),
@@ -1888,7 +1955,10 @@ class SinglePageView(QWidget):
             self._text_editor.set_busy(False)
             self._text_editor.message(message)
 
-        job = submit(lambda task: run_text_edit(task, source, index, replacement, expected, size, formats),
+        def work(task):
+            return run_text_edit(task, source, index, replacement, expected, formats=formats)
+
+        job = submit(work,
                      owner=owning_tab(self) or self, name="edit-pdf-text",
                      on_done=done, on_error=failed, on_finished=finish)
         self._text_job = job
@@ -1965,6 +2035,13 @@ class SinglePageView(QWidget):
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
 
         if ctrl:
+            if k in (Qt.Key.Key_Z, Qt.Key.Key_Y) and self._text_editor.region is not None:
+                if not self._text_editor.input.isReadOnly() and self._text_preview is None:
+                    if k == Qt.Key.Key_Z and not shift:
+                        self._text_editor.input.undo()
+                    else:
+                        self._text_editor.input.redo()
+                return
             # ── Page-edit undo (Ctrl+Z / Ctrl+Y) ────────────────────────────
             if k == Qt.Key.Key_Z and not shift:
                 if self._quick_crop_undo.canUndo():

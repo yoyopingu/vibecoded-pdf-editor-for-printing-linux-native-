@@ -63,6 +63,13 @@ class MainWindow(QMainWindow):
             from PyQt6.QtCore import QTimer
             QTimer.singleShot(100, lambda: self._open_multi(open_files))
 
+    def closeEvent(self, event):
+        for index in range(self.viewer.tabs.count()):
+            if not self.viewer.can_close_text_edits(index):
+                event.ignore()
+                return
+        super().closeEvent(event)
+
     def open_paths(self, paths, activation_token=""):
         """Open files in THIS window — one file becomes a tab, several go through
         the merge preview. Called when another launch forwards its files to the

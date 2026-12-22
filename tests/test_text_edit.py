@@ -1,11 +1,13 @@
 """Exercise the pen through a click and check that the change survives PDF save."""
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 import pikepdf
 from PIL import Image
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QMessageBox
 from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen.canvas import Canvas
 
@@ -274,6 +276,76 @@ def test_pen_changes_selected_word_style_and_reopens_saved_fonts():
             page = str(Path(directory) / "page.pdf")
             info = run_text_edit(job, (page, 0, 0))["regions"][0]
             assert info["runs"] == [["Some words", "Times", True, True]], info
+    finally:
+        viewer.close()
+        viewer.deleteLater()
+        _app.processEvents()
+
+
+def test_preview_preserves_draft_and_applies_the_staged_color_and_size():
+    source = os.path.join(_TMP, "text_review.pdf")
+    canvas = Canvas(source, pagesize=(360, 240))
+    canvas.setFont("Times-Roman", 14)
+    canvas.drawString(32, 180, "Check these words")
+    canvas.save()
+    viewer, single = _open_single_view(source, w=600, h=620)
+    try:
+        tab = viewer.tabs.currentWidget()
+        single._navigation.pen.click()
+        assert _settle(viewer, lambda: single._text_job is None)
+        single._pick_text(0)
+        editor = single._text_editor
+        cursor = editor.input.textCursor()
+        cursor.setPosition(0)
+        cursor.setPosition(5, cursor.MoveMode.KeepAnchor)
+        editor.input.setTextCursor(cursor)
+        editor.size.setValue(18)
+        editor._change_color(0x009966)
+        assert editor.preview.isEnabled()
+        viewer._close_tab(0)
+        assert viewer.tabs.currentWidget() is tab
+        assert editor.input.textCursor().selectedText() == "Check"
+        for attempt in range(2):
+            editor.preview.click()
+            assert _settle(viewer, lambda: single._text_job is None and
+                           single._stand_in_is_current() and single._render_task is None)
+            assert editor.previewing and not editor.input.isVisible(), editor.status.text()
+            assert not tab.model.foreign_src
+            assert not single._quick_crop_undo.canUndo()
+            preview_path = Path(single._last_pm_key[0])
+            assert preview_path != Path(source)
+            if attempt == 0:
+                QTest.keyClick(single._view, Qt.Key.Key_Escape)
+                assert _settle(viewer, single._stand_in_is_current)
+                assert not preview_path.exists()
+                assert editor.input.textCursor().selectedText() == "Check"
+                assert editor.size.value() == 18 and editor.ink == 0x009966
+                assert single._last_pm_key[0] == source
+        staged = preview_path.read_bytes()
+        editor.apply.click()
+        assert _settle(viewer, lambda: single._text_job is None)
+        path, _ = tab.model.foreign_src[tab.model.order[0]]
+        assert Path(path).read_bytes() == staged
+        assert single._quick_crop_undo.count() == 1
+        assert single.has_unsaved_text()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel):
+            assert not viewer.can_close_text_edits(0)
+        single._quick_crop_undo.undo()
+        assert not single.has_unsaved_text()
+        single._quick_crop_undo.redo()
+        assert single.has_unsaved_text()
+        output = os.path.join(_TMP, "text_review_saved.pdf")
+        tab.save_to(output)
+        result = run_text_edit(Job(lambda _job: None), (output, 0, 0))
+        region = result["regions"][0]
+        assert region["text"] == "Check these words"
+        assert region["details"] == [[18, 0x009966], [14, 0]], region
+        assert all(run[1] == "Times" for run in region["runs"]), region
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Save):
+            assert viewer.can_close_text_edits(0)
+        assert not single.has_unsaved_text()
+        saved = run_text_edit(Job(lambda _job: None), (source, 0, 0))
+        assert saved["regions"][0]["details"] == region["details"]
     finally:
         viewer.close()
         viewer.deleteLater()

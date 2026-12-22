@@ -157,19 +157,24 @@ class PdfPageCanvas(QWidget):
         if not self._text_edit_mode or not self._text_regions:
             return
         sheet = self._sheet_rect()
+        if sheet is None:
+            return
         painter.save()
         painter.setClipRect(sheet)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         colour = QColor(_TV["acc"])
         for i, region in enumerate(self._text_regions):
             rect = self._text_rect(region["box"], sheet)
             if not rect.intersects(QRectF(self.rect())):
                 continue
             active = i in (self._text_selected, self._text_hovered)
+            # Dense pages remain readable while every target is discoverable.
+            colour.setAlpha(235 if active else 100)
             fill = QColor(colour)
-            fill.setAlpha(32 if active else 9)
+            fill.setAlpha(24 if active else 0)
             painter.setBrush(fill)
-            painter.setPen(QPen(colour, 2 if active else 1))
-            painter.drawRect(rect.adjusted(-2, -2, 2, 2))
+            painter.setPen(QPen(colour, 1.5 if active else 1))
+            painter.drawRoundedRect(rect.adjusted(-2, -2, 2, 2), 3, 3)
         painter.restore()
 
     def _sheet_rect(self):

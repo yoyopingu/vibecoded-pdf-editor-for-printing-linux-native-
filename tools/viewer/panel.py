@@ -634,7 +634,31 @@ class PageViewerPanel(QWidget):
         self.tabs_changed.emit()
         return tab
 
+    def can_close_text_edits(self, idx):
+        tab = self.tabs.widget(idx)
+        if not isinstance(tab, PdfTab) or not tab.model or not tab.model.order:
+            return True
+        draft = tab.single.has_unapplied_text()
+        if not draft and not tab.single.has_unsaved_text():
+            return True
+        self.tabs.setCurrentIndex(idx)
+        if self.switch_to_viewer:
+            self.switch_to_viewer()
+        if draft:
+            return False
+        buttons = QMessageBox.StandardButton
+        question = tr("Änderungen an „{name}“ vor dem Schließen speichern?").format(
+            name=os.path.basename(tab.pdf_path))
+        answer = QMessageBox.question(self, tr("Text bearbeiten"), question,
+                                      buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save)
+        if answer == buttons.Save:
+            self._save_current()
+            return not tab.single.has_unsaved_text()
+        return answer == buttons.Discard
+
     def _close_tab(self, idx):
+        if not self.can_close_text_edits(idx):
+            return
         w = self.tabs.widget(idx)
         # Whatever this tab (or a dialog it owns) put on the pool stops here.
         try:
@@ -941,6 +965,8 @@ class PageViewerPanel(QWidget):
         tab = self._current()
         if tab is None or not tab.model.order:
             raise ValueError(tr('Keine PDF geladen.'))
+        if tab.single.has_unapplied_text():
+            raise ValueError(tr("Textänderung übernehmen oder abbrechen."))
         active = getattr(tab, '_export_job', None)
         if active is not None and not active.is_finished:
             raise RuntimeError(tr("Vorgang läuft bereits — bitte warten."))

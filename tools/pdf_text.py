@@ -196,6 +196,7 @@ def _describe(fitz, page, rotation):
          "lines": [_display_box(fitz, page, rotation, line["box"]) for line in region["lines"]],
          "runs": [(text, _family(style[0]), bool(style[2] & 16), bool(style[2] & 2))
                   for text, style in region["runs"]],
+         "details": [(style[1], style[3]) for _, style in region["runs"]],
          "font": region["runs"][0][1][0], "size": region["runs"][0][1][1]}
         for region in regions]}
 
@@ -308,7 +309,7 @@ def _family(name):
     # Story embeds the standard PDF families under their Nimbus names.
     if base == "Times-Roman":
         return "Times"
-    for suffix in ("Bold Italic", "Bold Oblique", "BoldItalic", "BoldOblique",
+    for suffix in ("Bold Italic", "Bold Ital", "Bold Oblique", "BoldItalic", "BoldOblique",
                    "Regular", "Bold", "Italic", "Oblique"):
         if base.endswith(("-" + suffix, " " + suffix)):
             base = base[:-len(suffix) - 1]
@@ -325,8 +326,10 @@ def _read_face(path):
 
 
 def _formatted_runs(region, formats):
-    for text, index, family, bold, italic in formats:
+    for text, index, family, bold, italic, *details in formats:
         name, size, flags, color, opacity = region["runs"][index][1]
+        if details:
+            size, color = details
         new_flags = (flags & ~18) | (16 if bold else 0) | (2 if italic else 0)
         if new_flags != flags or family != _family(name):
             # A requested face must never reuse the old embedded font merely
@@ -379,7 +382,7 @@ def _selected_face(fitz, page, fonts, regions, key, required):
 def _css_text(fitz, page, regions, styled, scale):
     archive = fitz.Archive()
     fonts = {_font_key(entry[3]): entry[0] for entry in page.get_fonts()}
-    css = ["body, div { margin:0; padding:0; }"]
+    css = ["body, div { margin:0; padding:0; white-space:pre-wrap; }"]
     html = []
     families = {}
     for text, style in styled:
@@ -395,6 +398,11 @@ def _css_text(fitz, page, regions, styled, scale):
             else:
                 xref = fonts.get(_font_key(name))
                 data, ext = _matching_font(fitz, page, name, xref, required)
+                # CSS serif can resolve to Charis when the source was Times.
+                # Preserve the standard PDF family on unrelated style edits.
+                if not data and _family(name) in ("Times", "Courier", "Helvetica"):
+                    key = (_family(name), bool(flags & 16), bool(flags & 2))
+                    data, ext = _selected_face(fitz, page, fonts, regions, key, required)
             if data:
                 family = f"copyfont{len(families)}"
                 filename = f"{family}.{ext}"
@@ -457,16 +465,16 @@ def _replacement_art(fitz, page, region, regions, replacement, art, obstacles, s
     spans = region["lines"][0]["spans"]
     first = spans[0]
     origin = fitz.Point(first["origin"]) * region["matrix"]
-    em = size or first["size"]
-    font_scale = em / first["size"]
+    styled = (list(_formatted_runs(region, formats)) if formats is not None
+              else _style_replacement(region, replacement))
+    em = size or styled[0][1][1]
+    font_scale = size / first["size"] if size else 1.
     if area.width <= 1 or area.height <= 1:
         return None, "too-long"
     # Pad the scratch sheet so descenders, swashes and marks can be measured
     # before the output is placed at the original baseline.
     padding = max(em * 2, 10)
     scratch = art.new_page(width=area.width + padding * 2, height=area.height + padding * 2)
-    styled = (list(_formatted_runs(region, formats)) if formats is not None
-              else _style_replacement(region, replacement))
     markup = _css_text(fitz, page, regions, styled, font_scale)
     if markup is None:
         return None, "face"

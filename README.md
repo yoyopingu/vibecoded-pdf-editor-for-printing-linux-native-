@@ -405,17 +405,20 @@ Saving the document keeps the rough crop. For precise crop margins use
 ### Edit existing text
 
 Click the pen beside the ruler in the single-page viewer to outline the
-editable text areas. Click an outline to select its text. Choose a font family
-or toggle **Bold** (**Ctrl+B**) and **Italic** (**Ctrl+I**) for the selection.
-Select individual words to change only those words. A ± marks a selection
-with mixed styles. Point size scales the entire text area. Clear the field to
-remove the text. Click **Apply** or press **Ctrl+Enter** to apply the change.
+editable text areas. Click an outline to select its text. Select individual
+words to change just those words. Search for a font, set the point size,
+pick a text color or toggle **Bold** (**Ctrl+B**) and **Italic** (**Ctrl+I**).
+A ± marks mixed styles. Clear the field to remove the text.
+
+**Preview** renders the edited PDF page at the current zoom. **Resume editing**
+or **Esc** returns to the draft. Click **Apply** or press **Ctrl+Enter** in
+the field to commit the change. **Cancel** discards the draft. **Ctrl+Z** and
+**Ctrl+Y** undo and redo applied edits from the page. **Ctrl+S** saves the PDF.
 
 The picker includes the standard Helvetica, Times and Courier families,
 fonts used on the page and compatible installed fonts found by Fontconfig
 (`fc-list`). Some families lack a bold or italic face, and an embedded
 subset may only contain the characters already used in the document.
-**Ctrl+Z** and **Ctrl+Y** undo and redo applied edits. **Ctrl+S** saves the PDF.
 
 Replacement text is shaped for its script and can wrap within the available
 area. The editor uses the original font when the embedded or installed
