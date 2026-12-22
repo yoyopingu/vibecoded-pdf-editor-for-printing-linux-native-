@@ -115,6 +115,10 @@ def test_one_track_turns_pages_and_shift_dragged_guides_stay_on_every_page():
         QTest.mouseMove(pane.label, QPoint(50, 0))
         QTest.mouseRelease(pane.label, Qt.MouseButton.LeftButton, pos=QPoint(50, 0))
         assert not pane.label._pinned_h
+        pane.history()                  # brings the dragged-off line back
+        assert len(pane.label._pinned_h) == 1
+        pane.history(redo=True)
+        assert not pane.label._pinned_h
     finally:
         panel.close()
         panel.deleteLater()

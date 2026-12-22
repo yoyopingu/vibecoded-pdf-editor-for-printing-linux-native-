@@ -230,7 +230,10 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
 - Guides are shared too (`GuideHost` / `GuideSurface` in `rulers.py`). In both
   views a cyan guide belongs to its page (or N-Up sheet) and an orange one,
   pulled out with Shift held, to the document. Only orange ones are measured
-  (`tools/viewer/dimensions.py`).
+  (`tools/viewer/dimensions.py`). Guide changes are undo steps (the page view
+  shares its page-edit stack, Layout has one per document). The toolbar arrows
+  call `PageViewerPanel.history()`, which must match what Ctrl+Z does in the
+  view on screen.
 - Scale/Crop has no mouse drawing and no crop undo stack. Its first section
   is the outer base sheet and is labelled **Blattgröße / Sheet size** (the PDF
   MediaBox): it holds the standard/custom size, synced percentage/readout and

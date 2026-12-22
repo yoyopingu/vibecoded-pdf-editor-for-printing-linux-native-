@@ -8,7 +8,7 @@ large PDF is hundreds of megabytes, so a tab that is gone must not keep one.
 """
 import os, shutil, atexit, logging
 from PyQt6 import sip
-from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFileDialog, QApplication, QLineEdit, QSizePolicy
+from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFileDialog, QApplication, QLineEdit, QSizePolicy, QAbstractSpinBox
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QEvent
 from PyQt6.QtGui import QKeySequence, QShortcut
 from tools.app_state import AppState
@@ -19,6 +19,7 @@ from tools.render.caches import _FullPageCache, _ThumbnailCache, _set_active
 from tools.render.document_cache import release
 from tools.viewer.document_tabs import DocumentTabs
 from tools.viewer.merge import FileCard, FileGrid, MergeOrderWidget
+from tools.viewer.navigation import NavigationButton
 from tools.viewer.page_grid import PageCard, PageGrid
 from tools.viewer.tab import PdfTab
 
@@ -93,6 +94,14 @@ class _ViewerKeyFilter(QObject):
         focused = QApplication.focusWidget()
         if isinstance(focused, QLineEdit):
             return False
+
+        # Layout has the guides to undo and no key handler of its own. A number
+        # field keeps Ctrl+Z for what is being typed in it.
+        if (ctrl and k in (Qt.Key.Key_Z, Qt.Key.Key_Y)
+                and self._vp.active_tool_preview is not None
+                and not isinstance(focused, QAbstractSpinBox)):
+            self._vp.history(redo=k == Qt.Key.Key_Y or shift)
+            return True
 
         if ctrl and k == Qt.Key.Key_R:
             pane = self._vp.active_tool_preview
@@ -341,6 +350,18 @@ class PageViewerPanel(QWidget):
         tbl.addWidget(self._viewer_info, 1)
 
 
+        self._history_btns = []
+        for glyph, label, redo in (("undo", tr("Rückgängig (Strg+Z)"), False),
+                                   ("redo", tr("Wiederholen (Strg+Y)"), True)):
+            button = NavigationButton(glyph, label)
+            button.setAutoRaise(True)
+            # The view keeps the keyboard, and an open text field its caret.
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.clicked.connect(lambda _, redo=redo: self.history(redo))
+            self._history_btns.append(button)
+            tbl.addWidget(button)
+        tbl.addSpacing(8)
+
         self._print_btn = QPushButton(tr("Drucken"))
         self._print_btn.setObjectName("workspacePrint")
         self._print_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -370,6 +391,21 @@ class PageViewerPanel(QWidget):
         self._toggle_in_progress     = False # reentrancy guard for _toggle_manage
 
         AppState.get().status_message.connect(self._on_status)
+
+    def history(self, redo=False):
+        """Undo or redo in whatever is on screen, as Ctrl+Z / Ctrl+Y would."""
+        tab = self.tabs.currentWidget()
+        if isinstance(tab, MergeOrderWidget):
+            if not tab._busy:
+                (tab._redo if redo else tab._undo)()
+        elif not isinstance(tab, PdfTab):
+            return
+        elif tab._stack.currentWidget() is not tab.single:
+            (tab._manage_panel._redo if redo else tab._manage_panel._undo)()
+        elif self.active_tool_preview is not None:
+            self.active_tool_preview.history(redo)
+        elif not self.tabs.pages.isHidden():
+            tab.single.history(redo)
 
     def _on_status(self, msg):
         pass  # Status wird in der Info-Leiste der SinglePageView angezeigt

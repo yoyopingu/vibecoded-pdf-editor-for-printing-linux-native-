@@ -178,7 +178,7 @@ class SinglePageView(GuideHost, QWidget):
         # Pre-render (background warm-up) state
         self._prerender_tasks: list = []
         self._rulers_on = False
-        # Both tools replace the page source. Undo them in their actual order.
+        # Crop, text edits and ruler guides share it, to undo in actual order.
         self._quick_crop_undo = QUndoStack(self)
         self._text_job = None
         self._text_generation = 0
@@ -1906,27 +1906,29 @@ class SinglePageView(GuideHost, QWidget):
             self._size_retry_timer.start(0)
         return super().eventFilter(obj, event)
 
+    def history(self, redo=False):
+        """Undo or redo in the open text field, else the last page change."""
+        if self._text_editor.region is not None:
+            if not self._text_editor.input.isReadOnly() and self._text_preview is None:
+                (self._text_editor.input.redo if redo
+                 else self._text_editor.input.undo)()
+        elif redo:
+            self._quick_crop_undo.redo()
+        else:
+            self._quick_crop_undo.undo()
+
+    def _guide_stack(self):
+        return self._quick_crop_undo
+
     def keyPressEvent(self, e):
         k    = e.key()
         ctrl  = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
 
         if ctrl:
-            if k in (Qt.Key.Key_Z, Qt.Key.Key_Y) and self._text_editor.region is not None:
-                if not self._text_editor.input.isReadOnly() and self._text_preview is None:
-                    if k == Qt.Key.Key_Z and not shift:
-                        self._text_editor.input.undo()
-                    else:
-                        self._text_editor.input.redo()
-                return
-            # ── Page-edit undo (Ctrl+Z / Ctrl+Y) ────────────────────────────
-            if k == Qt.Key.Key_Z and not shift:
-                if self._quick_crop_undo.canUndo():
-                    self._quick_crop_undo.undo()
-                return
-            if k == Qt.Key.Key_Y or (k == Qt.Key.Key_Z and shift):
-                if self._quick_crop_undo.canRedo():
-                    self._quick_crop_undo.redo()
+            # ── Undo / redo (Ctrl+Z / Ctrl+Y) ───────────────────────────────
+            if k in (Qt.Key.Key_Z, Qt.Key.Key_Y):
+                self.history(redo=k == Qt.Key.Key_Y or shift)
                 return
             # ── Zoom (Acrobat: Ctrl++/Ctrl+-, Ctrl+0=fit, Ctrl+1=100%) ──────
             if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):

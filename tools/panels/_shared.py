@@ -239,6 +239,7 @@ class PreviewPane(GuideHost, QWidget):
             grid.addWidget(self.label, 1, 1)
             self._ruler_corner.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self._init_guide_host()
+            self.label.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
             self.navigation.rulers.setToolTip(tr("Lineale"))
             self.navigation.rulers.setAccessibleName(tr("Lineale"))
             self.navigation.rulers.toggled.connect(self._set_rulers_visible)
@@ -553,6 +554,12 @@ class PreviewPane(GuideHost, QWidget):
             return None
         width, height = self._sheet_px or (pixmap.width(), pixmap.height())
         return (*self._sheet_origin(width, height), width / self.sheet_size_pt[0])
+
+    def history(self, redo=False):
+        """Undo or redo the last change to this document's guides."""
+        if self._guides is not None:
+            stack = self._guide_stack()
+            (stack.redo if redo else stack.undo)()
 
     def _guide_surface(self):
         return self.label

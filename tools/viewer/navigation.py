@@ -6,7 +6,7 @@ Qt so their strokes follow the palette and remain sharp at any display scale.
 """
 import math
 from PyQt6.QtCore import Qt, QPointF, QRectF, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QIntValidator, QPainter, QPen, QPolygonF
+from PyQt6.QtGui import QColor, QIntValidator, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
 
 from tools.i18n import tr
@@ -110,6 +110,16 @@ class NavigationButton(QToolButton):
             p.drawLine(QPointF(-6, 0), QPointF(6, 0))
             if glyph == "plus":
                 p.drawLine(QPointF(0, -6), QPointF(0, 6))
+        elif glyph in ("undo", "redo"):
+            if glyph == "redo":
+                p.scale(-1, 1)
+            turn = QPainterPath(QPointF(-6, -2))
+            turn.lineTo(2, -2)
+            turn.cubicTo(8, -2, 8, 6, 2, 6)
+            turn.lineTo(-2, 6)
+            p.drawPath(turn)
+            p.drawPolyline(QPolygonF([QPointF(-2, -6), QPointF(-6, -2),
+                                      QPointF(-2, 2)]))
         elif glyph == "ruler":
             p.drawRoundedRect(QRectF(-8, -5, 16, 10), 1, 1)
             for x in (-4, 0, 4):

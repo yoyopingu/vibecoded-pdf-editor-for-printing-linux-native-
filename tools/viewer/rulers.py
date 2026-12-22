@@ -31,7 +31,7 @@ the sheet through a zoom, a scroll and a page turn, which is the whole point of
 setting one.
 """
 from PyQt6.QtCore import Qt, QPointF, QRectF, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPen, QFont
+from PyQt6.QtGui import QColor, QPainter, QPen, QFont, QUndoCommand, QUndoStack
 from PyQt6.QtWidgets import QMenu, QWidget
 
 from tools.i18n import tr
@@ -198,6 +198,32 @@ class GuideSurface:
                          points["h"], points["v"], focus)
 
 
+class _GuideCommand(QUndoCommand):
+    """One change to the guides: what each touched set held before and after."""
+
+    text_edit = False   # the page view's stack is also asked what needs saving
+
+    def __init__(self, host, changes):
+        super().__init__()
+        self._host = host
+        self._changes = changes     # [(store, key, before, after)]
+
+    def _apply(self, which):
+        for store, key, *states in self._changes:
+            lines = states[which]
+            if lines is None:
+                store.pop(key, None)
+            else:
+                store[key] = {axis: list(at) for axis, at in lines.items()}
+        self._host._sync_rulers()
+
+    def undo(self):
+        self._apply(0)
+
+    def redo(self):
+        self._apply(1)
+
+
 class GuideHost:
     """Mixin for a view with rulers: keeps the guides in points from the sheet's
     top-left corner, so they stay put through a zoom and a scroll.
@@ -206,9 +232,14 @@ class GuideHost:
     _document_key(). The view provides both, _guide_surface(),
     _sheet_on_screen() -> (left_px, top_px, px_per_pt) or None, _sheet_size()
     in points and _rulers_shown().
+
+    Every change to the guides is an undo step on _guide_stack().
     """
 
+    _guides = None              # until _init_guide_host: no rulers, no guides
+
     def _init_guide_host(self):
+        self._guide_stacks: dict = {}
         self._guides: dict = {}
         self._pinned: dict = {}
         for bar in (self._ruler_top, self._ruler_left):
@@ -216,6 +247,29 @@ class GuideHost:
             bar.guide_dropped.connect(self._drop_guide)
             bar.clear_requested.connect(self._clear_guides)
         self._guide_surface().guide_moved.connect(self._guide_moved)
+
+    def _guide_stack(self):
+        key = self._document_key()
+        if key not in self._guide_stacks:
+            self._guide_stacks[key] = QUndoStack(self)
+        return self._guide_stacks[key]
+
+    def _copy_guides(self):
+        return {(pinned, key): {axis: list(at) for axis, at in lines.items()}
+                for pinned, store in enumerate((self._guides, self._pinned))
+                for key, lines in store.items()}
+
+    def _edit_guides(self, change):
+        """Run `change` on the guides and record what it did as an undo step."""
+        before = self._copy_guides()
+        change()
+        after = self._copy_guides()
+        changes = [((self._guides, self._pinned)[pinned], key,
+                    before.get((pinned, key)), after.get((pinned, key)))
+                   for pinned, key in before.keys() | after.keys()
+                   if before.get((pinned, key)) != after.get((pinned, key))]
+        if changes:
+            self._guide_stack().push(_GuideCommand(self, changes))
 
     def _guide_set(self, pinned):
         if pinned:
@@ -265,8 +319,9 @@ class GuideHost:
         if pt is None:
             return          # let go outside the sheet: nothing to measure from
         store, key = self._guide_set(pinned)
-        store.setdefault(key, {"h": [], "v": []})[axis].append(pt)
-        self._sync_rulers()
+        self._edit_guides(
+            lambda: store.setdefault(key, {"h": [], "v": []})[axis].append(pt))
+        self._guide_surface().setFocus()    # so that Ctrl+Z comes here
 
     def _guide_moved(self, axis, index, px, pinned=False):
         """A guide was dragged across the page — or off it, which removes it."""
@@ -276,19 +331,23 @@ class GuideHost:
         if sheet is None or lines is None or not (0 <= index < len(lines[axis])):
             return
         pt = self._on_sheet(axis, px, sheet)
+        self._guide_surface().setFocus()
         if pt is None:
-            lines[axis].pop(index)
+            self._edit_guides(lambda: lines[axis].pop(index))
+        elif abs(pt - lines[axis][index]) * sheet[2] >= 0.5:
+            self._edit_guides(lambda: lines[axis].__setitem__(index, pt))
         else:
-            lines[axis][index] = pt
-        self._sync_rulers()
+            self._sync_rulers()     # only clicked: not a step to undo
 
     def _clear_guides(self, everywhere):
-        if everywhere:
-            self._guides.clear()
-            self._pinned.clear()
-        else:
-            self._guides.pop(self._guide_key(), None)
-        self._sync_rulers()
+        def clear():
+            if everywhere:
+                self._guides.clear()
+                self._pinned.clear()
+            else:
+                self._guides.pop(self._guide_key(), None)
+
+        self._edit_guides(clear)
 
 
 class RulerCorner(QWidget):

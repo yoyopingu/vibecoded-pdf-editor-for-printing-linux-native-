@@ -140,6 +140,32 @@ def test_a_pinned_guide_stays_on_every_page():
     return "orange on every page, cyan on its own"
 
 
+def test_guides_are_undone_and_redone():
+    vp, sv = _open_single_view(FX["normal"], 900, 700)
+    try:
+        sv.toggle_rulers(); _spin(10)
+        sv._drop_guide("h", _at_mm(sv, "h", 30.0))
+        sv._drop_guide("v", _at_mm(sv, "v", 40.0), True)
+        sv._guide_moved("v", 0, sv._view._pinned_v[0], True)    # a mere click
+        undo = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Z,
+                         Qt.KeyboardModifier.ControlModifier, "z")
+        sv.keyPressEvent(undo)
+        assert not sv._view._pinned_v and len(sv._view._guides_h) == 1
+        vp.history()
+        assert not sv._view._guides_h
+        vp.history(redo=True)
+        vp.history(redo=True)
+        assert len(sv._view._guides_h) == 1 and len(sv._view._pinned_v) == 1
+
+        sv._clear_guides(everywhere=True)
+        vp.history()
+        assert len(sv._view._guides_h) == 1 and len(sv._view._pinned_v) == 1
+        assert not sv.has_unsaved_text()
+    finally:
+        vp.deleteLater(); _app.processEvents()
+    return "add and clear, undone and redone"
+
+
 def test_distances_run_from_edge_to_edge_through_the_guides():
     mm = 72 / 25.4
     stretches = chain([150 * mm, 50 * mm, 400 * mm], 210 * mm)
