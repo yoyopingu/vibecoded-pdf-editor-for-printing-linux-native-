@@ -5,7 +5,7 @@ The toolbar and document tabs sit above the workspace. Tools either add an
 options column beside the document or supply a specialized preview workspace.
 """
 import os
-from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QLabel, QFrame, QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QLabel, QFileDialog, QMessageBox
 from PyQt6.QtCore import Qt
 from tools._base import BasePanel
 from tools.i18n import tr, set_language
@@ -174,10 +174,16 @@ class MainWindow(QMainWindow):
         # ── Seitenleiste ─────────────────────────────────────────────────────
         sidebar = QWidget()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(210)
+        # The page manager's width and margins, so the column edge stays put
+        # when switching between the two views.
+        sidebar.setFixedWidth(246)
         sb = QVBoxLayout(sidebar)
-        sb.setContentsMargins(0, 6, 0, 0)
+        sb.setContentsMargins(0, 0, 0, 0)
         sb.setSpacing(0)
+        nav = QVBoxLayout()
+        nav.setContentsMargins(14, 14, 14, 14)
+        nav.setSpacing(6)
+        sb.addLayout(nav)
 
         self._btns = []
         self._nav_index = 0
@@ -218,11 +224,6 @@ class MainWindow(QMainWindow):
         self.viewer.layout_requested.connect(self._show_layout)
 
         # Tools
-        tl = QLabel("  " + tr("WERKZEUGE"))
-        tl.setObjectName("sectionLabel")
-        tl.setContentsMargins(14, 8, 0, 2)
-        sb.addWidget(tl)
-
         for i, (label, PanelClass) in enumerate(TOOLS):
             idx = i + 1
             self._place_tool(PanelClass)
@@ -231,30 +232,27 @@ class MainWindow(QMainWindow):
                 continue
             btn = NavBtn(tr(label))
             btn.clicked.connect(lambda c, x=idx: self._switch(x))
-            sb.addWidget(btn); self._btns.append((idx, btn))
+            nav.addWidget(btn); self._btns.append((idx, btn))
 
         # Plugins
         plugins = discover_plugins()
         if plugins:
-            sep = QFrame(); sep.setObjectName("separator")
-            sep.setFrameShape(QFrame.Shape.HLine); sb.addWidget(sep)
-            pl = QLabel("  " + tr("PLUGINS")); pl.setObjectName("sectionLabel")
-            pl.setContentsMargins(14, 10, 0, 4); sb.addWidget(pl)
+            pl = QLabel(tr("PLUGINS")); pl.setObjectName("navSection")
+            nav.addSpacing(5); nav.addWidget(pl)
             for plabel, PCls in plugins:
                 btn = NavBtn(plabel.strip())
                 idx = len(self._by_nav)
                 btn.clicked.connect(lambda c, x=idx: self._switch(x))
-                sb.addWidget(btn); self._btns.append((idx, btn))
+                nav.addWidget(btn); self._btns.append((idx, btn))
                 self._place_tool(PCls)
 
         # ── App brand at the bottom ────────────────────────────────────────────
         # A footer row, not a dim footnote: the app icon, the app name in
         # full-strength bold, and the pre-release version right beside it.
         sb.addStretch()
-        sep = QFrame(); sep.setObjectName("separator")
-        sep.setFrameShape(QFrame.Shape.HLine); sb.addWidget(sep)
 
         footer = QWidget(); footer.setObjectName("appFooter")
+        footer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         fl = QHBoxLayout(footer)
         fl.setContentsMargins(14, 8, 14, 10)
         fl.setSpacing(8)

@@ -245,7 +245,6 @@ _EN: dict[str, str] = {
 
     # ── Sidebar ───────────────────────────────────────────────────────────────
     "Seiten-Viewer": "Page Viewer",
-    "WERKZEUGE": "TOOLS",
     "PLUGINS": "PLUGINS",
 
     # ── Tool names (sidebar nav) ──────────────────────────────────────────────

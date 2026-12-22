@@ -6,7 +6,8 @@ from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import Qt, QPoint
 from PyQt6.QtGui import (QPixmap, QPainter, QColor, QPen, QBrush,
                          QIcon, QPolygon)
-from tools.theme import SHELL_KEYS, set_viewer_theme, shell_colours
+from tools.theme import (SHELL_KEYS, set_viewer_theme, shell_colours,
+                         viewer_colours)
 
 
 def _build_style(dark: bool) -> str:
@@ -18,6 +19,9 @@ def _build_style(dark: bool) -> str:
     hundred times in the sheet below, and `{_BG}` reads better than a lookup.
     """
     c = shell_colours("dark" if dark else "light")
+    # The nav column takes the viewer palette, like the page manager and the
+    # tool options columns it sits beside.
+    v = viewer_colours("dark" if dark else "light")
     _BG    = c["BG"];           _PANEL   = c["PANEL"];      _TEXT  = c["TEXT"]
     _DIM   = c["DIM"];          _HOVER   = c["HOVER"];      _LINE  = c["LINE"]
     _IB    = c["INPUT_BG"];     _IBD     = c["INPUT_BORDER"]
@@ -25,8 +29,7 @@ def _build_style(dark: bool) -> str:
     _SEL   = c["SELECTION"];    _LHOV    = c["LIST_HOVER"]
     _TAB_B = c["TAB_BAR"];      _TAB_P   = c["TAB_PANE"]
     _SCB   = c["SCROLL_BAR"];   _SCT     = c["SCROLL_TRACK"]
-    _SB    = c["SIDE"];         _SB_LOGO = c["SIDEBAR_LOGO"]
-    _NB_TEXT = c["NAV_TEXT"];   _NB_HOV  = c["NAV_HOVER"]
+    _SB_LOGO = c["SIDEBAR_LOGO"]
     _NB_ACT_TEXT = c["NAV_ACTIVE_TEXT"]
     _VB_BG = c["VIEW_BTN"];     _VB_HOV  = c["VIEW_BTN_HOVER"]
     _BTN_DIS = c["BTN_DISABLED"]; _BTN_DIS_T = c["BTN_DISABLED_TEXT"]
@@ -34,11 +37,6 @@ def _build_style(dark: bool) -> str:
     _ON_ACC = c["ON_ACCENT"];   _CLOSE = c["CLOSE_BTN"]
 
     _ACC, _ACC_HOV, _ACC_PRS = c["ACC"], c["ACC_HOVER"], c["ACC_PRESSED"]
-    # Spelled out as rgba(): Qt reads a 9-character "#rrggbbaa" as "#aarrggbb"
-    # and would silently take the alpha byte for the red channel.
-    _r, _g, _b = (int(_ACC[1:][i:i+2], 16) for i in (0, 2, 4))
-    _ACC_DIM = f"rgba({_r},{_g},{_b},0.35)"     # nav hover marker
-
     return f"""
 * {{
     font-family: 'Noto Sans', 'DejaVu Sans', sans-serif;
@@ -101,13 +99,13 @@ QPushButton#titleBarBtn:last-child:hover {{ background: {_CLOSE}; color: {_ON_AC
 
 /* ── Sidebar ────────────────────────────────────────────── */
 QWidget#sidebar {{
-    background: {_SB};
-    border-right: 1px solid {_LINE};
+    background: {v["panel_bg"]};
+    border-right: 1px solid {v["border"]};
 }}
 QWidget#sidebarLogo {{ background: {_SB_LOGO}; }}
 QWidget#appFooter {{
     background: transparent;
-    border-top: 1px solid {_LINE};
+    border-top: 1px solid {v["border"]};
 }}
 QLabel#appLogo {{ background: transparent; }}
 QLabel#appName {{
@@ -120,19 +118,20 @@ QLabel#appVersion {{
 }}
 
 /* ── Nav buttons ────────────────────────────────────────── */
+QLabel#navSection {{
+    color: {v["dim"]}; font-size: 11px; font-weight: 600;
+}}
 QPushButton#navBtn {{
-    background: transparent; color: {_NB_TEXT};
-    border: none; border-left: 4px solid transparent;
-    padding: 9px 16px; text-align: left;
-    font-size: 12px; border-radius: 0; min-height: 36px;
+    background: {v["btn_bg"]}; color: {v["text"]};
+    border: 1px solid {v["border"]}; border-radius: 5px;
+    padding: 4px 10px; text-align: left; min-height: 22px;
 }}
 QPushButton#navBtn:hover {{
-    background: {_NB_HOV}; color: {_NB_ACT_TEXT};
-    border-left: 4px solid {_ACC_DIM};
+    background: {v["hover"]}; border-color: {v["acc"]};
 }}
+QPushButton#navBtn:focus {{ border-color: {v["acc"]}; }}
 QPushButton#navBtn[active="true"] {{
-    background: {_NB_HOV}; color: {_NB_ACT_TEXT};
-    border-left: 4px solid {_ACC}; font-weight: bold;
+    background: {v["sel_bg"]}; border-color: {v["acc"]};
 }}
 QPushButton#viewerBtn {{
     background: {_VB_BG}; color: {_NB_ACT_TEXT};
