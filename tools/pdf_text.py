@@ -14,6 +14,7 @@ import tempfile
 import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
+from functools import lru_cache
 from html import escape
 from itertools import groupby
 from pathlib import Path
@@ -29,14 +30,14 @@ from tools.pagebox import register_content_source, write_view_pages
 _sources = None
 
 
-def run_text_edit(job, source, region=None, replacement=None, expected=None, size=None):
+def run_text_edit(job, source, region=None, replacement=None, expected=None, size=None, formats=None):
     path, index, rotation = source
     with tempfile.TemporaryDirectory(prefix="copyshop_text_work_") as directory:
         work = Path(directory)
         (work / "request.json").write_text(json.dumps({
             "source": (os.path.abspath(path), index, rotation),
             "region": region, "replacement": replacement,
-            "expected": expected, "size": size,
+            "expected": expected, "size": size, "formats": formats,
         }), encoding="utf-8")
         report = Progress(job)
         result = report.run([sys.executable, "-m", "tools.pdf_text", directory],
@@ -187,9 +188,14 @@ def _display_box(fitz, page, rotation, box):
 def _describe(fitz, page, rotation):
     blocks = _spans(fitz, page)
     regions = _regions(fitz, page, blocks)
-    return {"status": "ready", "regions": [
+    faces, _ = _font_catalog()
+    families = {key[0] for key in faces}
+    families.update(_family(style[0]) for region in regions for _, style in region["runs"])
+    return {"status": "ready", "families": sorted(families, key=str.casefold), "regions": [
         {"text": region["text"], "box": _display_box(fitz, page, rotation, region["box"]),
          "lines": [_display_box(fitz, page, rotation, line["box"]) for line in region["lines"]],
+         "runs": [(text, _family(style[0]), bool(style[2] & 16), bool(style[2] & 2))
+                  for text, style in region["runs"]],
          "font": region["runs"][0][1][0], "size": region["runs"][0][1][1]}
         for region in regions]}
 
@@ -260,22 +266,73 @@ def _embeddable_font(data):
     return True
 
 
-def _installed_font(name):
-    # Compare PostScript names. Fontconfig returns a default face even when
-    # the requested font is missing, so accepting its first result is unsafe.
+@lru_cache(maxsize=1)
+def _font_catalog():
+    # Keep the picker and the writer on the same set of real faces. Fontconfig
+    # matching alone silently substitutes another family or synthesizes bold.
+    faces = {}
+    names = {}
+    for family, regular in (("Helvetica", "helv"), ("Times", "tiro"), ("Courier", "cour")):
+        prefix = regular[:2]
+        faces[family, False, False] = regular
+        faces[family, True, False] = prefix + "bo"
+        faces[family, False, True] = prefix + "it"
+        faces[family, True, True] = prefix + "bi"
     try:
-        answer = subprocess.run(
-            ["fc-match", "-f", "%{postscriptname}\n%{file}", "--", name],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2, check=True)
-        match, path = answer.stdout.splitlines()
-        if _font_key(match) == _font_key(name):
-            file = Path(path)
-            extension = file.suffix.lower().lstrip(".")
-            if extension in ("ttf", "otf"):
-                return file.read_bytes(), extension
+        result = subprocess.run(
+            ["fc-list", "-f", "%{family[0]}|%{postscriptname}|%{weight}|%{slant}|%{width}|%{index}|%{file}\n"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=4, check=True)
     except (OSError, ValueError, subprocess.SubprocessError):
-        pass  # Fontconfig is optional. MuPDF still supplies fallback faces.
-    return b"", ""
+        return faces, names
+    for line in sorted(result.stdout.splitlines()):
+        fields = line.split("|")
+        if len(fields) != 7:
+            continue
+        family, name, weight, slant, width, index, path = fields
+        # A collection or named variable instance cannot be embedded by
+        # passing the entire file to Story as a single face.
+        if index != "0" or not path.lower().endswith((".ttf", ".otf")) or not family:
+            continue
+        if name:
+            names[_font_key(name)] = family, Path(path)
+        if width == "100" and weight in ("80", "200") and slant in ("0", "100", "110"):
+            faces.setdefault((family, weight == "200", slant != "0"), Path(path))
+    return faces, names
+
+
+def _family(name):
+    _, names = _font_catalog()
+    if match := names.get(_font_key(name)):
+        return match[0]
+    base = name.split("+", 1)[-1]
+    # Story embeds the standard PDF families under their Nimbus names.
+    if base == "Times-Roman":
+        return "Times"
+    for suffix in ("Bold Italic", "Bold Oblique", "BoldItalic", "BoldOblique",
+                   "Regular", "Bold", "Italic", "Oblique"):
+        if base.endswith(("-" + suffix, " " + suffix)):
+            base = base[:-len(suffix) - 1]
+            break
+    return {"Nimbus Sans": "Helvetica", "Nimbus Roman": "Times",
+            "Nimbus Mono PS": "Courier"}.get(base, base)
+
+
+def _read_face(path):
+    try:
+        return path.read_bytes(), path.suffix.lower().lstrip(".")
+    except OSError:
+        return b"", ""
+
+
+def _formatted_runs(region, formats):
+    for text, index, family, bold, italic in formats:
+        name, size, flags, color, opacity = region["runs"][index][1]
+        new_flags = (flags & ~18) | (16 if bold else 0) | (2 if italic else 0)
+        if new_flags != flags or family != _family(name):
+            # A requested face must never reuse the old embedded font merely
+            # because it has the right glyphs.
+            name = (family, bold, italic)
+        yield text, (name, size, new_flags, color, opacity)
 
 
 def _matching_font(fitz, page, name, xref, required):
@@ -292,11 +349,34 @@ def _matching_font(fitz, page, name, xref, required):
         _, ext, _, data = page.parent.extract_font(xref)
         if usable(data, ext):
             return data, ext
-    data, ext = _installed_font(name)
+    _, names = _font_catalog()
+    match = names.get(_font_key(name))
+    data, ext = _read_face(match[1]) if match else (b"", "")
     return (data, ext) if usable(data, ext) else (b"", "")
 
 
-def _css_text(fitz, page, styled, scale):
+def _selected_face(fitz, page, fonts, regions, key, required):
+    faces, _ = _font_catalog()
+    face = faces.get(key)
+    if isinstance(face, Path):
+        data, ext = _read_face(face)
+        if _embeddable_font(data):
+            return data, ext
+    elif face:
+        return fitz.Font(face).buffer, "cff"
+    # A document can supply its own bold or italic sibling even when that
+    # family is absent on this computer. Subsets must cover the entire run.
+    for region in regions:
+        for _, (name, _, flags, _, _) in region["runs"]:
+            if (_family(name), bool(flags & 16), bool(flags & 2)) == key:
+                xref = fonts.get(_font_key(name))
+                data, ext = _matching_font(fitz, page, name, xref, required)
+                if data:
+                    return data, ext
+    return b"", ""
+
+
+def _css_text(fitz, page, regions, styled, scale):
     archive = fitz.Archive()
     fonts = {_font_key(entry[3]): entry[0] for entry in page.get_fonts()}
     css = ["body, div { margin:0; padding:0; }"]
@@ -306,10 +386,15 @@ def _css_text(fitz, page, styled, scale):
         name, size, flags, color, _opacity = style
         if style not in families:
             families[style] = ("monospace" if flags & 8 else "serif" if flags & 4 else "sans-serif")
-            xref = fonts.get(_font_key(name))
             required = {ord(char) for run, key in styled if key == style for char in run
                         if not char.isspace() and unicodedata.category(char) != "Cf"}
-            data, ext = _matching_font(fitz, page, name, xref, required)
+            if isinstance(name, tuple):
+                data, ext = _selected_face(fitz, page, fonts, regions, name, required)
+                if not data:
+                    return None
+            else:
+                xref = fonts.get(_font_key(name))
+                data, ext = _matching_font(fitz, page, name, xref, required)
             if data:
                 family = f"copyfont{len(families)}"
                 filename = f"{family}.{ext}"
@@ -365,7 +450,7 @@ def _layout_area(fitz, page, region, regions, obstacles):
     return fitz.Rect(left, box.y0, right, bottom)
 
 
-def _replacement_art(fitz, page, region, regions, replacement, art, obstacles, size):
+def _replacement_art(fitz, page, region, regions, replacement, art, obstacles, size, formats):
     if not replacement.strip():
         return None, "edited"
     area = _layout_area(fitz, page, region, regions, obstacles)
@@ -380,7 +465,12 @@ def _replacement_art(fitz, page, region, regions, replacement, art, obstacles, s
     # before the output is placed at the original baseline.
     padding = max(em * 2, 10)
     scratch = art.new_page(width=area.width + padding * 2, height=area.height + padding * 2)
-    html, css, archive = _css_text(fitz, page, _style_replacement(region, replacement), font_scale)
+    styled = (list(_formatted_runs(region, formats)) if formats is not None
+              else _style_replacement(region, replacement))
+    markup = _css_text(fitz, page, regions, styled, font_scale)
+    if markup is None:
+        return None, "face"
+    html, css, archive = markup
     leading = 1.15
     if len(region["lines"]) > 1:
         next_origin = fitz.Point(region["lines"][1]["spans"][0]["origin"]) * region["matrix"]
@@ -509,7 +599,7 @@ def _edit(fitz, work, request):
             return {"status": "unsupported"}
         region = regions[selected]
         shape, status = _replacement_art(fitz, page, region, regions, replacement,
-                                         art, obstacles, request["size"])
+                                         art, obstacles, request["size"], request["formats"])
         if status != "edited":
             return {"status": status}
         page = _remove_region(fitz, page, region, blocks)

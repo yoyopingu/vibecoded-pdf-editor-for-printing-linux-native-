@@ -1817,8 +1817,7 @@ class SinglePageView(QWidget):
             return
         self._view.select_text_region(index)
         region = self._text_regions[index]
-        self._text_editor.open_field(index, region)
-        self._text_editor.message(region["font"])
+        self._text_editor.open_field(index, region, self._text_families)
 
     def _discard_text_field(self):
         self._text_editor.close_field()
@@ -1826,15 +1825,15 @@ class SinglePageView(QWidget):
         self._view.setFocus()
         self._text_editor.message(tr("Einen umrandeten Textbereich anklicken."))
 
-    def _apply_text(self, replacement, size):
+    def _apply_text(self, replacement, size, formats):
         if self._text_job is None and self._text_editor.region is not None:
             self._text_editor.set_busy(True)
             self._text_editor.message(tr("Textänderung wird angewendet …"))
             # Keep full source precision unless the operator changes the size.
             font_size = size if size != self._text_editor.original_size else None
-            self._run_text_edit(self._text_editor.region, replacement, self._text_editor.original, font_size)
+            self._run_text_edit(self._text_editor.region, replacement, self._text_editor.original, font_size, formats)
 
-    def _run_text_edit(self, index=None, replacement=None, expected=None, size=None):
+    def _run_text_edit(self, index=None, replacement=None, expected=None, size=None, formats=None):
         uid, source, _ = self._text_key
         model = self.model
         generation = self._text_generation
@@ -1860,6 +1859,7 @@ class SinglePageView(QWidget):
             status = result["status"]
             if status == "ready":
                 self._text_regions = result["regions"]
+                self._text_families = result["families"]
                 self._view.set_text_regions(self._text_regions)
                 if self._text_regions:
                     self._text_editor.message(tr("Einen umrandeten Textbereich anklicken."))
@@ -1880,6 +1880,7 @@ class SinglePageView(QWidget):
                 return
             message = {
                 "unsupported": tr("Dieser PDF-Text kann nicht sicher ersetzt werden."),
+                "face": tr("Schriftschnitt nicht verfügbar oder nicht einbettbar. Andere Schriftart wählen."),
                 "characters": tr("Für einige Zeichen fehlt eine passende Schrift."),
                 "too-long": tr("Der Ersatztext passt nicht in den verfügbaren Platz."),
                 "missing": tr("Für die Textbearbeitung fehlt PyMuPDF."),
@@ -1887,7 +1888,7 @@ class SinglePageView(QWidget):
             self._text_editor.set_busy(False)
             self._text_editor.message(message)
 
-        job = submit(lambda task: run_text_edit(task, source, index, replacement, expected, size),
+        job = submit(lambda task: run_text_edit(task, source, index, replacement, expected, size, formats),
                      owner=owning_tab(self) or self, name="edit-pdf-text",
                      on_done=done, on_error=failed, on_finished=finish)
         self._text_job = job

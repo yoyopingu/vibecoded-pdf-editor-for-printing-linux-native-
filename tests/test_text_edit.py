@@ -228,3 +228,53 @@ def test_shaped_text_keeps_its_anchor_and_logical_text_when_reedited():
             with again["pending"] as updated:
                 text = PdfReader(Path(updated) / "page.pdf").pages[0].extract_text()
                 assert "Edited again" in text and "Leave this" in text
+
+
+def test_pen_changes_selected_word_style_and_reopens_saved_fonts():
+    source = os.path.join(_TMP, "text_faces.pdf")
+    canvas = Canvas(source, pagesize=(300, 180))
+    canvas.setFont("Helvetica-BoldOblique", 16)
+    canvas.drawString(20, 120, "Some words")
+    canvas.save()
+    viewer, single = _open_single_view(source)
+    try:
+        tab = viewer.tabs.currentWidget()
+        single._navigation.pen.click()
+        assert _settle(viewer, lambda: single._text_job is None)
+        single._pick_text(0)
+        editor = single._text_editor
+        assert editor.family.currentText() == "Helvetica"
+        assert editor.bold.isChecked() and editor.italic.isChecked()
+        assert not editor.apply.isEnabled()
+        cursor = editor.input.textCursor()
+        cursor.setPosition(0)
+        cursor.setPosition(4, cursor.MoveMode.KeepAnchor)
+        editor.input.setTextCursor(cursor)
+        QTest.mouseClick(editor.bold, Qt.MouseButton.LeftButton)
+        assert not editor.bold.isChecked() and editor.apply.isEnabled()
+        QTest.keyClick(editor.input, Qt.Key.Key_I, Qt.KeyboardModifier.ControlModifier)
+        assert not editor.italic.isChecked()
+        editor.family.setCurrentText("Courier")
+        assert editor.has_draft()
+        editor.input.selectAll()
+        assert editor.family.currentIndex() == -1
+        editor.apply.click()
+        assert _settle(viewer, lambda: single._text_job is None)
+        assert tab.model.foreign_src, editor.status.text()
+        saved = os.path.join(_TMP, "text_faces_saved.pdf")
+        tab.save_to(saved)
+        job = Job(lambda _job: None)
+        info = run_text_edit(job, (saved, 0, 0))["regions"][0]
+        assert info["runs"] == [["Some", "Courier", False, False],
+                                [" words", "Helvetica", True, True]], info
+        again = run_text_edit(job, (saved, 0, 0), 0, "Some words", "Some words",
+                              formats=[("Some words", 0, "Times", True, True)])
+        assert again["status"] == "edited"
+        with again["pending"] as directory:
+            page = str(Path(directory) / "page.pdf")
+            info = run_text_edit(job, (page, 0, 0))["regions"][0]
+            assert info["runs"] == [["Some words", "Times", True, True]], info
+    finally:
+        viewer.close()
+        viewer.deleteLater()
+        _app.processEvents()
