@@ -9,6 +9,33 @@ Both pikepdf pages (``.obj``) and pypdf pages (the page is the dictionary)
 are accepted. The rectangle is the CropBox clipped to the MediaBox, which is
 what the PDF spec says a viewer displays, and what pdfium reports.
 """
+import os
+
+
+_content_sources = {}
+
+
+def _file_revision(path):
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _content_source(path):
+    record = _content_sources.get(path)
+    if record is not None and _file_revision(record[0]) == record[2]:
+        return record[:2]
+    return None
+
+
+def register_content_source(path, original, index):
+    """Associate a one-page content edit with its page in the original file."""
+    original, index = _content_source(original) or (original, index)
+    revision = _file_revision(original)
+    if revision is not None:
+        _content_sources[path] = (original, index, revision)
 
 
 def _page_node(page):
@@ -197,41 +224,58 @@ def write_view_pages(writer, sources, rotations=None, check=None):
     has to be turned on its own (see add_turned_page).
     """
     from pypdf import PdfReader
+    from pypdf.generic import NameObject
     if rotations is None:
         rotations = [0] * len(sources)
     if len(rotations) != len(sources):
         raise ValueError("rotations must have one entry per source")
     readers = {}
     written = []
-    runs = []                      # [(path, [(index, rotation), ...]), ...]
+    runs = []
     for (path, index), rot in zip(sources, rotations):
-        if runs and runs[-1][0] == path:
-            runs[-1][1].append((index, rot))
+        edited = _content_source(path) if index == 0 else None
+        # An edited page's standalone copy supplies its render. When writing
+        # the document, append its original page in the same run as its peers
+        # so pypdf can translate internal links and retain form relationships.
+        original, page_index = edited or (path, index)
+        item = (page_index, rot, path if edited else None)
+        if runs and runs[-1][0] == original:
+            runs[-1][1].append(item)
         else:
-            runs.append((path, [(index, rot)]))
+            runs.append((original, [item]))
+
+    def reader_for(path):
+        reader = readers.get(path)
+        if reader is None:
+            reader = readers[path] = PdfReader(path, strict=False)
+            # Keep the translations for the reader across subsequent runs.
+            writer.reset_translation(reader)
+        return reader
+
     try:
         for path, items in runs:
             if check is not None:
                 check()
-            reader = readers.get(path)
-            if reader is None:
-                reader = PdfReader(path, strict=False)
-                readers[path] = reader
-                # Once per reader: a second reset would throw away the
-                # mapping of the pages already copied and copy the shared
-                # resources a second time.
-                writer.reset_translation(reader)
+            reader = reader_for(path)
             # A stale index (a page that is no longer in the file) is skipped
             # rather than raised: the page manager can hold one after a failed
             # insert, and one missing page must not lose the whole document.
-            items = [(i, r) for i, r in items if 0 <= i < len(reader.pages)]
+            items = [item for item in items if 0 <= item[0] < len(reader.pages)]
             if not items:
                 continue
             before = len(writer.pages)
-            writer.append(reader, pages=[i for i, _ in items],
-                          import_outline=False)
-            for offset, (_, rot) in enumerate(items):
+            # Do not clone a replaced stream at all. Reassigning /Contents
+            # afterwards still leaves the unused original data in the writer.
+            content_keys = ("/Contents", "/Resources") if any(item[2] for item in items) else ()
+            writer.append(reader, pages=[i for i, _, _ in items],
+                          import_outline=False, excluded_fields=content_keys)
+            for offset, (index, rot, content) in enumerate(items):
                 page = writer.pages[before + offset]
+                if content_keys:
+                    replacement = reader_for(content).pages[0] if content else reader.pages[index]
+                    for key in content_keys:
+                        if key in replacement:
+                            page[NameObject(key)] = replacement.raw_get(key).clone(writer)
                 if rot:
                     page.rotate(rot)
                 written.append(page)
@@ -291,7 +335,6 @@ def crop_page_file(src_path, index, extra_rotation, fractions):
     ``fractions`` is (x0, y0, x1, y1) in displayed page coordinates, measured
     from the top-left like the viewer's rectangle. Returns the temp file path.
     """
-    import os
     import tempfile
     from pypdf import PdfWriter
     from pypdf.generic import RectangleObject

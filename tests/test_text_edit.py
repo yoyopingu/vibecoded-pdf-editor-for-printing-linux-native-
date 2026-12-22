@@ -1,18 +1,18 @@
 """Exercise the pen through a click and check that the change survives PDF save."""
 import os
 from pathlib import Path
-from unittest.mock import patch
 
+import pikepdf
 from PIL import Image
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QInputDialog
 from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen.canvas import Canvas
 
 from tests.support import _TMP, _app, _open_single_view, _settle
 from tools.jobs import Job
-from tools.pdf_text import run_text_edit
+from tools.pdf_text import keep_edited_page, run_text_edit
+from tools.pagebox import write_view_pages
 
 
 def test_pen_edits_the_displayed_copy_and_saves_it_with_its_form():
@@ -54,12 +54,21 @@ def test_pen_edits_the_displayed_copy_and_saves_it_with_its_form():
         fx, fy = (280 - 46) / 270, (187 - 15) / 210
         hit = QPoint(round(sheet.left() + fx * sheet.width()),
                      round(sheet.top() + fy * sheet.height()))
-        with patch.object(QInputDialog, "getText", return_value=("Müller", True)) as dialog:
-            QTest.mouseClick(single._navigation.pen, Qt.MouseButton.LeftButton)
-            QTest.mouseClick(single._view, Qt.MouseButton.LeftButton, pos=hit)
-            assert _settle(viewer, lambda: single._text_job is None)
-        assert uid in model.foreign_src, single._text_status.text()
-        assert dialog.call_args.kwargs["text"] == "Muller"
+        editor = single._text_editor
+        assert not editor.isVisible()
+        QTest.mouseClick(single._navigation.pen, Qt.MouseButton.LeftButton)
+        assert editor.isVisible() and not editor.input.isVisible()
+        assert _settle(viewer, lambda: single._text_job is None)
+        assert len(single._text_regions) == 2, editor.status.text()
+        QTest.mouseClick(single._view, Qt.MouseButton.LeftButton, pos=hit)
+        assert editor.input.isVisible()
+        assert editor.input.toPlainText() == "Muller"
+        editor.input.setPlainText("Müller")
+        single.go_to(1)
+        assert single._current == 1 and editor.input.toPlainText() == "Müller"
+        QTest.mouseClick(editor.apply, Qt.MouseButton.LeftButton)
+        assert _settle(viewer, lambda: single._text_job is None)
+        assert uid in model.foreign_src, editor.status.text()
         assert original_uid not in model.foreign_src
         page_path, _ = model.foreign_src[uid]
         assert PdfReader(page_path).pages[0].images
@@ -81,10 +90,11 @@ def test_pen_edits_the_displayed_copy_and_saves_it_with_its_form():
         sheet = single._view._sheet_rect()
         hit = QPoint(round(sheet.left() + fx * sheet.width()),
                      round(sheet.top() + fy * sheet.height()))
-        with patch.object(QInputDialog, "getText", return_value=("", False)) as dialog:
-            QTest.mouseClick(single._view, Qt.MouseButton.LeftButton, pos=hit)
-            assert _settle(viewer, lambda: single._text_job is None)
-        assert dialog.call_args.kwargs["text"] == "Müller"
+        assert _settle(viewer, lambda: single._text_job is None)
+        QTest.mouseClick(single._view, Qt.MouseButton.LeftButton, pos=hit)
+        assert editor.input.toPlainText() == "Müller" and editor.input.isVisible()
+        QTest.keyClick(editor.input, Qt.Key.Key_Escape)
+        assert not editor.input.isVisible() and single._navigation.pen.isChecked()
         QTest.keyClick(single._view, Qt.Key.Key_Escape)
         assert not single._navigation.pen.isChecked()
 
@@ -114,11 +124,107 @@ def test_edit_can_delete_a_run_and_rejects_text_that_does_not_fit():
     canvas.showPage()
     canvas.save()
     job = Job(lambda _job: None)
-    args = job, (source, 0, 0), (25 / 250, 45 / 150)
-    assert run_text_edit(*args) == {"status": "found", "text": "Remove me"}
-    result = run_text_edit(*args, "Too long " * 20, "Remove me")
+    args = job, (source, 0, 0)
+    boxes = run_text_edit(*args)["regions"]
+    assert [box["text"] for box in boxes] == ["Remove me", "Keep me"]
+    result = run_text_edit(*args, 0, "Too long " * 80, "Remove me")
     assert result == {"status": "too-long"}
-    result = run_text_edit(*args, "", "Remove me")
+    result = run_text_edit(*args, 0, "", "Remove me")
     assert result["status"] == "edited"
     with result["pending"] as directory:
         assert PdfReader(Path(directory) / "page.pdf").pages[0].extract_text().strip() == "Keep me"
+
+
+def test_multiline_unicode_and_font_size_with_hidden_text_and_internal_link():
+    source = os.path.join(_TMP, "text_link.pdf")
+    canvas = Canvas(source, pagesize=(360, 240))
+    canvas.setFont("Helvetica-Bold", 14)
+    canvas.drawString(30, 180, "Opening heading goes here")
+    canvas.setFont("Helvetica", 14)
+    canvas.drawString(30, 163, "The second line stays distinct")
+    canvas.linkRect("", "next", (30, 161, 220, 195))
+    hidden = canvas.beginText(30, 100)
+    hidden.setTextRenderMode(3)
+    hidden.textOut("Hidden OCR")
+    canvas.drawText(hidden)
+    canvas.showPage()
+    canvas.bookmarkPage("next")
+    canvas.drawString(35, 185, "Link destination")
+    canvas.showPage()
+    canvas.save()
+
+    job = Job(lambda _job: None)
+    args = job, (source, 0, 0)
+    regions = run_text_edit(*args)["regions"]
+    assert len(regions) == 1, regions
+    old = "Opening heading goes here\nThe second line stays distinct"
+    assert regions[0]["text"] == old
+    new = "Новый заголовок 世界\nThe second line stays distinct"
+    result = run_text_edit(*args, 0, new, old, size=12)
+    assert result["status"] == "edited"
+    edited = keep_edited_page(result["pending"], args[1])
+    output = Path(_TMP) / "text_link_saved.pdf"
+    with PdfWriter() as writer:
+        write_view_pages(writer, [(edited, 0), (source, 1)])
+        writer.write(output)
+    with PdfReader(output) as reader:
+        assert "Новый заголовок" in reader.pages[0].extract_text()
+        assert "世界" in reader.pages[0].extract_text()
+        assert "The second line stays distinct" in reader.pages[0].extract_text()
+        assert "Hidden OCR" in reader.pages[0].extract_text()
+        assert reader.pages[0]["/Annots"][0].get_object()["/Dest"][0] == reader.pages[1].indirect_reference
+        assert "Link destination" in reader.pages[1].extract_text()
+    with pikepdf.open(output) as pdf:
+        assert not any(b"Opening heading goes here" in obj.read_bytes()
+                       for obj in pdf.objects if isinstance(obj, pikepdf.Stream))
+    reloaded = run_text_edit(job, (str(output), 0, 0))["regions"]
+    assert reloaded[0]["text"] == new
+    assert abs(reloaded[0]["size"] - 12) < .02
+
+
+def test_sideways_text_keeps_its_direction_and_can_be_edited_again():
+    source = os.path.join(_TMP, "text_sideways.pdf")
+    canvas = Canvas(source, pagesize=(300, 240))
+    canvas.translate(100, 25)
+    canvas.rotate(90)
+    canvas.setFont("Times-Bold", 15)
+    canvas.drawString(0, 0, "Original")
+    canvas.save()
+    job = Job(lambda _job: None)
+    result = run_text_edit(job, (source, 0, 0), 0, "Replacement", "Original")
+    assert result["status"] == "edited"
+    with result["pending"] as directory:
+        path = str(Path(directory) / "page.pdf")
+        box = run_text_edit(job, (path, 0, 0))["regions"][0]
+        x0, y0, x1, y1 = box["box"]
+        assert y1 - y0 > 4 * (x1 - x0)
+        edit = run_text_edit(job, (path, 0, 0), 0, "Another edit", "Replacement")
+        assert edit["status"] == "edited"
+        with edit["pending"] as edited_again:
+            text = PdfReader(Path(edited_again) / "page.pdf").pages[0].extract_text().strip()
+            assert text == "Another edit"
+
+
+def test_shaped_text_keeps_its_anchor_and_logical_text_when_reedited():
+    source = os.path.join(_TMP, "text_shaping.pdf")
+    canvas = Canvas(source, pagesize=(300, 240))
+    canvas.setFont("Helvetica", 16)
+    canvas.drawString(35, 185, "Replace this")
+    canvas.drawString(35, 35, "Leave this")
+    canvas.save()
+    job = Job(lambda _job: None)
+
+    for replacement in ("नमस्ते दुनिया", "مرحبا بالعالم"):
+        result = run_text_edit(job, (source, 0, 0), 0, replacement, "Replace this")
+        assert result["status"] == "edited"
+        with result["pending"] as directory:
+            path = str(Path(directory) / "page.pdf")
+            boxes = run_text_edit(job, (path, 0, 0))["regions"]
+            index = next(i for i, box in enumerate(boxes) if box["text"] != "Leave this")
+            assert boxes[index]["text"] == replacement
+            assert abs(boxes[index]["box"][0] * 300 - 35) < .1
+            again = run_text_edit(job, (path, 0, 0), index, "Edited again", replacement)
+            assert again["status"] == "edited"
+            with again["pending"] as updated:
+                text = PdfReader(Path(updated) / "page.pdf").pages[0].extract_text()
+                assert "Edited again" in text and "Leave this" in text

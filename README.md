@@ -404,14 +404,20 @@ Saving the document keeps the rough crop. For precise crop margins use
 
 ### Edit existing text
 
-Click the pen beside the ruler in the single-page viewer, then click the text
-you want to change. Replace the selected text run or clear the field to remove
-it. **Ctrl+Z** and **Ctrl+Y** undo and redo the edit. **Ctrl+S** saves it.
+Click the pen beside the ruler in the single-page viewer to outline the
+editable text areas. Click an outline to edit the text in place. You can
+change the point size, edit several lines together, or clear the field to
+remove the text. Click **Apply** or press **Ctrl+Enter** to apply the change.
+**Ctrl+Z** and **Ctrl+Y** undo and redo applied edits. **Ctrl+S** saves the PDF.
 
-The editor works on horizontal Western European text that is already part of
-the PDF page. It fits the replacement on the same line using a standard font
-with similar styling. Image-only scans, text outlines and the hidden OCR
-layer of a scan cannot be edited with the pen.
+Replacement text is shaped for its script and can wrap within the available
+area. The editor uses the original font when the embedded or installed
+font has the needed glyphs. It uses a fallback font when necessary. It
+preserves the rest of the page and refuses edits that would remove neighboring
+text or overrun the available area. Image-only scans, outlined lettering,
+hidden OCR text, and text with an unusable glyph mapping cannot be edited this
+way. Vertical typesetting is separate from ordinary text rotated on the page
+and is outside this tool's editing support.
 
 ### Save and convert
 

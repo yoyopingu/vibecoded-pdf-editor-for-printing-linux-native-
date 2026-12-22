@@ -5,10 +5,17 @@ Only the edited content and its resources come back from MuPDF. The view-page
 writer supplies the page boxes, annotations and AcroForm used by save and print.
 """
 import json
+import math
 import os
+import struct
+import subprocess
 import sys
 import tempfile
+import unicodedata
 from collections import Counter
+from difflib import SequenceMatcher
+from html import escape
+from itertools import groupby
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,20 +23,20 @@ import pikepdf
 from pypdf import PdfWriter
 
 from tools.jobs import Progress
-from tools.pagebox import write_view_pages
+from tools.pagebox import register_content_source, write_view_pages
 
 
 _sources = None
 
 
-def run_text_edit(job, source, fractions, replacement=None, expected=None):
+def run_text_edit(job, source, region=None, replacement=None, expected=None, size=None):
     path, index, rotation = source
     with tempfile.TemporaryDirectory(prefix="copyshop_text_work_") as directory:
         work = Path(directory)
         (work / "request.json").write_text(json.dumps({
             "source": (os.path.abspath(path), index, rotation),
-            "point": fractions, "replacement": replacement,
-            "expected": expected,
+            "region": region, "replacement": replacement,
+            "expected": expected, "size": size,
         }), encoding="utf-8")
         report = Progress(job)
         result = report.run([sys.executable, "-m", "tools.pdf_text", directory],
@@ -46,143 +53,475 @@ def run_text_edit(job, source, fractions, replacement=None, expected=None):
         return response
 
 
-def keep_edited_page(pending):
+def keep_edited_page(pending, source):
     # A page can be copied to another tab, which can outlive the editing tab.
     global _sources
     if _sources is None:
         _sources = tempfile.TemporaryDirectory(prefix="copyshop_text_pages_")
     path = os.path.join(_sources.name, f"{uuid4().hex}.pdf")
     os.replace(os.path.join(pending.name, "page.pdf"), path)
+    register_content_source(path, *source[:2])
     return path
 
 
+def _normalized(text):
+    # Ligatures and Arabic presentation forms are shaping choices. Put their
+    # logical characters in the editor so the next layout can shape them again.
+    return "".join(unicodedata.normalize("NFKC", char) if
+                   0xFB00 <= ord(char) <= 0xFDFF or 0xFE70 <= ord(char) <= 0xFEFC
+                   else char for char in text)
+
+
 def _spans(fitz, page):
-    data = page.get_text("rawdict", flags=fitz.TEXTFLAGS_RAWDICT & ~fitz.TEXT_PRESERVE_IMAGES)
-    return [(line, span) for block in data["blocks"]
-            for line in block.get("lines", ()) for span in line["spans"]]
+    flags = fitz.TEXTFLAGS_RAWDICT & ~fitz.TEXT_PRESERVE_IMAGES
+    return page.get_text("rawdict", flags=flags)["blocks"]
 
 
-def _hit(fitz, page, rotation, fractions):
-    x, y = fractions
-    x, y = ((x, y), (y, 1 - x), (1 - x, 1 - y), (1 - y, x))[rotation // 90 % 4]
-    point = fitz.Point(x * page.rect.width, y * page.rect.height) * page.derotation_matrix
-    spans = _spans(fitz, page)
-    hits = [(line, span) for line, span in spans
-            if any(not char["c"].isspace() and point in fitz.Rect(char["bbox"])
-                   for char in span["chars"])]
-    if len(hits) != 1:
-        return ("unsupported" if hits else "no-text"), None, spans
-    line, span = hits[0]
-    text = "".join(char["c"] for char in span["chars"])
-    # The editor positions straight, solid left-to-right text on its baseline.
-    if (line["wmode"] != 0 or line["dir"][0] < .9999 or abs(line["dir"][1]) > .001
-            or not _simple_text(text)):
-        return "unsupported", None, spans
-    # A visible fill trace also excludes the hidden OCR layer of a scan.
-    origin = fitz.Point(span["origin"])
-    trace = next((item for item in page.get_texttrace()
-                  if item["type"] == 0 and item["opacity"] == 1
-                  and any(abs(fitz.Point(char[2]) - origin) < .02 for char in item["chars"])), None)
-    if trace is None:
-        return "unsupported", None, spans
-    span["fill"] = trace["color"]
-    return text, span, spans
+def _union(fitz, boxes):
+    result = fitz.Rect()
+    for box in boxes:
+        result |= fitz.Rect(box)
+    return result
 
 
-def _simple_text(text):
-    # The PDF base fonts provide Western European glyphs with WinAnsi encoding.
-    try:
-        text.encode("cp1252")
-    except UnicodeEncodeError:
-        return False
-    return all(char.isprintable() for char in text)
-
-
-def _glyphs(spans):
-    # Synthetic spaces may be added or dropped when surrounding text changes.
+def _glyphs(blocks):
     return Counter((char["c"], *(round(value, 2) for value in char["origin"]))
-                   for _, span in spans for char in span["chars"] if not char["c"].isspace())
+                   for block in blocks for line in block.get("lines", ())
+                   for span in line["spans"] for char in span["chars"]
+                   if not char["c"].isspace())
 
 
-def _base_font(span):
-    flags = span["flags"]
-    style = (2 if flags & 16 else 0) + (1 if flags & 2 else 0)
-    if flags & 8:
-        return ("cour", "coit", "cobo", "cobi")[style]
-    if flags & 4:
-        return ("tiro", "tiit", "tibo", "tibi")[style]
-    return ("helv", "heit", "hebo", "hebi")[style]
+def _transform(fitz, direction):
+    x, y = direction
+    return fitz.Matrix(x, -y, y, x, 0, 0)
 
 
-def _replace(fitz, page, span, spans, text):
-    if not _simple_text(text):
-        return "characters"
-    box = fitz.Rect(span["bbox"])
-    origin = fitz.Point(span["origin"])
-    font = _base_font(span)
-    size = span["size"]
-    width = fitz.get_text_length(text, fontname=font, fontsize=size)
-    # Allow a wider correction up to the nearest text on its right. Keep a
-    # modest amount of fitting for small metric differences in the substitute.
-    limit = (page.rect * page.derotation_matrix).x1
-    for _, other in spans:
-        if other is span:
+def _visible_spans(fitz, page):
+    # The extraction API also sees invisible OCR. Correlate with painted
+    # glyphs, including stroked and translucent text, before offering a box.
+    painted = {}
+    for run in page.get_texttrace():
+        if run["type"] not in (0, 1) or run["opacity"] <= 0:
             continue
-        neighbour = fitz.Rect(other["bbox"])
-        if neighbour.x0 >= box.x1 - .01 and min(box.y1, neighbour.y1) > max(box.y0, neighbour.y0):
-            limit = min(limit, max(box.x1, neighbour.x0 - size * .2))
-    scale = min(1., (limit - origin.x) / width) if width else 1.
-    if scale < .85:
-        return "too-long"
+        for _, _, origin, _ in run["chars"]:
+            key = _font_key(run["font"]), *(round(value, 2) for value in origin)
+            painted[key] = run
+    return painted
 
-    expected = _glyphs(spans) - _glyphs([(None, span)])
-    # Keep vector art and images, and use no fill so backgrounds stay visible.
-    page.add_redact_annot(box + (.01, .01, -.01, -.01), fill=False, cross_out=False)
+
+def _style_key(span):
+    return span["font"], span["size"], span["flags"], span["color"], span["opacity"]
+
+
+def _text_lines(fitz, block, painted):
+    for line in block.get("lines", ()):
+        if line["wmode"] != 0:
+            continue
+        matrix = _transform(fitz, line["dir"])
+        spans = []
+        for span in line["spans"]:
+            text = _normalized("".join(char["c"] for char in span["chars"]))
+            font = _font_key(span["font"])
+            run = next((painted[key] for char in span["chars"]
+                        if (key := (font, *(round(v, 2) for v in char["origin"]))) in painted), None)
+            if "\ufffd" in text or span.get("alpha", 255) == 0:
+                continue
+            # Spaces can have their own extracted span, especially in bidi text.
+            if run is None and text.strip() and not span.get("char_flags", 0) & 0x18:
+                continue
+            opacity = run["opacity"] if run else span.get("alpha", 255) / 255
+            spans.append({**span, "text": text, "opacity": opacity,
+                          "local": fitz.Rect(span["bbox"]) * matrix})
+        if any(span["text"].strip() for span in spans):
+            yield {"box": _union(fitz, (span["bbox"] for span in spans)),
+                   "local": _union(fitz, (span["local"] for span in spans)),
+                   "dir": line["dir"], "spans": spans, "matrix": matrix}
+
+
+def _regions(fitz, page, blocks):
+    painted = _visible_spans(fitz, page)
+    regions = []
+    for block in blocks:
+        group = []
+        for line in _text_lines(fitz, block, painted):
+            if group:
+                previous = group[-1]
+                before, after = previous["local"], line["local"]
+                em = max(span["size"] for span in previous["spans"])
+                # MuPDF sometimes puts columns and same-row labels in one
+                # block. Only group aligned lines at ordinary leading.
+                if (line["dir"] != previous["dir"] or after.y0 < before.y0 + em * .35
+                        or after.y0 - before.y1 > em * .9
+                        or min(after.x1, before.x1) <= max(after.x0, before.x0)
+                        or min(abs(after.x0 - before.x0), abs(after.x1 - before.x1)) > em):
+                    regions.append(_region(fitz, group))
+                    group = []
+            group.append(line)
+        if group:
+            regions.append(_region(fitz, group))
+    _restore_logical_text(fitz, page, regions)
+    return regions
+
+
+def _region(fitz, lines):
+    runs = []
+    for line in lines:
+        if runs:
+            runs.append(("\n", runs[-1][1]))
+        for span in line["spans"]:
+            runs.append((span["text"], _style_key(span)))
+    return {"text": "".join(text for text, _ in runs), "runs": runs, "lines": lines,
+            "matrix": lines[0]["matrix"], "direction": lines[0]["dir"],
+            "box": _union(fitz, (line["box"] for line in lines)),
+            "local": _union(fitz, (line["local"] for line in lines))}
+
+
+def _display_box(fitz, page, rotation, box):
+    rect = box * page.rotation_matrix
+    x0, x1 = rect.x0 / page.rect.width, rect.x1 / page.rect.width
+    y0, y1 = rect.y0 / page.rect.height, rect.y1 / page.rect.height
+    return ((x0, y0, x1, y1), (1 - y1, x0, 1 - y0, x1),
+            (1 - x1, 1 - y1, 1 - x0, 1 - y0), (y0, 1 - x1, y1, 1 - x0))[rotation // 90 % 4]
+
+
+def _describe(fitz, page, rotation):
+    blocks = _spans(fitz, page)
+    regions = _regions(fitz, page, blocks)
+    return {"status": "ready", "regions": [
+        {"text": region["text"], "box": _display_box(fitz, page, rotation, region["box"]),
+         "lines": [_display_box(fitz, page, rotation, line["box"]) for line in region["lines"]],
+         "font": region["runs"][0][1][0], "size": region["runs"][0][1][1]}
+        for region in regions]}
+
+
+def _restore_logical_text(fitz, page, regions):
+    # A tagged Story form can map several logical characters to one glyph.
+    # MuPDF's geometry is useful in that case, but its extraction can repeat
+    # part of the cluster. Recover the exact edit from that form's PDF text.
+    forms = {xref: (parent, bounds) for xref, _, parent, bounds in page.get_xobjects()}
+    doc = page.parent
+    for form in forms:
+        kind, text = doc.xref_get_key(form, "CopyShopLogicalText")
+        if kind != "string":
+            continue
+        top = form
+        for _ in range(32):
+            parent, bounds = forms[top]
+            if not parent:
+                box = fitz.Rect(bounds) * page.transformation_matrix
+                matches = [region for region in regions if box.contains(region["box"])]
+                if len(matches) == 1:
+                    region = matches[0]
+                    region["text"] = text
+                    region["runs"] = [(text, region["runs"][0][1])]
+                    region["logical_form"] = form
+                break
+            if parent not in forms:
+                break
+            top = parent
+
+
+def _without_annotations(page):
+    doc = page.parent
+    doc.xref_set_key(page.xref, "Annots", "null")
+    return doc.reload_page(page)
+
+
+def _style_replacement(region, replacement):
+    text = region["text"]
+    styles = [style for run, style in region["runs"] for _ in run]
+    chunks = []
+    for tag, start, end, a, b in SequenceMatcher(None, text, replacement).get_opcodes():
+        if tag == "equal":
+            chunks.extend(zip(replacement[a:b], styles[start:end]))
+        elif tag in ("replace", "insert"):
+            style = styles[min(start, len(styles) - 1)]
+            chunks.extend((char, style) for char in replacement[a:b])
+    return [("".join(char for char, _ in chunk), style)
+            for style, chunk in groupby(chunks, key=lambda pair: pair[1])]
+
+
+def _font_key(name):
+    return "".join(c for c in name.split("+", 1)[-1].lower() if c.isalnum())
+
+
+def _embeddable_font(data):
+    # This editor subsets its replacement fonts. Do not copy installed fonts
+    # whose OpenType flags prohibit embedding or subsetting.
+    if data[:4] not in (b"\x00\x01\x00\x00", b"OTTO", b"true") or len(data) < 12:
+        return False
+    count = struct.unpack_from(">H", data, 4)[0]
+    if 12 + count * 16 > len(data):
+        return False
+    for tag, _, offset, length in struct.iter_unpack(">4sIII", data[12:12 + count * 16]):
+        if tag == b"OS/2":
+            return (length >= 10 and offset + 10 <= len(data)
+                    and not struct.unpack_from(">H", data, offset + 8)[0] & 0x0302)
+    return True
+
+
+def _installed_font(name):
+    # Compare PostScript names. Fontconfig returns a default face even when
+    # the requested font is missing, so accepting its first result is unsafe.
+    try:
+        answer = subprocess.run(
+            ["fc-match", "-f", "%{postscriptname}\n%{file}", "--", name],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2, check=True)
+        match, path = answer.stdout.splitlines()
+        if _font_key(match) == _font_key(name):
+            file = Path(path)
+            extension = file.suffix.lower().lstrip(".")
+            if extension in ("ttf", "otf"):
+                return file.read_bytes(), extension
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass  # Fontconfig is optional. MuPDF still supplies fallback faces.
+    return b"", ""
+
+
+def _matching_font(fitz, page, name, xref, required):
+    def usable(data, ext):
+        if not data or not (ext == "cff" or _embeddable_font(data)):
+            return False
+        try:
+            font = fitz.Font(fontbuffer=data)
+            return all(font.has_glyph(char) for char in required)
+        except (ValueError, RuntimeError):
+            return False
+
+    if xref:
+        _, ext, _, data = page.parent.extract_font(xref)
+        if usable(data, ext):
+            return data, ext
+    data, ext = _installed_font(name)
+    return (data, ext) if usable(data, ext) else (b"", "")
+
+
+def _css_text(fitz, page, styled, scale):
+    archive = fitz.Archive()
+    fonts = {_font_key(entry[3]): entry[0] for entry in page.get_fonts()}
+    css = ["body, div { margin:0; padding:0; }"]
+    html = []
+    families = {}
+    for text, style in styled:
+        name, size, flags, color, _opacity = style
+        if style not in families:
+            families[style] = ("monospace" if flags & 8 else "serif" if flags & 4 else "sans-serif")
+            xref = fonts.get(_font_key(name))
+            required = {ord(char) for run, key in styled if key == style for char in run
+                        if not char.isspace() and unicodedata.category(char) != "Cf"}
+            data, ext = _matching_font(fitz, page, name, xref, required)
+            if data:
+                family = f"copyfont{len(families)}"
+                filename = f"{family}.{ext}"
+                archive.add((data, filename))
+                css.append(f"@font-face {{font-family:{family};src:url({filename});"
+                           f"font-style:{'italic' if flags & 2 else 'normal'};"
+                           f"font-weight:{'bold' if flags & 16 else 'normal'};}}")
+                families[style] = family
+        weight = "bold" if flags & 16 else "normal"
+        slant = "italic" if flags & 2 else "normal"
+        face = families[style]
+        # Indicate formatting in markup, escaping all user-supplied content.
+        fragment = escape(text).replace("\n", "<br>").replace("\t", "    ")
+        html.append(f'<span style="font-family:{face};font-size:{size * scale}pt;'
+                    f'font-weight:{weight};font-style:{slant};color:#{color:06x}">{fragment}</span>')
+    return "<div dir=\"auto\">" + "".join(html) + "</div>", " ".join(css), archive
+
+
+def _reading_direction(text):
+    for char in text:
+        direction = unicodedata.bidirectional(char)
+        if direction in ("L", "R", "AL"):
+            return direction in ("R", "AL")
+    return False
+
+
+def _layout_area(fitz, page, region, regions, obstacles):
+    matrix = region["matrix"]
+    box = region["local"]
+    visible = (page.rect * page.derotation_matrix) * matrix
+    font_size = region["runs"][0][1][1]
+    widest = max(line["local"].width for line in region["lines"])
+    # A paragraph reflows within its column. A standalone line can grow into
+    # free space. Neighbours on either side constrain that expansion.
+    left = box.x0
+    right = visible.x1 if len(region["lines"]) == 1 else box.x1 + max(2, widest * .025)
+    bottom = visible.y1
+    right_to_left = _reading_direction(region["text"])
+    if right_to_left:
+        left = visible.x0 if len(region["lines"]) == 1 else max(visible.x0, box.x0 - 2)
+        right = box.x1
+    neighbours = [other["box"] * matrix for other in regions if other is not region]
+    neighbours.extend(bounds * matrix for bounds in obstacles if not bounds.intersects(region["box"]))
+    for rect in neighbours:
+        if min(rect.y1, box.y1) > max(rect.y0, box.y0):
+            if rect.x0 >= box.x1 - .1:
+                right = min(right, max(box.x1, rect.x0 - font_size * .25))
+            if rect.x1 <= box.x0 + .1:
+                left = max(left, min(box.x0, rect.x1 + font_size * .25))
+    for rect in neighbours:
+        if rect.y0 >= box.y1 - .1 and min(rect.x1, right) > max(rect.x0, left):
+            bottom = min(bottom, max(box.y1, rect.y0 - font_size * .12))
+    return fitz.Rect(left, box.y0, right, bottom)
+
+
+def _replacement_art(fitz, page, region, regions, replacement, art, obstacles, size):
+    if not replacement.strip():
+        return None, "edited"
+    area = _layout_area(fitz, page, region, regions, obstacles)
+    spans = region["lines"][0]["spans"]
+    first = spans[0]
+    origin = fitz.Point(first["origin"]) * region["matrix"]
+    em = size or first["size"]
+    font_scale = em / first["size"]
+    if area.width <= 1 or area.height <= 1:
+        return None, "too-long"
+    # Pad the scratch sheet so descenders, swashes and marks can be measured
+    # before the output is placed at the original baseline.
+    padding = max(em * 2, 10)
+    scratch = art.new_page(width=area.width + padding * 2, height=area.height + padding * 2)
+    html, css, archive = _css_text(fitz, page, _style_replacement(region, replacement), font_scale)
+    leading = 1.15
+    if len(region["lines"]) > 1:
+        next_origin = fitz.Point(region["lines"][1]["spans"][0]["origin"]) * region["matrix"]
+        leading = max(.9, min(2, (next_origin.y - origin.y) / first["size"]))
+    align = "right" if _reading_direction(region["text"]) else "left"
+    css += f" body {{line-height:{leading};font-size:{em}pt;}} div {{text-align:{align};}}"
+    spare, _ = scratch.insert_htmlbox(
+        (padding, padding, padding + area.width, padding + area.height),
+        html, css=css, archive=archive, scale_low=1, opacity=first["opacity"])
+    if spare < 0:
+        return None, "too-long"
+    traces = scratch.get_texttrace()
+    if not traces or any(gid == 0 for run in traces for _, gid, _, _ in run["chars"]):
+        return None, "characters"
+    glyph_box = _union(fitz, (run["bbox"] for run in traces))
+    baseline = traces[0]["chars"][0][2][1]
+    left = area.x0 - padding
+    was_rtl = _reading_direction(region["text"])
+    if was_rtl != _reading_direction(replacement):
+        # A change of writing direction changes shaping and alignment in
+        # Story. Keep the original box's anchored edge on the page.
+        left = area.x1 - glyph_box.x1 if was_rtl else area.x0 - glyph_box.x0
+    offset = fitz.Point(left, origin.y - baseline)
+    placed = glyph_box + (offset.x, offset.y, offset.x, offset.y)
+    on_page = placed * ~region["matrix"]
+    visible = page.rect * page.derotation_matrix
+    if not (visible + (-.6, -.6, .6, .6)).contains(on_page):
+        return None, "too-long"
+    # Rendering lines can have different vertical font metrics. Refuse actual
+    # overlap with neighbouring text after shaping, before removing anything.
+    for other in regions:
+        if other is not region:
+            for line in other["lines"]:
+                overlap = placed & (line["box"] * region["matrix"])
+                if overlap.width > .6 and overlap.height > .6:
+                    return None, "too-long"
+    bleed = max(2, em * .3)
+    clip = (glyph_box + (-bleed, -bleed, bleed, bleed)) & scratch.rect
+    destination = (clip + (offset.x, offset.y, offset.x, offset.y)) * ~region["matrix"]
+    angle = -math.degrees(math.atan2(region["direction"][1], region["direction"][0]))
+    _mark_shaped_text(scratch, replacement)
+    return (destination, angle, clip), "edited"
+
+
+def _mark_shaped_text(scratch, text):
+    collapsed = "".join(text.split())
+    extracted = "".join(_normalized(scratch.get_text()).split())
+    if extracted == collapsed:
+        return
+    # HarfBuzz can map a cluster onto glyph IDs without Unicode assignments.
+    # Put the logical text on the innermost Story form so readers can copy it.
+    children = [xref for xref, _, invoker, _ in scratch.get_xobjects() if invoker]
+    if len(children) == 1:
+        (xref,) = children
+        doc = scratch.parent
+        actual = text.encode("utf-16-be").hex().encode("ascii")
+        stream = doc.xref_stream(xref)
+        doc.update_stream(xref, b"/Span << /ActualText <FEFF" + actual + b"> >> BDC\n"
+                          + stream + b"\nEMC")
+        doc.xref_set_key(xref, "CopyShopLogicalText", "<FEFF" + actual.decode("ascii") + ">")
+
+
+def _remove_region(fitz, page, region, blocks):
+    removed = [{"lines": [{"spans": line["spans"]} for line in region["lines"]]}]
+    expected = _glyphs(blocks) - _glyphs(removed)
+    if "logical_form" in region:
+        # This form contains only replacement text we wrote. Clearing it
+        # also clears cluster glyphs that do not have individual text boxes.
+        doc = page.parent
+        art = [entry for entry in page.get_bboxlog() if not entry[0].endswith("-text")]
+        doc.update_stream(region["logical_form"], b"")
+        page = doc.reload_page(page)
+        if [entry for entry in page.get_bboxlog() if not entry[0].endswith("-text")] != art:
+            return None
+        return page if _glyphs(_spans(fitz, page)) == expected else None
+    for line in region["lines"]:
+        for span in line["spans"]:
+            # A thin band through each glyph is enough. Tall character boxes
+            # can overlap text on adjacent baselines, even on a clean page.
+            for char in span["chars"]:
+                box = fitz.Rect(char["bbox"])
+                if box.is_empty:
+                    continue
+                inset_x, inset_y = box.width * .35, box.height * .35
+                area = box + (inset_x, inset_y, -inset_x, -inset_y)
+                page.add_redact_annot(area, fill=False, cross_out=False)
     page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE,
                           graphics=fitz.PDF_REDACT_LINE_ART_NONE,
                           text=fitz.PDF_REDACT_TEXT_REMOVE)
-    if _glyphs(_spans(fitz, page)) != expected:
-        return "unsupported"
-    if text:
-        page.insert_text(origin, text, fontsize=size, fontname=font, color=span["fill"],
-                         morph=(origin, fitz.Matrix(scale, 1)))
-        inserted = _glyphs(_spans(fitz, page)) - expected
-        if Counter(key[0] for key in inserted.elements()) != Counter(c for c in text if not c.isspace()):
-            return "unsupported"
-    return "edited"
+    return page if _glyphs(_spans(fitz, page)) == expected else None
 
 
 def _edit(fitz, work, request):
     path, index, rotation = request["source"]
     replacement = request["replacement"]
-    point = request["point"]
     if replacement is None:
         with fitz.open(path) as doc:
-            text, span, _ = _hit(fitz, doc[index], rotation, point)
-            return {"status": "found", "text": text} if span else {"status": text}
+            page = doc[index]
+            rotation += page.rotation
+            page.set_rotation(0)
+            return _describe(fitz, _without_annotations(page), rotation)
 
+    selected = request["region"]
+    expected = request["expected"]
     snapshot = work / "source.pdf"
     with PdfWriter() as writer:
         if not write_view_pages(writer, [(path, index)]):
             return {"status": "unsupported"}
         writer.write(snapshot)
     content = work / "content.pdf"
-    with fitz.open(snapshot) as doc:
+    with fitz.open(snapshot) as doc, fitz.open() as art:
         page = doc[0]
+        # Placement uses the unrotated CropBox. On a turned page MuPDF's
+        # form placement matrix can omit the CropBox offset. Only the edited
+        # streams travel back, so the real page keeps its original /Rotate.
+        page.set_rotation(0)
+        obstacles = [fitz.Rect(bbox) for kind, bbox in page.get_bboxlog()
+                     if kind in ("fill-image", "fill-shade", "fill-path", "stroke-path")]
+        obstacles.extend(widget.rect for widget in page.widgets())
         # Work on content only. Applying redactions otherwise also acts on
         # existing redaction annotations and intersecting links.
-        doc.xref_set_key(page.xref, "Annots", "null")
-        page = doc.reload_page(page)
-        text, span, spans = _hit(fitz, page, rotation, point)
-        if span is None or text != request["expected"]:
+        page = _without_annotations(page)
+        blocks = _spans(fitz, page)
+        regions = _regions(fitz, page, blocks)
+        if not (0 <= selected < len(regions)) or regions[selected]["text"] != expected:
             return {"status": "unsupported"}
-        status = _replace(fitz, page, span, spans, replacement)
+        region = regions[selected]
+        shape, status = _replacement_art(fitz, page, region, regions, replacement,
+                                         art, obstacles, request["size"])
         if status != "edited":
             return {"status": status}
+        page = _remove_region(fitz, page, region, blocks)
+        if page is None:
+            return {"status": "unsupported"}
+        if shape is not None:
+            destination, angle, clip = shape
+            art.subset_fonts()
+            page.show_pdf_page(destination, art, 0, rotate=angle, clip=clip)
         doc.save(content)
     with pikepdf.open(snapshot) as target, pikepdf.open(content) as edited:
         source_page = edited.pages[0]
-        # Copy the two entries together so shared resource references stay shared.
         parts = edited.make_indirect(pikepdf.Dictionary(
             Contents=source_page.Contents, Resources=source_page.Resources))
         parts = target.copy_foreign(parts)

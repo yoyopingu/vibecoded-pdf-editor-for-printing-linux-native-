@@ -44,6 +44,7 @@ from tools.viewer.navigation import DocumentNavigation, physical_dpi
 from tools.viewer.rulers import RulerBar, RulerCorner
 from tools.viewer.scrollbar import SlimScrollBar
 from tools.viewer.tab_base import owning_tab
+from tools.viewer.text_editor import PageTextEditor
 from tools.preview_status import PreviewStatusBar
 from tools.theme import _TV, _register_themed
 
@@ -190,6 +191,8 @@ class SinglePageView(QWidget):
         self._quick_crop_undo = QUndoStack(self)
         self._text_job = None
         self._text_generation = 0
+        self._text_key = None
+        self._text_regions = ()
         self._setup()
         AppState.get().page_boxes_changed.connect(self._set_page_boxes_visible)
         _register_themed(self)
@@ -207,6 +210,11 @@ class SinglePageView(QWidget):
         # Seiten-Anzeigebereich, mit Linealen an den Kanten (Strg+R)
         self._view = PdfPageCanvas()
         self._view.installEventFilter(self)
+        self._text_editor = PageTextEditor(self._view, self)
+        self._text_editor.applied.connect(self._apply_text)
+        self._text_editor.cancelled.connect(self._discard_text_field)
+        self.page_changed.connect(self._sync_editable_text)
+        layout.addWidget(self._text_editor)
         self._view.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding)
@@ -288,11 +296,6 @@ class SinglePageView(QWidget):
         self._number_status.setMinimumWidth(1)
         self._number_status.setMaximumWidth(240)
         self._number_status.hide()
-        self._text_status = self._info_bar.add_label()
-        self._text_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self._info_bar.row.setStretchFactor(self._text_status, 1)
-        self._text_status.hide()
-
         layout.addWidget(self._info_bar)
 
         AppState.get().preview_overlay_changed.connect(self._sync_number_overlay)
@@ -885,6 +888,9 @@ class SinglePageView(QWidget):
         max_sy = float(max(0, slot - avail_h))
         offset = min(float(int(value) - page * slot), max_sy)
         if page != self._current:
+            if self.has_unapplied_text():
+                self._sync_scrollbars(self._hbar.maximum(), max_sy)
+                return
             self._current = page
             self._scroll_x = 0.0
             self._scroll_y = offset
@@ -1680,6 +1686,9 @@ class SinglePageView(QWidget):
 
 
     def _set_quick_crop_mode(self, checked):
+        if checked and self.has_unapplied_text():
+            self._crop_btn.setChecked(False)
+            return
         self._view.set_crop_mode(checked)
         if checked:
             self.cancel_text_edit()
@@ -1731,28 +1740,49 @@ class SinglePageView(QWidget):
             tr("Seite grob zugeschnitten.")))
 
     def _set_text_edit_mode(self, checked):
+        if not checked and self.has_unapplied_text():
+            self._pen_btn.blockSignals(True)
+            self._pen_btn.setChecked(True)
+            self._pen_btn.blockSignals(False)
+            return
         self._view.set_text_edit_mode(checked)
+        self._text_editor.setVisible(checked)
         if checked:
             self._cancel_quick_crop()
             self._view.setFocus()
-            self._show_text_status(tr("Text auf der Seite anklicken."))
+            self._sync_editable_text()
         else:
-            self._text_status.hide()
-            self._text_generation += 1
-            if self._text_job is not None:
-                self._text_job.cancel()
-                self._text_job = None
+            self._clear_editable_text()
 
-    def _show_text_status(self, message):
-        self._text_status.setText(message)
-        self._text_status.setToolTip(message)
-        self._text_status.show()
+    def _clear_editable_text(self):
+        self._text_generation += 1
+        if self._text_job is not None:
+            self._text_job.cancel()
+            self._text_job = None
+        self._text_key = None
+        self._text_regions = ()
+        self._text_editor.close_field()
+        self._view.set_text_regions()
 
     def cancel_text_edit(self):
         checked = self._pen_btn.isChecked()
         if checked:
+            self._text_editor.close_field()
             self._pen_btn.setChecked(False)
         return checked
+
+    def escape_text_edit(self):
+        if self._text_editor.region is not None:
+            if not self._text_editor.input.isReadOnly():
+                self._discard_text_field()
+            return True
+        return self.cancel_text_edit()
+
+    def has_unapplied_text(self):
+        if self._text_editor.has_draft():
+            self._text_editor.message(tr("Textänderung übernehmen oder abbrechen."))
+            return True
+        return False
 
     def reset_page_edits(self):
         self.cancel_text_edit()
@@ -1760,31 +1790,60 @@ class SinglePageView(QWidget):
         # identify the pages they did when the undo commands were recorded.
         self._quick_crop_undo.clear()
 
-    def _pick_text(self, x, y):
+    def _editable_text_key(self):
         source = self._current_page_key()
-        if self._text_job is not None or source is None:
-            return
-        # A page opened at deep zoom can go straight to a viewport render
-        # and never acquire the full-page bitmap used for stand-ins.
-        region_current = (self._region_img is not None and not self._showing_provisional
-                          and source == (*self._dims_key, self._dims_rot))
-        if not region_current and not self._stand_in_is_current():
-            return
-        uid = self.model.order[self._current]
-        self._run_text_edit(uid, source, (x, y))
+        if source is not None:
+            return self.model.order[self._current], source, document_revision(source[0])
+        return None
 
-    def _run_text_edit(self, uid, source, point, replacement=None, expected=None):
+    def _sync_editable_text(self, *_):
+        if not self._pen_btn.isChecked():
+            return
+        key = self._editable_text_key()
+        if key is None or self._text_key == key:
+            return
+        self._clear_editable_text()
+        self._text_key = key
+        self._text_editor.message(tr("Textbereiche werden gesucht …"))
+        self._run_text_edit()
+
+    def _pick_text(self, index):
+        if self._text_job is not None or not 0 <= index < len(self._text_regions):
+            return
+        if index == self._text_editor.region:
+            self._text_editor.input.setFocus()
+            return
+        if self.has_unapplied_text():
+            return
+        self._view.select_text_region(index)
+        region = self._text_regions[index]
+        self._text_editor.open_field(index, region)
+        self._text_editor.message(region["font"])
+
+    def _discard_text_field(self):
+        self._text_editor.close_field()
+        self._view.select_text_region(-1)
+        self._view.setFocus()
+        self._text_editor.message(tr("Einen umrandeten Textbereich anklicken."))
+
+    def _apply_text(self, replacement, size):
+        if self._text_job is None and self._text_editor.region is not None:
+            self._text_editor.set_busy(True)
+            self._text_editor.message(tr("Textänderung wird angewendet …"))
+            # Keep full source precision unless the operator changes the size.
+            font_size = size if size != self._text_editor.original_size else None
+            self._run_text_edit(self._text_editor.region, replacement, self._text_editor.original, font_size)
+
+    def _run_text_edit(self, index=None, replacement=None, expected=None, size=None):
+        uid, source, _ = self._text_key
         model = self.model
         generation = self._text_generation
-        revision = _revision(source[0])
+        key = self._text_key
 
         def current():
             return (not sip.isdeleted(self) and self._text_generation == generation
-                    and self.isVisible() and self.model is model
-                    and 0 <= self._current < len(model.order)
-                    and model.order[self._current] == uid
-                    and self._current_page_key() == source
-                    and _revision(source[0]) == revision)
+                    and self.model is model
+                    and self._editable_text_key() == key)
 
         def finish():
             if not sip.isdeleted(self) and self._text_job is job:
@@ -1792,55 +1851,50 @@ class SinglePageView(QWidget):
 
         def failed(_exc):
             if current():
-                self._show_text_status(tr("Textbearbeitung fehlgeschlagen."))
+                self._text_editor.set_busy(False)
+                self._text_editor.message(tr("Textbearbeitung fehlgeschlagen."))
 
         def done(result):
             if not current():
                 return
             status = result["status"]
-            if status == "found":
-                if QApplication.activeModalWidget() is not None:
-                    self._show_text_status(tr("Text auf der Seite anklicken."))
-                    return
-                # The modal input runs its own event loop. Check the source
-                # again before submitting the write, just as on its completion.
-                self._text_job = None
-                old = result["text"]
-                value, accepted = QInputDialog.getText(
-                    self, tr("Text bearbeiten"), tr("Neuer Text (leer zum Löschen)"), text=old)
-                if accepted and value != old and current():
-                    self._run_text_edit(uid, source, point, value, old)
-                elif current():
-                    self._show_text_status(tr("Text auf der Seite anklicken."))
+            if status == "ready":
+                self._text_regions = result["regions"]
+                self._view.set_text_regions(self._text_regions)
+                if self._text_regions:
+                    self._text_editor.message(tr("Einen umrandeten Textbereich anklicken."))
+                else:
+                    self._text_editor.message(tr("Keine bearbeitbaren Textbereiche auf dieser Seite."))
                 return
             if status == "edited":
                 try:
-                    path = keep_edited_page(result["pending"])
+                    path = keep_edited_page(result["pending"], source)
                 except OSError as exc:
                     failed(exc)
                     return
+                self._text_editor.close_field()
+                self._view.setFocus()
                 self._quick_crop_undo.push(_PageSourceCommand(
                     self, model, {uid: model.foreign_src.get(uid)}, {uid: (path, 0)},
                     tr("Text bearbeiten"), tr("Text geändert. Mit Strg+S speichern.")))
-                self._show_text_status(tr("Text geändert. Mit Strg+S speichern."))
                 return
             message = {
-                "no-text": tr("Hier wurde kein Text gefunden."),
                 "unsupported": tr("Dieser PDF-Text kann nicht sicher ersetzt werden."),
-                "characters": tr("Dieser Text enthält nicht unterstützte Zeichen."),
+                "characters": tr("Für einige Zeichen fehlt eine passende Schrift."),
                 "too-long": tr("Der Ersatztext passt nicht in den verfügbaren Platz."),
                 "missing": tr("Für die Textbearbeitung fehlt PyMuPDF."),
             }[status]
-            self._show_text_status(message)
+            self._text_editor.set_busy(False)
+            self._text_editor.message(message)
 
-        self._show_text_status(tr("PDF-Text wird verarbeitet …"))
-        job = submit(lambda task: run_text_edit(task, source, point, replacement, expected),
+        job = submit(lambda task: run_text_edit(task, source, index, replacement, expected, size),
                      owner=owning_tab(self) or self, name="edit-pdf-text",
                      on_done=done, on_error=failed, on_finished=finish)
         self._text_job = job
 
     def next_page(self):
-        self.cancel_text_edit()
+        if self.has_unapplied_text():
+            return
         self._cancel_quick_crop()
         if self.model and self._current < len(self.model.order) - 1:
             self._current += 1
@@ -1852,7 +1906,8 @@ class SinglePageView(QWidget):
             self._render()
 
     def prev_page(self, start_at_bottom=False):
-        self.cancel_text_edit()
+        if self.has_unapplied_text():
+            return
         self._cancel_quick_crop()
         if self._current > 0:
             self._current -= 1
@@ -1866,7 +1921,8 @@ class SinglePageView(QWidget):
             self._render()
 
     def go_to(self, page_1based):
-        self.cancel_text_edit()
+        if self.has_unapplied_text():
+            return
         self._cancel_quick_crop()
         self._current = max(0, min(self._page_count() - 1, page_1based - 1))
         self._scroll_x  = 0.0
@@ -1878,7 +1934,7 @@ class SinglePageView(QWidget):
 
     def eventFilter(self, obj, event):
         if (obj is self._view and event.type() == QEvent.Type.KeyPress
-                and event.key() == Qt.Key.Key_Escape and self.cancel_text_edit()):
+                and event.key() == Qt.Key.Key_Escape and self.escape_text_edit()):
             return True
         if (obj is self._view and event.type() == QEvent.Type.KeyPress
                 and event.key() == Qt.Key.Key_Escape

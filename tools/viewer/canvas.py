@@ -71,7 +71,7 @@ class PdfPageCanvas(QWidget):
     # (x0, y0, x1, y1), measured from the top-left like the widget rectangle.
     crop_selected = pyqtSignal(float, float, float, float)
     crop_cancelled = pyqtSignal()
-    text_edit_clicked = pyqtSignal(float, float)
+    text_edit_clicked = pyqtSignal(int)
     def __init__(self, parent=None):
         super().__init__(parent)
         self._pixmap     = None
@@ -94,6 +94,9 @@ class PdfPageCanvas(QWidget):
         self._drag_guide = None   # ("h"|"v", index) while one is being moved
         self._crop_mode   = False
         self._text_edit_mode = False
+        self._text_regions = ()
+        self._text_selected = -1
+        self._text_hovered = -1
         self._crop_start  = None
         self._crop_end    = None
 
@@ -116,6 +119,58 @@ class PdfPageCanvas(QWidget):
         self._dragging = False
         self._refresh_cursor()
         self.update()
+
+    def set_text_regions(self, regions=()):
+        self._text_regions = regions
+        self._text_hovered = -1
+        self.select_text_region(-1)
+
+    def select_text_region(self, index):
+        self._text_selected = index
+        self._refresh_cursor()
+        self.update()
+
+    def _text_rect(self, bounds, sheet):
+        x0, y0, x1, y1 = bounds
+        return QRectF(sheet.x() + x0 * sheet.width(), sheet.y() + y0 * sheet.height(),
+                      (x1 - x0) * sheet.width(), (y1 - y0) * sheet.height())
+
+    def text_region_rect(self, index):
+        sheet = self._sheet_rect()
+        if sheet is not None and 0 <= index < len(self._text_regions):
+            return self._text_rect(self._text_regions[index]["box"], sheet)
+        return None
+
+    def _text_region_at(self, point):
+        sheet = self._sheet_rect()
+        if sheet is None or self._pixmap is None or not sheet.contains(point):
+            return -1
+        matches = []
+        for i, region in enumerate(self._text_regions):
+            for bounds in region["lines"]:
+                rect = self._text_rect(bounds, sheet)
+                if rect.adjusted(-3, -3, 3, 3).contains(point):
+                    matches.append((rect.width() * rect.height(), i))
+        return min(matches, default=(0, -1))[1]
+
+    def _paint_text_regions(self, painter):
+        if not self._text_edit_mode or not self._text_regions:
+            return
+        sheet = self._sheet_rect()
+        painter.save()
+        painter.setClipRect(sheet)
+        colour = QColor(_TV["acc"])
+        for i, region in enumerate(self._text_regions):
+            rect = self._text_rect(region["box"], sheet)
+            if not rect.intersects(QRectF(self.rect())):
+                continue
+            active = i in (self._text_selected, self._text_hovered)
+            fill = QColor(colour)
+            fill.setAlpha(32 if active else 9)
+            painter.setBrush(fill)
+            painter.setPen(QPen(colour, 2 if active else 1))
+            painter.drawRect(rect.adjusted(-2, -2, 2, 2))
+        painter.restore()
 
     def _sheet_rect(self):
         if self._pixmap is not None:
@@ -332,9 +387,11 @@ class PdfPageCanvas(QWidget):
         if self._crop_mode:
             shape = Qt.CursorShape.CrossCursor
         elif self._text_edit_mode:
-            sheet = self._sheet_rect()
-            shape = (Qt.CursorShape.IBeamCursor if point is not None and sheet is not None
-                     and sheet.contains(QPointF(point)) else Qt.CursorShape.ArrowCursor)
+            index = self._text_region_at(QPointF(point)) if point is not None else -1
+            if index != self._text_hovered:
+                self._text_hovered = index
+                self.update()
+            shape = Qt.CursorShape.IBeamCursor if index >= 0 else Qt.CursorShape.ArrowCursor
         else:
             guide = self._drag_guide
             if guide is None and point is not None and not self._dragging:
@@ -359,11 +416,9 @@ class PdfPageCanvas(QWidget):
 
     def mousePressEvent(self, e):
         if self._text_edit_mode and e.button() == Qt.MouseButton.LeftButton:
-            sheet = self._sheet_rect()
-            point = e.position()
-            if self._pixmap is not None and sheet.contains(point):
-                self.text_edit_clicked.emit((point.x() - sheet.left()) / sheet.width(),
-                                            (point.y() - sheet.top()) / sheet.height())
+            index = self._text_region_at(e.position())
+            if index >= 0:
+                self.text_edit_clicked.emit(index)
             return
         if self._crop_mode and e.button() == Qt.MouseButton.LeftButton:
             sheet = self._sheet_rect()
@@ -391,6 +446,9 @@ class PdfPageCanvas(QWidget):
             self.update()
 
     def mouseMoveEvent(self, e):
+        if self._text_edit_mode:
+            self._update_cursor(e.position())
+            return
         if self._crop_mode and self._crop_start is not None:
             sheet = self._sheet_rect()
             if sheet is not None:
@@ -549,6 +607,7 @@ class PdfPageCanvas(QWidget):
 
         self._paint_guides(p)
         self._paint_crop_selection(p)
+        self._paint_text_regions(p)
         p.end()
 
     # ── Hilfsfunktionen ──────────────────────────────────────────────────────

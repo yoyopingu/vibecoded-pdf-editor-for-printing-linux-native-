@@ -169,7 +169,7 @@ class _ViewerKeyFilter(QObject):
 
         if k == Qt.Key.Key_Escape:
             tab = self._vp._current()
-            if tab is not None and tab.single.cancel_text_edit():
+            if tab is not None and tab.single.escape_text_edit():
                 return True
             if tab is not None and tab.single._crop_btn.isChecked():
                 tab.single._cancel_quick_crop()
@@ -221,6 +221,8 @@ class PageViewerPanel(QWidget):
 
     def _toggle_manage_impl(self):
         tab = self._current()
+        if tab is not None and tab.single.has_unapplied_text():
+            return
         # Wenn wir noch nicht im Viewer sind, müssen wir erst prüfen ob wir
         # gerade schon im Manage-Modus sind (Stack-Index 0 aber Manage aktiv)
         currently_in_manage = (tab is not None and
@@ -876,7 +878,7 @@ class PageViewerPanel(QWidget):
     def _save_current(self):
         """Ctrl+S — aktuellen Tab am Originalpfad speichern."""
         tab = self._current()
-        if not tab: return
+        if not tab or tab.single.has_unapplied_text(): return
         try:
             tab.save_to(tab.pdf_path)
             self._retarget_tab(tab, tab.pdf_path)
@@ -896,7 +898,7 @@ class PageViewerPanel(QWidget):
         selection left behind from an earlier visit cannot silently truncate an
         ordinary Save As."""
         tab = self._current()
-        if not tab: return
+        if not tab or tab.single.has_unapplied_text(): return
         uids     = tab.selected_uids() if tab.in_manage_mode() else []
         subset   = bool(uids) and len(uids) < len(tab.model.order)
         stem, ext = os.path.splitext(tab.pdf_path)
@@ -1067,7 +1069,6 @@ class PageViewerPanel(QWidget):
         for i in range(self.tabs.count()):
             tab = self.tabs.widget(i)
             if isinstance(tab, PdfTab) and tab is not active_widget:
-                tab.single.cancel_text_edit()
                 for t in list(tab.single._prerender_tasks):
                     t.cancel()
                 tab.single._prerender_tasks.clear()
