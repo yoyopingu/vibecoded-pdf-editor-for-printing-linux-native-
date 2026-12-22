@@ -1077,6 +1077,10 @@ class PageViewerPanel(QWidget):
         if idx >= 0:
             self.tabs.setTabText(idx, name)
             self.tabs.setTabToolTip(idx, name)
+        if self.tabs.currentWidget() is tab:
+            # Save As changes the open document's identity as well as its tab
+            # title. Keep tool file bars and the preview status bars in sync.
+            AppState.get().open_pdf(path)
 
     def _on_tab_changed(self, idx):
         if self._manage_tab is not None:

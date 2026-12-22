@@ -928,6 +928,53 @@ def test_document_tab_plus_opens_files_and_follows_the_last_tab():
         _app.processEvents()
 
 
+def test_existing_status_bar_centers_filename_without_moving_page_details():
+    import shutil
+    from PyQt6.QtCore import Qt
+
+    AppState.get().open_pdf("")
+    win = MAIN.MainWindow()
+    try:
+        win.show()
+        win.viewer.open_file(FX["normal"])
+        win.viewer.open_file(FX["single"])
+        _app.processEvents()
+        tabs = win.viewer.tabs
+        current = tabs.currentWidget()
+        status = current.single._info_bar
+        assert status.file_label.text() == os.path.basename(FX["single"])
+        assert status.file_label.isVisible() and status.file_label.width() > 0
+        assert status.file_label.alignment() == Qt.AlignmentFlag.AlignCenter
+        assert current.single._size_lbl.x() < current.single._color_lbl.x()
+        assert current.single._color_lbl.x() < status.file_label.x()
+
+        tabs.setCurrentIndex(0)
+        current = tabs.currentWidget()
+        assert current.single._info_bar.file_label.text() == os.path.basename(FX["normal"])
+        assert current._manage_status.file_label.text() == os.path.basename(FX["normal"])
+        tabs.tabBar().moveTab(0, 1)
+        assert tabs.currentWidget().single._info_bar.file_label.text() == os.path.basename(
+            tabs.currentWidget().pdf_path)
+
+        renamed = os.path.join(_TMP, "a_very_long_customer_filename_with_the_full_extension.pdf")
+        shutil.copyfile(FX["normal"], renamed)
+        current = tabs.currentWidget()
+        win.viewer._retarget_tab(current, renamed)
+        status = current.single._info_bar
+        assert status.file_label.text() == os.path.basename(renamed)
+        assert status.file_label.toolTip() == os.path.basename(renamed)
+
+        win.viewer._close_tab(tabs.currentIndex())
+        current = tabs.currentWidget()
+        assert current.single._info_bar.file_label.text() == os.path.basename(FX["single"])
+        win.viewer._close_tab(tabs.currentIndex())
+        assert status.file_label.text() == ""
+    finally:
+        win.close()
+        win.deleteLater()
+        _app.processEvents()
+
+
 def test_document_tabs_stay_in_place_and_switch_documents_inside_a_tool():
     from tools.panels.crop_resize import CropResizePanel
 
