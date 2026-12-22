@@ -904,6 +904,8 @@ _EN: dict[str, str] = {
     "Lineale": "Rulers",
     "Hilfslinien dieser Seite entfernen": "Clear guides on page",
     "Alle Hilfslinien entfernen": "Clear all guides",
+    "Ziehen: Hilfslinie für diese Seite · Umschalt+Ziehen: Hilfslinie für alle Seiten":
+        "Drag: guide for this page · Shift+drag: guide for all pages",
     '  Datei pruefen':
         '  Check file',
     'PDF/X-Pruefbericht erscheint hier...':

@@ -60,7 +60,7 @@ def test_zoom_keeps_the_pointed_at_spot_and_sharpens_what_is_on_screen():
         _app.processEvents()
 
 
-def test_one_track_turns_pages_and_guides_drawn_from_a_ruler_stay_on_every_page():
+def test_one_track_turns_pages_and_shift_dragged_guides_stay_on_every_page():
     _open(FX["normal"])
     panel = CropResizePanel()
     panel.resize(1100, 800)
@@ -74,33 +74,47 @@ def test_one_track_turns_pages_and_guides_drawn_from_a_ruler_stay_on_every_page(
         # A real drag out of the top ruler, ending 40 points down the sheet.
         start = QPoint(100, 5)
         end = QPoint(100, int(top + 40 * scale) + pane._ruler_top.height())
+        shift = Qt.KeyboardModifier.ShiftModifier
+        # Without Shift the line belongs to the page it was drawn on.
         QTest.mousePress(pane._ruler_top, Qt.MouseButton.LeftButton, pos=start)
         QTest.mouseRelease(pane._ruler_top, Qt.MouseButton.LeftButton, pos=end)
-        assert len(pane.label._guides_h) == 1
-        [placed] = pane._guides[pane._guide_key()]["h"]
+        assert len(pane.label._guides_h) == 1 and not pane.label._pinned_h
+        first = panel._page_bar.value()
+        panel._page_bar.setValue(first + 1)
+        assert _wait_for(lambda: not pane.label._guides_h)
+        panel._page_bar.setValue(first)
+        assert _wait_for(lambda: len(pane.label._guides_h) == 1)
+        pane._clear_guides(everywhere=False)
+        _spin(20)
+        left, top, scale = pane._sheet_on_screen()
+
+        QTest.mousePress(pane._ruler_top, Qt.MouseButton.LeftButton, shift, start)
+        QTest.mouseRelease(pane._ruler_top, Qt.MouseButton.LeftButton, shift, end)
+        assert len(pane.label._pinned_h) == 1 and not pane.label._guides_h
+        [placed] = pane._pinned[pane._document_key()]["h"]
         assert abs(placed - 40) < 2
 
         pane._vbar.setValue(pane._vbar.maximum())
         assert panel._page_bar.value() == panel._page_bar.maximum() > 0
         # Lines return as soon as the new page's size is known.
-        assert _wait_for(lambda: len(pane.label._guides_h) == 1)
+        assert _wait_for(lambda: len(pane.label._pinned_h) == 1)
         _spin(20)
 
         # Zoomed, the line stays as far down the sheet, and the same track pans.
         pane._set_zoom(3)
         left, top, scale = pane._sheet_on_screen()
-        assert abs(pane.label._guides_h[0] - (top + placed * scale)) < 2
+        assert abs(pane.label._pinned_h[0] - (top + placed * scale)) < 2
         page = panel._page_bar.value()
         pane._vbar.setValue(page * pane._v_slot + 30)
         assert panel._page_bar.value() == page and abs(pane._scroll_y - 30) < 1
 
         # Dragging it back off the sheet removes it.
         pane.zoom_fit()
-        at = QPoint(50, int(pane.label._guides_h[0]))
+        at = QPoint(50, int(pane.label._pinned_h[0]))
         QTest.mousePress(pane.label, Qt.MouseButton.LeftButton, pos=at)
         QTest.mouseMove(pane.label, QPoint(50, 0))
         QTest.mouseRelease(pane.label, Qt.MouseButton.LeftButton, pos=QPoint(50, 0))
-        assert not pane.label._guides_h
+        assert not pane.label._pinned_h
     finally:
         panel.close()
         panel.deleteLater()

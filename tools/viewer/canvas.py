@@ -64,7 +64,7 @@ class PdfPageCanvas(GuideSurface, QWidget):
 
     # A guide was dragged to a new place: axis, which one, where it ended up in
     # widget pixels. The view turns that back into a page coordinate.
-    guide_moved = pyqtSignal(str, int, float)
+    guide_moved = pyqtSignal(str, int, float, bool)
     # Something was repainted, so the rulers need their scale again.
     repainted = pyqtSignal()
     # A quick-crop rectangle was drawn: fractions of the displayed page
@@ -373,6 +373,7 @@ class PdfPageCanvas(GuideSurface, QWidget):
 
     def leaveEvent(self, e):
         self._update_cursor(None)
+        self._hover_guide(None)
         super().leaveEvent(e)
 
     def mousePressEvent(self, e):
@@ -417,6 +418,7 @@ class PdfPageCanvas(GuideSurface, QWidget):
         if self._move_guide(e.position().toPoint()):
             return
         self._update_cursor(e.position())
+        self._hover_guide(None if self._dragging else e.position().toPoint())
         if self._dragging:
             idx = self._char_at(e.position(), extending=True)
             if idx >= 0 and idx != self._sel_end:

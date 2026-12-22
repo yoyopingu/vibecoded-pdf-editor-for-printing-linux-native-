@@ -5,6 +5,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeyEvent
 
 from tests.support import FX, _app, _open_single_view, _settle, _spin
+from tools.viewer.dimensions import chain, label
 
 MM_PER_PT = 25.4 / 72.0
 
@@ -115,6 +116,36 @@ def test_guides_belong_to_the_page_they_were_drawn_on():
     finally:
         vp.deleteLater(); _app.processEvents()
     return "per page, and cleared per page"
+
+
+def test_a_pinned_guide_stays_on_every_page():
+    vp, sv = _open_single_view(FX["normal"], 900, 700)
+    try:
+        sv.toggle_rulers(); _spin(10)
+        sv._drop_guide("h", _at_mm(sv, "h", 30.0))
+        sv._drop_guide("v", _at_mm(sv, "v", 40.0), True)
+
+        sv.next_page()
+        _settle(vp, lambda: sv._render_task is None and sv._region_task is None,
+                tries=300)
+        _spin(10)
+        assert sv._view._guides_h == [] and len(sv._view._pinned_v) == 1
+
+        sv._clear_guides(everywhere=False)
+        assert len(sv._view._pinned_v) == 1, "clearing a page took a pinned guide"
+        sv._clear_guides(everywhere=True)
+        assert not sv._pinned and not sv._view._pinned_v
+    finally:
+        vp.deleteLater(); _app.processEvents()
+    return "orange on every page, cyan on its own"
+
+
+def test_distances_run_from_edge_to_edge_through_the_guides():
+    mm = 72 / 25.4
+    stretches = chain([150 * mm, 50 * mm, 400 * mm], 210 * mm)
+    assert [label(b - a) for a, b in stretches] == ["50 mm", "100 mm", "60 mm"]
+    assert chain([], 210 * mm) == []
+    return "edge, line, line, edge; lines off the sheet ignored"
 
 
 def test_a_guide_dropped_off_the_sheet_is_not_kept():

@@ -690,9 +690,9 @@ class SinglePageView(GuideHost, QWidget):
         return ox, oy, page_px_w / self._page_w_pt
 
     def _sync_rulers(self):
-        """Put the rulers and the guides where the page currently is."""
-        if not self._rulers_on:
-            return
+        """Put the rulers and the guides where the page currently is. The guides
+        stay on the page with the rulers hidden, so they are placed either
+        way."""
         sheet = self._sheet_on_screen()
         if sheet is None:
             self._ruler_top.set_scale(0, 0)
@@ -710,6 +710,9 @@ class SinglePageView(GuideHost, QWidget):
 
     def _guide_key(self):
         return self._current_page_key()
+
+    def _document_key(self):
+        return None             # one view per document
 
     def _sheet_size(self):
         return self._page_w_pt, self._page_h_pt

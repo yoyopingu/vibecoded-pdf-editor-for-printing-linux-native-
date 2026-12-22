@@ -227,8 +227,10 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
 - Both views have one vertical track for the whole document
   (`viewport.sync_document_track`); do not add a second bar for panning. The
   panels' `PreviewPageBar` only holds the page index and stays hidden.
-- Guides are shared too (`GuideHost` / `GuideSurface` in `rulers.py`). The page
-  view keeps them per page. Layout keeps them per document, on purpose.
+- Guides are shared too (`GuideHost` / `GuideSurface` in `rulers.py`). In both
+  views a cyan guide belongs to its page (or N-Up sheet) and an orange one,
+  pulled out with Shift held, to the document. Only orange ones are measured
+  (`tools/viewer/dimensions.py`).
 - Scale/Crop has no mouse drawing and no crop undo stack. Its first section
   is the outer base sheet and is labelled **Blattgröße / Sheet size** (the PDF
   MediaBox): it holds the standard/custom size, synced percentage/readout and

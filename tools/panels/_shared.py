@@ -104,7 +104,7 @@ class _SheetLabel(GuideSurface, QLabel):
     """A QLabel that shows its pixmap where the pane has scrolled the sheet to,
     rather than centred and clipped."""
 
-    guide_moved = pyqtSignal(str, int, float)
+    guide_moved = pyqtSignal(str, int, float, bool)
 
     def __init__(self, pane):
         super().__init__()
@@ -130,6 +130,7 @@ class _SheetLabel(GuideSurface, QLabel):
         point = event.position().toPoint()
         if self._move_guide(point):
             return
+        self._hover_guide(point)
         guide = self._guide_at(point)
         if guide is None:
             self.unsetCursor()
@@ -140,6 +141,10 @@ class _SheetLabel(GuideSurface, QLabel):
     def mouseReleaseEvent(self, event):
         if not (event.button() == Qt.MouseButton.LeftButton and self._release_guide()):
             super().mouseReleaseEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover_guide(None)
+        super().leaveEvent(event)
 
 
 class PreviewPane(GuideHost, QWidget):
@@ -158,10 +163,12 @@ class PreviewPane(GuideHost, QWidget):
     allocate and places source pages with draw_page(). Zoom is then unbounded by
     the bitmap size, and pages are re-rendered at the exact scale on screen.
     """
-    def __init__(self, render_fn, parent=None, page_step=None, *, rulers=False):
+    def __init__(self, render_fn, parent=None, page_step=None, *, rulers=False,
+                 guide_page=None):
         super().__init__(parent)
         self._render_fn = render_fn
         self._page_step = page_step
+        self._guide_page = guide_page   # names the page the cyan guides belong to
         self.zoom = 1.0
         self._physical_size_mode = False
         self._screen = ScreenWatcher(self, self._screen_changed)
@@ -231,8 +238,6 @@ class PreviewPane(GuideHost, QWidget):
             grid.addWidget(self._ruler_left, 1, 0)
             grid.addWidget(self.label, 1, 1)
             self._ruler_corner.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            # One set of guides for the whole document, so no "this page" entry.
-            self._ruler_top.per_page = self._ruler_left.per_page = False
             self._init_guide_host()
             self.navigation.rulers.setToolTip(tr("Lineale"))
             self.navigation.rulers.setAccessibleName(tr("Lineale"))
@@ -553,8 +558,12 @@ class PreviewPane(GuideHost, QWidget):
         return self.label
 
     def _guide_key(self):
-        # Per document rather than per page: a line set on one sheet is there to
-        # compare the others against.
+        if self._guide_page is not None:
+            return self._guide_page()
+        page = self._page_bar.value() if self._page_bar is not None else 0
+        return AppState.get().current_pdf, page
+
+    def _document_key(self):
         return AppState.get().current_pdf
 
     def _sheet_size(self):

@@ -76,7 +76,8 @@ class CropResizePanel(BasePanel):
         # supplies the render callback below.
         self._pane = PreviewPane(
             lambda w, h, z: self._render_preview(w, h, z, async_load=True),
-            page_step=self._step_preview_page, rulers=True)
+            page_step=self._step_preview_page, rulers=True,
+            guide_page=self._guide_page)
         self._preview      = self._pane.label   # kept for _apply_theme()
         self._preview_info = self._pane.info
         self._preview_info.setMinimumWidth(1)
@@ -93,6 +94,16 @@ class CropResizePanel(BasePanel):
         self._apply_theme()
         AppState.get().pdf_changed.connect(self._document_changed)
         AppState.get().current_page_changed.connect(self._source_page_changed)
+
+    def _guide_page(self):
+        """What the cyan guides belong to: the source page on show, however the
+        page manager has ordered it, or the N-Up sheet."""
+        pdf_path = AppState.get().current_pdf
+        if self._showing_nup_sheet():
+            return "sheet", pdf_path, self._sheet_index
+        if not self._page_positions:
+            return None
+        return self._preview_source(pdf_path, self._page_positions[self._preview_index])
 
     def _update_preview(self):
         # Bridge for this panel's widget-value connections; the pane owns the
