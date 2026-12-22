@@ -50,18 +50,20 @@ def test_pen_edits_the_displayed_copy_and_saves_it_with_its_form():
         model.rotate_selected(90)
         single.go_to(2)
         assert _settle(viewer, lambda: single._stand_in_is_current() and single._render_task is None)
-        sheet = single._view._sheet_rect()
-        # CropBox plus two clockwise quarter-turns. The centre of the M is
-        # around (46, 187) in the source PDF's bottom-left coordinate system.
-        fx, fy = (280 - 46) / 270, (187 - 15) / 210
-        hit = QPoint(round(sheet.left() + fx * sheet.width()),
-                     round(sheet.top() + fy * sheet.height()))
         editor = single._text_editor
         assert not editor.isVisible()
         QTest.mouseClick(single._navigation.pen, Qt.MouseButton.LeftButton)
         assert editor.isVisible() and not editor.input.isVisible()
         assert _settle(viewer, lambda: single._text_job is None)
         assert len(single._text_regions) == 2, editor.status.text()
+        assert editor.geometry().right() < single._view.mapTo(single, QPoint()).x()
+        assert _settle(viewer, lambda: single._stand_in_is_current() and single._render_task is None)
+        sheet = single._view._sheet_rect()
+        # CropBox plus two clockwise quarter-turns. The centre of the M is
+        # around (46, 187) in the source PDF's bottom-left coordinate system.
+        fx, fy = (280 - 46) / 270, (187 - 15) / 210
+        hit = QPoint(round(sheet.left() + fx * sheet.width()),
+                     round(sheet.top() + fy * sheet.height()))
         QTest.mouseClick(single._view, Qt.MouseButton.LeftButton, pos=hit)
         assert editor.input.isVisible()
         assert editor.input.toPlainText() == "Muller"
@@ -256,7 +258,22 @@ def test_pen_changes_selected_word_style_and_reopens_saved_fonts():
         assert not editor.bold.isChecked() and editor.apply.isEnabled()
         QTest.keyClick(editor.input, Qt.Key.Key_I, Qt.KeyboardModifier.ControlModifier)
         assert not editor.italic.isChecked()
-        editor.family.setCurrentText("Courier")
+        QTest.mouseClick(editor.family, Qt.MouseButton.LeftButton)
+        picker = editor.family
+        assert picker.popup.isVisible()
+        QTest.keyClicks(picker.search, "zzzznoresult")
+        assert picker.empty.isVisible() and picker.results.count() == 0
+        picker.search.selectAll()
+        QTest.keyClicks(picker.search, "courier")
+        assert picker.results.item(0).text() == "Courier"
+        assert picker.search.geometry().bottom() < picker.results.geometry().top()
+        QTest.keyClick(picker.search, Qt.Key.Key_Escape)
+        assert not picker.popup.isVisible() and editor.input.isVisible()
+        QTest.mouseClick(picker, Qt.MouseButton.LeftButton)
+        assert not picker.search.text()
+        QTest.keyClicks(picker.search, "courier")
+        QTest.keyClick(picker.search, Qt.Key.Key_Return)
+        assert not picker.popup.isVisible() and picker.currentText() == "Courier"
         assert editor.has_draft()
         editor.input.selectAll()
         assert editor.family.currentIndex() == -1

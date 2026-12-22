@@ -404,10 +404,11 @@ Saving the document keeps the rough crop. For precise crop margins use
 
 ### Edit existing text
 
-Click the pen beside the ruler in the single-page viewer to outline the
-editable text areas. Click an outline to select its text. Select individual
-words to change just those words. Search for a font, set the point size,
-pick a text color or toggle **Bold** (**Ctrl+B**) and **Italic** (**Ctrl+I**).
+Click the pen beside the ruler to open the text panel to the left of the
+page and outline the editable text areas. Click an outline to select its
+text. Select individual words to change just those words. Use the search
+field at the top of the font list, set the point size, pick a text color
+or toggle **Bold** (**Ctrl+B**) and **Italic** (**Ctrl+I**).
 A ± marks mixed styles. Clear the field to remove the text.
 
 **Preview** renders the edited PDF page at the current zoom. **Resume editing**

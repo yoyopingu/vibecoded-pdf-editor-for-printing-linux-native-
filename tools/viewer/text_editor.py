@@ -1,9 +1,9 @@
 """Format a selection on the canvas and review the staged PDF before applying."""
-from PyQt6.QtCore import QEvent, QSignalBlocker, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QTextCharFormat, QTextFormat
 from PyQt6.QtWidgets import (
-    QBoxLayout, QColorDialog, QComboBox, QCompleter, QDoubleSpinBox, QHBoxLayout,
-    QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QColorDialog, QComboBox, QDoubleSpinBox, QHBoxLayout,
+    QLabel, QLineEdit, QListWidget, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from tools.i18n import tr
@@ -18,18 +18,88 @@ _INK = _SOURCE_RUN + 2
 class _FontPicker(QComboBox):
     def __init__(self):
         super().__init__()
-        self.setEditable(True)
-        self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.lineEdit().setPlaceholderText(tr("Gemischt"))
-        self.completer().setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
-        self.completer().setFilterMode(Qt.MatchFlag.MatchContains)
-        self.completer().setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.setPlaceholderText(tr("Gemischt"))
         self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.setMinimumContentsLength(6)
-        self.setMaximumWidth(330)
+        self.popup = QWidget(self, Qt.WindowType.Popup)
+        self.popup.setObjectName("textFontPopup")
+        self.popup.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        layout = QVBoxLayout(self.popup)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(tr("Schriftart suchen"))
+        self.search.setAccessibleName(tr("Schriftart suchen"))
+        self.search.setClearButtonEnabled(True)
+        self.search.installEventFilter(self)
+        layout.addWidget(self.search)
+        self.results = QListWidget()
+        self.results.setAccessibleName(tr("Schriftart"))
+        self.results.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.results.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.results.itemClicked.connect(lambda item: self._choose(item.text()))
+        layout.addWidget(self.results, 1)
+        self.empty = QLabel(tr("Keine passende Schriftart."))
+        layout.addWidget(self.empty)
+        self.search.textChanged.connect(self._filter)
 
-    def setCurrentText(self, text):
-        self.setCurrentIndex(self.findText(text))
+    def showPopup(self):
+        self.search.clear()
+        self._filter("")
+        area = self.screen().availableGeometry()
+        below = self.mapToGlobal(QPoint(0, self.height()))
+        above = self.mapToGlobal(QPoint(0, 0))
+        below_space = area.bottom() - below.y()
+        above_space = above.y() - area.top()
+        opens_up = below_space < min(360, above_space)
+        height = min(360, above_space if opens_up else below_space)
+        width = min(area.width(), max(250, self.width()))
+        x = max(area.left(), min(below.x(), area.right() - width + 1))
+        self.popup.setGeometry(x, above.y() - height if opens_up else below.y(), width, height)
+        self.popup.show()
+        self.search.setFocus()
+
+    def hidePopup(self):
+        self.popup.hide()
+        super().hidePopup()
+
+    def _filter(self, query):
+        match = query.strip().casefold()
+        names = [self.itemText(i) for i in range(self.count())]
+        names = [name for name in names if match in name.casefold()]
+        self.results.clear()
+        self.results.addItems(names)
+        for row, name in enumerate(names):
+            self.results.item(row).setToolTip(name)
+        self.results.setVisible(bool(names))
+        self.empty.setVisible(not names)
+        if names:
+            current = self.currentText()
+            self.results.setCurrentRow(names.index(current) if not match and current in names else 0)
+
+    def _choose(self, name):
+        self.hidePopup()
+        self.setCurrentText(name)
+
+    def eventFilter(self, obj, event):
+        if obj is self.search and event.type() == QEvent.Type.KeyPress:
+            key = event.key()
+            if key == Qt.Key.Key_Escape:
+                self.hidePopup()
+                self.setFocus()
+                return True
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                item = self.results.currentItem()
+                if item is not None:
+                    self._choose(item.text())
+                return True
+            if key in (Qt.Key.Key_Up, Qt.Key.Key_Down) and self.results.count():
+                step = 1 if key == Qt.Key.Key_Down else -1
+                row = self.results.currentRow() + step
+                self.results.setCurrentRow(max(0, min(self.results.count() - 1, row)))
+                return True
+        return super().eventFilter(obj, event)
 
 
 class PageTextEditor(QWidget):
@@ -45,29 +115,34 @@ class PageTextEditor(QWidget):
         self.setObjectName("pageTextEditor")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 4, 12, 4)
-        layout.setSpacing(0)
-        self.bar = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        layout.addLayout(self.bar)
-        self.preview_label = QLabel(tr("Vorschau der Textänderung"))
-        self.preview_label.setWordWrap(True)
-        self.bar.addWidget(self.preview_label, 1)
-        self.tools = QWidget()
-        self.tools.setObjectName("textTools")
-        bar = QHBoxLayout(self.tools)
-        bar.setContentsMargins(0, 0, 0, 0)
-        bar.setSpacing(5)
-        self.bar.addWidget(self.tools, 1)
+        self.setFixedWidth(208)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+        title = QLabel(tr("Text bearbeiten"))
+        title.setObjectName("textEditorTitle")
+        layout.addWidget(title)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.preview_label = QLabel(tr("Vorschau der Textänderung"))
+        self.preview_label.setWordWrap(True)
+        layout.addWidget(self.preview_label)
+        self.tools = QWidget()
+        self.tools.setObjectName("textTools")
+        tools = QVBoxLayout(self.tools)
+        tools.setContentsMargins(0, 0, 0, 0)
+        tools.setSpacing(6)
+        layout.addWidget(self.tools)
         self.family = _FontPicker()
         self.family.setAccessibleName(tr("Schriftart"))
-        self.family.setToolTip(tr("Schriftart suchen"))
         self.family.currentIndexChanged.connect(self._change_family)
-        self.family.lineEdit().editingFinished.connect(self._reset_search)
-        bar.addWidget(self.family, 1)
+        font_label = QLabel(tr("Schriftart"))
+        font_label.setBuddy(self.family)
+        tools.addWidget(font_label)
+        tools.addWidget(self.family)
+        bar = QHBoxLayout()
+        bar.setSpacing(5)
         self.size = QDoubleSpinBox()
         self.size.setAccessibleName(tr("Schriftgröße"))
         self.size.setToolTip(tr("Schriftgröße"))
@@ -78,7 +153,12 @@ class PageTextEditor(QWidget):
         self.size.setMaximumWidth(122)
         self.size.setKeyboardTracking(False)
         self.size.valueChanged.connect(self._change_size)
-        bar.addWidget(self.size)
+        size_label = QLabel(tr("Schriftgröße"))
+        size_label.setBuddy(self.size)
+        tools.addWidget(size_label)
+        tools.addWidget(self.size)
+        tools.addLayout(bar)
+        bar.addStretch()
         self.bold = QPushButton(tr("F"))
         self.italic = QPushButton(tr("K"))
         self.color = QPushButton()
@@ -88,7 +168,7 @@ class PageTextEditor(QWidget):
             button.setAccessibleName(label)
             button.setToolTip(label)
             button.setFixedWidth(36)
-            bar.addWidget(button)
+            bar.insertWidget(bar.count() - 1, button)
         for button in (self.bold, self.italic):
             button.setCheckable(True)
             button.clicked.connect(self._change_style)
@@ -97,16 +177,17 @@ class PageTextEditor(QWidget):
         self.color.clicked.connect(self._choose_color)
         self.actions = QWidget()
         self.actions.setObjectName("textActions")
-        actions = QHBoxLayout(self.actions)
+        actions = QVBoxLayout(self.actions)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(6)
-        self.bar.addWidget(self.actions, 0, Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(self.actions)
+        layout.addStretch()
         self.preview = QPushButton(tr("Vorschau"))
         self.apply = QPushButton(tr("Übernehmen"))
         self.apply.setToolTip(tr("Übernehmen (Strg+Eingabe)"))
         self.cancel = QPushButton(tr("Abbrechen"))
         self.cancel.setToolTip(tr("Abbrechen (Esc)"))
-        for button in (self.preview, self.cancel, self.apply):
+        for button in (self.apply, self.preview, self.cancel):
             button.setObjectName("actionBtn" if button is self.apply else "secondaryBtn")
             actions.addWidget(button)
         self.preview.clicked.connect(self._preview)
@@ -129,7 +210,8 @@ class PageTextEditor(QWidget):
         palette = _TV
         self.setStyleSheet(
             f"QWidget#pageTextEditor{{background:{palette['panel_bg']};"
-            f"border-bottom:1px solid {palette['border']};}}"
+            f"border-right:1px solid {palette['border']};}}"
+            "QLabel#textEditorTitle{font-weight:600;}"
             "QWidget#textTools,QWidget#textActions,QWidget#pageTextEditor QLabel{background:transparent;}"
             "QWidget#pageTextEditor QPushButton#actionBtn,"
             "QWidget#pageTextEditor QPushButton#secondaryBtn{min-height:32px;padding:0 10px;}"
@@ -140,6 +222,13 @@ class PageTextEditor(QWidget):
             f"QPushButton#textStyle:hover{{border-color:{palette['acc']};}}"
             f"QPushButton#textStyle:checked{{background:{palette['sel_bg']};"
             f"border-color:{palette['acc']};}}")
+        self.family.popup.setStyleSheet(
+            f"QWidget#textFontPopup{{background:{palette['panel_bg']};"
+            f"border:1px solid {palette['input_brd']};}}"
+            f"QListWidget{{background:{palette['input_bg']};color:{palette['text']};border:0;"
+            f"selection-background-color:{palette['sel_bg']};selection-color:{palette['text']};}}"
+            "QListWidget::item{padding:5px 8px;}"
+            "QWidget#textFontPopup QLabel{background:transparent;}")
         self.input.setStyleSheet(
             f"QPlainTextEdit#pageTextInput{{background:{palette['input_bg']};"
             f"color:{palette['text']};border:2px solid {palette['acc']};"
@@ -185,17 +274,6 @@ class PageTextEditor(QWidget):
         self.actions.hide()
         self.previewing = False
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._arrange()
-
-    def _arrange(self):
-        required = self.tools.minimumSizeHint().width() + self.actions.sizeHint().width() + 40
-        direction = QBoxLayout.Direction
-        narrow = self.width() < required
-        self.bar.setSpacing(5 if narrow else 8)
-        self.bar.setDirection(direction.TopToBottom if narrow else direction.LeftToRight)
-
     def show_preview(self, enabled):
         self.previewing = enabled
         self.input.setVisible(not enabled)
@@ -203,7 +281,6 @@ class PageTextEditor(QWidget):
         self.preview.setText(tr("Weiter bearbeiten") if enabled else tr("Vorschau"))
         self.preview_label.setVisible(enabled)
         self.message("")
-        self._arrange()
         self.set_busy(False)
         if enabled:
             self.canvas.setFocus()
@@ -292,11 +369,6 @@ class PageTextEditor(QWidget):
             values = {run[column] for run in runs}
             button.setChecked(values == {True})
             button.setText(label if len(values) <= 1 else label + "±")
-
-    def _reset_search(self):
-        if self.region is not None:
-            with QSignalBlocker(self.family):
-                self.family.setEditText(self.family.itemText(self.family.currentIndex()))
 
     def _change_family(self, index):
         if index >= 0:

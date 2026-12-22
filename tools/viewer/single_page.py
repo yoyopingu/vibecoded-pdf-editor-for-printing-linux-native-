@@ -218,7 +218,7 @@ class SinglePageView(QWidget):
         self._text_editor.resume.connect(self._resume_text)
         self._text_editor.cancelled.connect(self._discard_text_field)
         self.page_changed.connect(self._sync_editable_text)
-        layout.addWidget(self._text_editor)
+        main.addWidget(self._text_editor)
         self._view.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding)

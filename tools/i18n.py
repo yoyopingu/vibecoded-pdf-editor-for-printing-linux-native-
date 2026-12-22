@@ -1680,6 +1680,7 @@ _EN: dict[str, str] = {
     "Textvorschau wird erstellt …": "Preparing text preview …",
     "Änderungen an „{name}“ vor dem Schließen speichern?": "Save changes to “{name}” before closing?",
     "Schriftart suchen": "Search fonts",
+    "Keine passende Schriftart.": "No matching fonts.",
     "Textfarbe": "Text color",
     "Weiter bearbeiten": "Resume editing",
     "Vorschau der Textänderung": "Previewing the text change",
