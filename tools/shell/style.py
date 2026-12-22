@@ -72,10 +72,6 @@ QWidget#titleBar {{
     background: {_SB_LOGO};
     border-bottom: 2px solid {_LINE};
 }}
-QLabel#titleBarLabel {{
-    color: {_TEXT}; font-size: 13px; font-weight: bold;
-    letter-spacing: 0.5px; background: transparent;
-}}
 QMenuBar#titleMenuBar {{
     background: transparent; color: {_TEXT};
     font-size: 13px; border: none;
@@ -109,6 +105,19 @@ QWidget#sidebar {{
     border-right: 1px solid {_LINE};
 }}
 QWidget#sidebarLogo {{ background: {_SB_LOGO}; }}
+QWidget#appFooter {{
+    background: transparent;
+    border-top: 1px solid {_LINE};
+}}
+QLabel#appLogo {{ background: transparent; }}
+QLabel#appName {{
+    color: {_TEXT}; font-size: 15px; font-weight: bold;
+    letter-spacing: 0.3px; background: transparent;
+}}
+QLabel#appVersion {{
+    color: {_DIM}; font-size: 12px; font-weight: normal;
+    background: transparent; border: none;
+}}
 
 /* ── Nav buttons ────────────────────────────────────────── */
 QPushButton#navBtn {{

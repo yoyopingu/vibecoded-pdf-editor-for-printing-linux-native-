@@ -23,7 +23,7 @@ from tools.panels.page_numbers import PageNumbersPanel
 from tools.panels.pdfx import PdfxPanel
 from tools.panels.preflight import PreflightPanel
 from tools.shell.settings import AppearanceDialog, GeneralDialog, PerformanceDialog, PrepressDialog
-from tools.shell.style import apply_theme_globally
+from tools.shell.style import apply_theme_globally, app_icon
 from tools.shell.titlebar import NavBtn, TitleBar
 
 
@@ -46,7 +46,7 @@ TOOLS = [
 class MainWindow(QMainWindow):
     def __init__(self, open_file=None, open_files=None):
         super().__init__()
-        self.setWindowTitle(tr("CopyShop PDF Suite"))
+        self.setWindowTitle(tr("Folio"))
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.setMinimumSize(1000, 640)
         self.resize(1280, 760)
@@ -247,12 +247,40 @@ class MainWindow(QMainWindow):
                 sb.addWidget(btn); self._btns.append((idx, btn))
                 self._place_tool(PCls)
 
-        # ── Version am unteren Rand ───────────────────────────────────────────
+        # ── App brand at the bottom ────────────────────────────────────────────
+        # A footer row, not a dim footnote: the app icon, the app name in
+        # full-strength bold, and the pre-release version right beside it.
         sb.addStretch()
+        sep = QFrame(); sep.setObjectName("separator")
+        sep.setFrameShape(QFrame.Shape.HLine); sb.addWidget(sep)
 
-        ver = QLabel(tr("v3.0  —  open source"))
-        ver.setObjectName("dimLabel"); ver.setContentsMargins(14, 0, 0, 8)
-        sb.addWidget(ver)
+        footer = QWidget(); footer.setObjectName("appFooter")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(14, 8, 14, 10)
+        fl.setSpacing(8)
+
+        logo = QLabel(); logo.setObjectName("appLogo")
+        logo.setPixmap(app_icon().pixmap(28, 28))
+        logo.setFixedSize(28, 28)
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        fl.addWidget(logo)
+
+        self._app_name_label = QLabel(tr("Folio"))
+        self._app_name_label.setObjectName("appName")
+        fl.addWidget(self._app_name_label)
+
+        # No stretch between name and version: "v0" sits tight against
+        # "Folio" so it reads as the app's version, not a separate control.
+        self._app_version_label = QLabel("v0")
+        self._app_version_label.setObjectName("appVersion")
+        self._app_version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        fl.addWidget(self._app_version_label)
+        # The stretch goes *after* the version. Between name and version it
+        # would pin the badge to the right; with no stretch at all the box
+        # layout spreads the spare width between the two labels instead.
+        fl.addStretch(1)
+
+        sb.addWidget(footer)
 
         root.addWidget(sidebar)
         self._sidebar = sidebar   # keep reference for manage-mode hide/show
@@ -347,8 +375,8 @@ class MainWindow(QMainWindow):
     def _show_about(self):
         QMessageBox.about(
             self,
-            tr("Über CopyShop PDF Suite"),
-            "<b>CopyShop PDF Suite v3</b><br><br>"
+            tr("Über Folio"),
+            "<b>Folio</b><br><br>"
             + tr("Professionelles PDF-Werkzeug für Copyshops und Druckvorstufe.") + "<br><br>"
             + tr("Entwickelt mit Python · PyQt6 · pypdfium2 · pikepdf · pypdf") + "<br><br>"
             "<i>" + tr("open source") + "</i>"

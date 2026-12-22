@@ -270,14 +270,14 @@ def _epub(src, target, stage, report):
             navigation.append(f'<li><a href="page-{i}.xhtml">{label}</a></li>')
         book.writestr('OEBPS/nav.xhtml',
                       '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
-                      '<head><title>CopyShop</title></head><body><nav epub:type="toc"><ol>'
+                      '<head><title>Folio</title></head><body><nav epub:type="toc"><ol>'
                       + ''.join(navigation) + '</ol></nav></body></html>')
         modified = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         book.writestr('OEBPS/content.opf',
                       '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id">'
                       '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
                       f'<dc:identifier id="book-id">urn:uuid:{uuid.uuid4()}</dc:identifier>'
-                      '<dc:title>CopyShop</dc:title><dc:language>und</dc:language>'
+                      '<dc:title>Folio</dc:title><dc:language>und</dc:language>'
                       f'<meta property="dcterms:modified">{modified}</meta>'
                       '<meta property="rendition:layout">pre-paginated</meta>'
                       '<meta property="rendition:spread">none</meta></metadata><manifest>'

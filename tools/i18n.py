@@ -1,5 +1,5 @@
 """
-CopyShop PDF Suite — Internationalization
+Folio — Internationalization
 Supported: de (Deutsch), en (English)
 
 Usage:
@@ -163,13 +163,13 @@ _EN: dict[str, str] = {
     "Die gewählte Sprache wird beim nächsten Öffnen der Anwendung verwendet.":
         "The selected language will be used the next time you open the application.",
     "Hilfe": "Help",
-    "Über CopyShop PDF Suite": "About CopyShop PDF Suite",
+    "Über Folio": "About Folio",
     "Fehlerprotokoll anzeigen": "Show error log",
 
     # ── Absturzbericht ────────────────────────────────────────────────────────
-    "Fehler in CopyShop PDF Suite": "Error in CopyShop PDF Suite",
-    "CopyShop PDF Suite wurde unerwartet beendet":
-        "CopyShop PDF Suite closed unexpectedly",
+    "Fehler in Folio": "Error in Folio",
+    "Folio wurde unerwartet beendet":
+        "Folio closed unexpectedly",
     "Es ist ein unerwarteter Fehler {p0} aufgetreten.":
         "An unexpected error occurred {p0}.",
     "in der Anwendung": "in the application",
@@ -247,7 +247,6 @@ _EN: dict[str, str] = {
     "Seiten-Viewer": "Page Viewer",
     "WERKZEUGE": "TOOLS",
     "PLUGINS": "PLUGINS",
-    "v3.0  —  open source": "v3.0  —  open source",
 
     # ── Tool names (sidebar nav) ──────────────────────────────────────────────
     "Komprimieren": "Compress",
@@ -724,7 +723,7 @@ _EN: dict[str, str] = {
         "Margins too large — nothing left of the page.",
 
     # ── Static UI strings: menus, buttons, dialogs, merge/plugin panels ─────────
-    "CopyShop PDF Suite": "CopyShop PDF Suite",
+    "Folio": "Folio",
     "Deutsch": "Deutsch",
     "English": "English",
     "PDF (*.pdf)": "PDF (*.pdf)",
@@ -768,7 +767,7 @@ _EN: dict[str, str] = {
     "z.B.  / {gesamt}": "e.g.  / {gesamt}",
     # Merge / multi-open panels
     "Dateien zusammenfuehren": "Merge files",
-    "Dateien oeffnen — CopyShop PDF Suite": "Open files — CopyShop PDF Suite",
+    "Dateien oeffnen — Folio": "Open files — Folio",
     "Dateien sortieren und zusammenfuehren": "Sort and merge files",
     "Dateien sortieren, zusammenfuehren oder einzeln oeffnen":
         "Sort files, then merge them or open them separately",
@@ -810,7 +809,7 @@ _EN: dict[str, str] = {
     "Datei nicht gefunden": "File not found",
     "Die Datei existiert nicht mehr:\n{p0}": "This file no longer exists:\n{p0}",
     "Format nicht unterstuetzt": "Format not supported",
-    'CopyShop kann "{p0}" nicht oeffnen.': 'CopyShop cannot open "{p0}".',
+    'Folio kann "{p0}" nicht oeffnen.': 'Folio cannot open "{p0}".',
     "Datei konnte nicht geoeffnet werden": "Could not open file",
     "Ergebnis konnte nicht geoeffnet werden": "Could not open result",
     "{p0}\n\n{p1}": "{p0}\n\n{p1}",

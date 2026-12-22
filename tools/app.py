@@ -1,5 +1,5 @@
 """
-CopyShop PDF Suite v3 — the entry point.
+Folio — the entry point.
 
 Starten:  copyshop-pdf              (installed)
           python3 main.py           (from the repository)
@@ -50,7 +50,7 @@ def main():
     # Needs the QApplication to exist before Qt will route messages to it.
     install_qt_message_handler()
 
-    app.setApplicationName("CopyShop PDF Suite")
+    app.setApplicationName("Folio")
     app.setStyle(AppStyle.create())
 
     # Click a number field and its value is selected, ready to be typed over.

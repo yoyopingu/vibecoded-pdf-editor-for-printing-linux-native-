@@ -504,7 +504,7 @@ class PageViewerPanel(QWidget):
         if ext not in ALL_EXTS:
             QMessageBox.warning(
                 self, tr("Format nicht unterstuetzt"),
-                tr('CopyShop kann "{p0}" nicht oeffnen.').format(p0=ext or "?"))
+                tr('Folio kann "{p0}" nicht oeffnen.').format(p0=ext or "?"))
             return
 
         if ext in IMAGE_EXTS:
