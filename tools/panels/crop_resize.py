@@ -8,7 +8,7 @@ from tools.render.queue import _ThumbSignals, _ThumbTask, _render_queue, _thumb_
 from tools.theme import INK, PAPER, _TV
 from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLabel,
                              QPushButton, QSpinBox, QWidget)
-from PyQt6.QtCore import Qt, QEvent, QRectF, QPointF, QSignalBlocker
+from PyQt6.QtCore import Qt, QEvent, QRect, QRectF, QPointF, QSignalBlocker
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6 import sip
 from tools.app_state import AppState
@@ -1083,12 +1083,16 @@ class CropResizePanel(BasePanel):
             return None, str(exc)
         self._pane.sheet_size_pt = (width, height)
         cs = self._pane.page_scale(min(avail_w / width, avail_h / height), zoom)
-        result = QPixmap(max(1, int(width * cs)), max(1, int(height * cs)))
+        px_w, px_h = max(1, int(width * cs)), max(1, int(height * cs))
+        area = self._pane.begin_sheet(px_w, px_h)
+        result = QPixmap(area.size())
         result.fill(QColor(PAPER))
-        sx, sy = result.width() / width, result.height() / height
+        sheet = QRectF(0, 0, px_w, px_h)
+        sx, sy = px_w / width, px_h / height
         pending = async_load and bool(missing or piece_keys)
         painter = QPainter(result)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.translate(-area.x(), -area.y())
 
         def screen(box):
             x0, y0, x1, y1 = box
@@ -1105,7 +1109,8 @@ class CropResizePanel(BasePanel):
             elif piece.clip is not None:
                 pw, ph = sizes[source]
                 painter.setClipRect(screen(piece.clip))
-                painter.drawImage(screen(transform_rect((0, 0, pw, ph), piece.artwork)), image)
+                self._pane.draw_page(painter, source,
+                                     screen(transform_rect((0, 0, pw, ph), piece.artwork)), image)
                 painter.setClipping(False)
             if piece is not None and (settings.preparation is not None or source in declared):
                 boxes = self._piece_guides(piece.bleed, piece.trim)
@@ -1113,7 +1118,7 @@ class CropResizePanel(BasePanel):
                     # Added sheet space is white on white stock. Outline the
                     # prepared page so enlarging it remains visible at 100%.
                     boxes = {"MediaBox": piece.page, "CropBox": piece.page, **boxes}
-                paint_boxes(painter, QRectF(result.rect()), width, height, boxes)
+                paint_boxes(painter, sheet, width, height, boxes)
         # A full preview pixel stays legible at fit zoom. The PDF uses
         # the physical half-point stroke defined by the mark stream.
         painter.setPen(QPen(QColor(INK), max(1, .5 * sx)))
@@ -1124,10 +1129,10 @@ class CropResizePanel(BasePanel):
             painter.drawLine(round(a * sx), round((height - b) * sy),
                              round(c * sx), round((height - d) * sy))
         if layout.sheet_marks:
-            paint_boxes(painter, QRectF(result.rect()), width, height,
+            paint_boxes(painter, sheet, width, height,
                         {"TrimBox": layout.grid_box})
         painter.setPen(QPen(QColor(_TV["border"]), 1))
-        painter.drawRect(0, 0, result.width() - 1, result.height() - 1)
+        painter.drawRect(0, 0, px_w - 1, px_h - 1)
         painter.end()
         info = f"{size_text(width, height)}  ·  "
         info += tr("{p0}×{p1} = {p2} Plätze").format(
@@ -1159,14 +1164,18 @@ class CropResizePanel(BasePanel):
             width, height = max(1, int(media_w * fit)), max(1, int(media_h * fit))
         else:
             width, height = max(1, avail_w), max(1, avail_h)
-        pm = QPixmap(width, height)
+        area = (self._pane.begin_sheet(width, height) if sheet is not None
+                else QRect(0, 0, width, height))
+        pm = QPixmap(area.size())
         pm.fill(QColor(PAPER))
         painter = QPainter(pm)
-        paint_page_number(painter, pm.rect(), source_index)
+        painter.translate(-area.x(), -area.y())
+        rect = QRect(0, 0, width, height)
+        paint_page_number(painter, rect, source_index)
         if press is not None:
             bleed, trim, _, _ = press
             media_box = (0.0, 0.0, media_w, media_h)
-            paint_boxes(painter, QRectF(pm.rect()), media_w, media_h, {
+            paint_boxes(painter, QRectF(rect), media_w, media_h, {
                 "MediaBox": media_box, "CropBox": media_box,
                 **self._piece_guides(bleed, trim)})
         painter.end()
@@ -1300,7 +1309,7 @@ class CropResizePanel(BasePanel):
             return self._pending_preview(avail_w, avail_h, zoom, source[1],
                                          (media_w, media_h), None if pending_boxes else press)
         return self._render_sheet(image, pw, ph, media_w, media_h, cw_px, ch_px,
-                                  press, sharp, guides=not pending_boxes)
+                                  press, sharp, source=source, guides=not pending_boxes)
 
     def _show_page_box_sizes(self, size, bleed, trim):
         self.media.set_size(*size)
@@ -1323,13 +1332,15 @@ class CropResizePanel(BasePanel):
         return boxes
 
     def _render_sheet(self, image, pw, ph, width, height, px_w, px_h, press,
-                       sharp, *, guides=True):
+                       sharp, *, source, guides=True):
         media = (0.0, 0.0, width, height)
         bleed, trim, placement, marks = press
-        result = QPixmap(px_w, px_h)
+        area = self._pane.begin_sheet(px_w, px_h)
+        result = QPixmap(area.size())
         result.fill(QColor(PAPER))
         painter = QPainter(result)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.translate(-area.x(), -area.y())
         sx, sy = px_w / width, px_h / height
 
         def screen(box):
@@ -1337,7 +1348,8 @@ class CropResizePanel(BasePanel):
             return QRectF(x0 * sx, (height - y1) * sy, (x1 - x0) * sx, (y1 - y0) * sy)
 
         painter.setClipRect(screen(bleed))
-        painter.drawImage(screen(transform_rect((0, 0, pw, ph), placement)), image)
+        self._pane.draw_page(painter, source,
+                             screen(transform_rect((0, 0, pw, ph), placement)), image)
         painter.setClipping(False)
         if not guides:
             painter.end()

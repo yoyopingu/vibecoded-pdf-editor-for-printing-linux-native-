@@ -290,6 +290,39 @@ class _RegionRenderTask:
             self._active = False
 
 
+class _WindowSignals(QObject):
+    ready = pyqtSignal(object, object)     # request key, QImage or None
+
+
+class _WindowRenderTask:
+    """Renders `rect` of a page that measures `size` pixels on screen.
+
+    For output sheets, which place a page by its pixel size — and may stretch it
+    by a different amount on each axis, so a single scale cannot describe it.
+    """
+    def __init__(self, key, path, orig, rot, size, rect, signals):
+        self._key    = key
+        self._path   = path
+        self._orig   = orig
+        self._rot    = rot
+        self._size   = size
+        self._rect   = rect
+        self._sig    = signals
+        self._active = True
+
+    def cancel(self): self._active = False
+
+    def run(self):
+        if not self._active:
+            return
+        img = render_window(self._path, self._orig, *self._size, self._rect,
+                            rotation=self._rot,
+                            should_cancel=lambda: not self._active)
+        if self._active:
+            self._sig.ready.emit(self._key, img)
+        self._active = False
+
+
 def _target_scale(avail_w, avail_h, zoom, page_w_pt, page_h_pt, fallback=1.0):
     """The scale to *display* this page at, with MAX_RENDER_PX applied.
 

@@ -157,7 +157,7 @@ def test_ctrl_1_keeps_pdf_points_at_physical_size_across_monitors_and_windows():
         assert sv._zoom != first_zoom, "fit-relative zoom did not follow the viewport"
 
         dpi[0] = 180.0
-        sv._screen_changed(None)
+        sv._screen_changed()
         assert _settle(vp, settled_at_true_size)
         assert sv._zoom_lbl.text() == "100%"
 

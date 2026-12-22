@@ -14,7 +14,7 @@ nothing to choose a mode between.
 """
 from contextlib import ExitStack
 from PyQt6 import sip
-from PyQt6.QtCore import Qt, QRect
+from PyQt6.QtCore import Qt, QRect, QRectF
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QVBoxLayout, QGroupBox, QCheckBox, QLabel
 from tools._base import BasePanel, make_label
@@ -202,9 +202,12 @@ class ImposePanel(BasePanel):
             if problem:
                 return None, problem
         scale = self._pane.page_scale(min(avail_w / sheet_w, avail_h / sheet_h), zoom)
-        pm = QPixmap(max(1, int(sheet_w * scale)), max(1, int(sheet_h * scale)))
+        px_w, px_h = max(1, int(sheet_w * scale)), max(1, int(sheet_h * scale))
+        area = self._pane.begin_sheet(px_w, px_h)
+        pm = QPixmap(area.size())
         pm.fill(QColor(PAPER))
         painter = QPainter(pm)
+        painter.translate(-area.x(), -area.y())
         pending = False
         for slot, page in enumerate(self._sides[self._sheet_index]):
             if page is None:
@@ -219,11 +222,11 @@ class ImposePanel(BasePanel):
                 paint_page_number(painter, rect, sources[page][1])
                 pending = True
             else:
-                painter.drawImage(rect, image)
+                self._pane.draw_page(painter, sources[page], QRectF(rect), image)
             painter.setPen(QPen(QColor(_TV['acc']), 1))
             painter.drawRect(rect.adjusted(0, 0, -1, -1))
         painter.setPen(QPen(QColor(_TV['dim']), 1, Qt.PenStyle.DashLine))
-        painter.drawLine(pm.width() // 2, 0, pm.width() // 2, pm.height())
+        painter.drawLine(px_w // 2, 0, px_w // 2, px_h)
         painter.end()
         info = f'{sheet_w / MM_TO_PT:.0f}×{sheet_h / MM_TO_PT:.0f} mm'
         if pending:

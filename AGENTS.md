@@ -217,6 +217,13 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   tool preview, so Ctrl+0 / Ctrl+1 act on the visible Crop/Scale sheet
   instead of the hidden viewer. `PreviewPane` in `tools/panels/_shared.py`
   owns fit and physical-size zoom for those sheets. Do not add a conflict.
+- Those sheets zoom like the page view: the anchor, scroll, limits and screen
+  DPI rules live once, in `tools/viewer/viewport.py`. A sheet renderer asks
+  `PreviewPane.begin_sheet()` which part to allocate (past `MAX_RENDER_PX`
+  only the visible window) and places source pages with `draw_page()`, which
+  re-renders the visible part at the exact size when the cached image is too
+  coarse. Do not allocate a whole zoomed sheet or cap its pages at the cache's
+  resolution.
 - Scale/Crop has no mouse drawing and no crop undo stack. Its first section
   is the outer base sheet and is labelled **Blattgröße / Sheet size** (the PDF
   MediaBox): it holds the standard/custom size, synced percentage/readout and

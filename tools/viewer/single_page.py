@@ -21,7 +21,7 @@ import math
 import os
 import weakref
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-                             QApplication, QCheckBox, QDialog, QInputDialog, QLabel,
+                             QCheckBox, QDialog, QInputDialog, QLabel,
                              QPushButton, QSizePolicy)
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QRect, QEvent
 from PyQt6.QtGui import QPixmap, QUndoCommand, QUndoStack
@@ -46,17 +46,10 @@ from tools.viewer.rulers import RulerBar, RulerCorner
 from tools.viewer.scrollbar import SlimScrollBar
 from tools.viewer.tab_base import owning_tab
 from tools.viewer.text_editor import PageTextEditor
+from tools.viewer.viewport import (ScreenWatcher, anchored_scroll,
+                                   clamp_scroll, clamp_zoom, sheet_offset, wheel_step)
 from tools.preview_status import PreviewStatusBar
 from tools.theme import _TV, _register_themed
-
-
-# How far the user may zoom in. Was 8x, which existed because the page was
-# rendered as one bitmap and MAX_RENDER_PX clamped the result — past roughly
-# 5x on A4 the picture stopped getting sharper, so more zoom would have been a
-# lie. Window rendering costs the same at any zoom, so the limit is now just a
-# question of what is useful.
-MAX_ZOOM = 40.0
-MIN_ZOOM = 0.1
 
 
 class _QuickCropDialog(QDialog):
@@ -124,8 +117,7 @@ class SinglePageView(QWidget):
         self._zoom      = 1.0   # 1.0 = Fit-to-window
         self._physical_size_mode = False
         self._physical_size_pending = False
-        self._screen_window = None
-        self._watched_screen = None
+        self._screen = ScreenWatcher(self, self._screen_changed)
         self._last_pm   = None
         self._last_zoom = 1.0
         # Which page _last_pm holds. It is a stand-in for zooming, and a
@@ -399,14 +391,14 @@ class SinglePageView(QWidget):
         avail_w = float(self._view.width())
         avail_h = float(self._view.height())
         if avail_w < 1 or avail_h < 1:
-            self._zoom = max(MIN_ZOOM, min(MAX_ZOOM, new_zoom))
+            self._zoom = clamp_zoom(new_zoom)
             return
 
         if mx is None: mx = avail_w / 2.0
         if my is None: my = avail_h / 2.0
 
         old_zoom = self._zoom
-        self._zoom = max(MIN_ZOOM, min(MAX_ZOOM, float(new_zoom)))
+        self._zoom = clamp_zoom(new_zoom)
 
         if self._last_pm is None or self._last_zoom <= 0 or old_zoom <= 0:
             return
@@ -430,25 +422,8 @@ class SinglePageView(QWidget):
             new_w = eff_w * ratio
             new_h = eff_h * ratio
 
-        # Aktuelle linke/obere Kante der Seite im Viewport
-        cur_off_x = max(0.0, (avail_w - eff_w) / 2.0) - self._scroll_x
-        cur_off_y = max(0.0, (avail_h - eff_h) / 2.0) - self._scroll_y
-
-        # Seitenanteil unter dem Mauszeiger (0=linke Kante, 1=rechte Kante)
-        frac_x = (mx - cur_off_x) / eff_w if eff_w > 0 else 0.5
-        frac_y = (my - cur_off_y) / eff_h if eff_h > 0 else 0.5
-
-        # Neuen Scroll berechnen: frac soll wieder bei mx/my liegen
-        new_off_base_x = max(0.0, (avail_w - new_w) / 2.0)
-        new_off_base_y = max(0.0, (avail_h - new_h) / 2.0)
-        self._scroll_x = new_off_base_x + frac_x * new_w - mx
-        self._scroll_y = new_off_base_y + frac_y * new_h - my
-
-        # Auf gültigen Bereich begrenzen
-        max_sx = max(0.0, new_w - avail_w)
-        max_sy = max(0.0, new_h - avail_h)
-        self._scroll_x = max(0.0, min(self._scroll_x, max_sx))
-        self._scroll_y = max(0.0, min(self._scroll_y, max_sy))
+        self._scroll_x = anchored_scroll(eff_w, new_w, avail_w, self._scroll_x, mx)
+        self._scroll_y = anchored_scroll(eff_h, new_h, avail_h, self._scroll_y, my)
 
     def _zoom_in(self):
         self._apply_zoom(self._zoom * 1.25)
@@ -496,41 +471,16 @@ class SinglePageView(QWidget):
             self._zoom = (dpi / 72.0) / fit
             self._physical_size_pending = False
 
-    def _screen_changed(self, _screen):
-        self._watch_screen()
+    def _screen_changed(self):
         if self._physical_size_mode:
             self._render()
 
     def _watch_screen(self):
         """A true-size page must be recalculated when its window changes screen."""
-        win = self.window().windowHandle()
-        if win is not self._screen_window:
-            if self._screen_window is not None:
-                self._screen_window.screenChanged.disconnect(self._screen_changed)
-            self._screen_window = win
-            if win is not None:
-                win.screenChanged.connect(self._screen_changed)
-        screen = win.screen() if win and win.screen() else QApplication.primaryScreen()
-        if screen is not self._watched_screen:
-            if self._watched_screen is not None:
-                self._watched_screen.physicalDotsPerInchChanged.disconnect(self._screen_changed)
-            self._watched_screen = screen
-            if screen is not None:
-                screen.physicalDotsPerInchChanged.connect(self._screen_changed)
+        self._screen.watch()
 
     def _unwatch_screen(self):
-        if self._screen_window is not None:
-            try:
-                self._screen_window.screenChanged.disconnect(self._screen_changed)
-            except (TypeError, RuntimeError):
-                pass                 # its window may already be gone on tab close
-            self._screen_window = None
-        if self._watched_screen is not None:
-            try:
-                self._watched_screen.physicalDotsPerInchChanged.disconnect(self._screen_changed)
-            except (TypeError, RuntimeError):
-                pass                 # likewise if the monitor was unplugged
-            self._watched_screen = None
+        self._screen.unwatch()
 
     def wheelEvent(self, e):
         ctrl  = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
@@ -556,7 +506,7 @@ class SinglePageView(QWidget):
             avail_w = float(self._view.width())
             max_sx  = max(0.0, (disp_w or 0.0) - avail_w)
             if max_sx > 0:
-                step_x = max(50.0, avail_w * 0.18)
+                step_x = wheel_step(avail_w)
                 self._scroll_x = max(0.0, min(self._scroll_x + (step_x if dx > 0 else -step_x), max_sx))
                 self._render_preview(); self._schedule_settle()
             e.accept()
@@ -573,7 +523,7 @@ class SinglePageView(QWidget):
             disp_h = self._last_pm.height() * ratio
         avail_h = float(self._view.height())
         max_sy  = max(0.0, (disp_h or 0.0) - avail_h)
-        step    = max(50.0, avail_h * 0.18)
+        step    = wheel_step(avail_h)
 
         # A page turn is never refused. It used to be skipped whenever a render
         # was in flight, which on a simple document is a few milliseconds and
@@ -826,8 +776,8 @@ class SinglePageView(QWidget):
         if self._want_bottom and page_px_h > 0:
             self._scroll_y = max_sy
             self._want_bottom = False
-        self._scroll_x = max(0.0, min(self._scroll_x, max_sx))
-        self._scroll_y = max(0.0, min(self._scroll_y, max_sy))
+        self._scroll_x = clamp_scroll(self._scroll_x, page_px_w, avail_w)
+        self._scroll_y = clamp_scroll(self._scroll_y, page_px_h, avail_h)
         self._sync_scrollbars(max_sx, max_sy)
 
     def _page_count(self):
@@ -948,8 +898,8 @@ class SinglePageView(QWidget):
         """Where the sheet's top-left corner sits in widget coordinates."""
         avail_w = float(self._view.width())
         avail_h = float(self._view.height())
-        return (max(0.0, (avail_w - page_px_w) / 2.0) - self._scroll_x,
-                max(0.0, (avail_h - page_px_h) / 2.0) - self._scroll_y)
+        return (sheet_offset(page_px_w, avail_w, self._scroll_x),
+                sheet_offset(page_px_h, avail_h, self._scroll_y))
 
     def _blit_region(self):
         """Put the rendered window on screen at the current scroll position.

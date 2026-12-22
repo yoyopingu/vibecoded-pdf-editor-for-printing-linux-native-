@@ -2,16 +2,23 @@
 Helpers shared by more than one tool panel: the label/field rows, the
 preview pane, the paper sizes and the page geometry.
 """
-from PyQt6.QtWidgets import (QApplication, QVBoxLayout, QHBoxLayout, QLabel,
+from PyQt6.QtWidgets import (QVBoxLayout, QHBoxLayout, QLabel,
                              QSizePolicy, QWidget, QComboBox, QDoubleSpinBox,
                              QCheckBox, QGridLayout)
-from PyQt6.QtCore import Qt, QTimer, QEvent, QLocale, QSignalBlocker, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, QEvent, QLocale, QRect, QSignalBlocker, pyqtSignal
+from PyQt6.QtGui import QPainter
 from tools.app_state import AppState
 from tools.i18n      import tr
 from tools.scrollbar import SlimScrollBar
 from tools.preview_status import PreviewStatusBar
+from tools.render.caches import _revision
+from tools.render.images import MAX_RENDER_PX, _SCALE_EPS
+from tools.render.queue import _WindowRenderTask, _WindowSignals, _render_queue
+from tools.render.region import covers, region_for_viewport
 from tools.viewer.navigation import DocumentNavigation, physical_dpi
 from tools.viewer.rulers import RulerBar, RulerCorner
+from tools.viewer.viewport import (ScreenWatcher, anchored_scroll, clamp_scroll,
+                                   clamp_zoom, sheet_offset, wheel_step)
 
 
 MM_TO_PT = 2.8346456693
@@ -91,10 +98,28 @@ class PreviewPageBar(SlimScrollBar):
         self.setAccessibleName(tr(label))
 
 
+class _SheetLabel(QLabel):
+    """A QLabel that shows its pixmap where the pane has scrolled the sheet to,
+    rather than centred and clipped."""
+
+    def __init__(self, pane):
+        super().__init__()
+        self._pane = pane
+
+    def paintEvent(self, event):
+        pixmap = self.pixmap()
+        if pixmap.isNull():
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        painter.drawPixmap(*self._pane.pixmap_position(), pixmap)
+        painter.end()
+
+
 class PreviewPane(QWidget):
     """Reusable preview area shared by tools that show a rendered PDF page
     (Crop, N-Up, …). Owns the preview label, the zoom controls + state, the
-    Ctrl+wheel zoom, and the refresh wiring (page change / new PDF / on show /
+    Ctrl+wheel zoom and panning, and the refresh wiring (page change / new PDF / on show /
     on resize) — so every tool gets identical preview behaviour and a fix lands
     in one place instead of being copy-pasted per panel.
 
@@ -102,6 +127,10 @@ class PreviewPane(QWidget):
         render_fn(avail_w:int, avail_h:int, zoom:float) -> (QPixmap | None, str)
     Return (pixmap, info_text) to display a page, or (None, message) to show a
     text placeholder (e.g. "no PDF open"). Exceptions are caught and shown.
+
+    A callback that draws a sheet asks begin_sheet() which part of it to
+    allocate and places source pages with draw_page(). Zoom is then unbounded by
+    the bitmap size, and pages are re-rendered at the exact scale on screen.
     """
     def __init__(self, render_fn, parent=None, page_step=None, *, rulers=False):
         super().__init__(parent)
@@ -109,8 +138,18 @@ class PreviewPane(QWidget):
         self._page_step = page_step
         self.zoom = 1.0
         self._physical_size_mode = False
-        self._screen_window = None
-        self._watched_screen = None
+        self._screen = ScreenWatcher(self, self._screen_changed)
+        self._scroll_x = self._scroll_y = 0.0
+        self._sheet_px = None       # whole sheet on screen, in pixels
+        self._pm_rect = None        # the part of it held by the label's pixmap
+        self._window = None         # visible part plus margin, sheet pixels
+        self._window_sheet = None
+        self._shown_page = 0
+        self._want_bottom = False
+        self._details = {}          # key -> [task, image]
+        self._used_details = set()
+        self._detail_signals = _WindowSignals()
+        self._detail_signals.ready.connect(self._detail_ready)
         self._rendering = False
         self.sheet_size_pt = None
 
@@ -118,7 +157,7 @@ class PreviewPane(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        self.label = QLabel()
+        self.label = _SheetLabel(self)
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         # A QLabel showing a pixmap reports that pixmap as its minimum size, and
@@ -137,6 +176,15 @@ class PreviewPane(QWidget):
         self.label.setMinimumSize(1, 1)
         self.label.setMouseTracking(True)
         self.label.installEventFilter(self)
+        # Laid over the sheet: a bar that took layout space would change the fit
+        # it appeared because of.
+        self._hbar = SlimScrollBar(Qt.Orientation.Horizontal, self.label)
+        self._vbar = SlimScrollBar(Qt.Orientation.Vertical, self.label)
+        for bar in (self._hbar, self._vbar):
+            bar.setCursor(Qt.CursorShape.ArrowCursor)
+            bar.hide()
+        self._hbar.valueChanged.connect(lambda x: self._set_scroll(x, self._scroll_y))
+        self._vbar.valueChanged.connect(lambda y: self._set_scroll(self._scroll_x, y))
         self._page_row = QHBoxLayout()
         self._page_row.setContentsMargins(0, 0, 0, 0)
         self._page_row.setSpacing(0)
@@ -212,14 +260,25 @@ class PreviewPane(QWidget):
         if self._page_bar is not None:
             self._page_bar.setValue(max(0, min(self._page_bar.maximum(), page - 1)))
 
-    def _set_zoom(self, z):
+    def _set_zoom(self, z, anchor=None):
         self._physical_size_mode = False
         self._unwatch_screen()
-        self.zoom = max(0.2, min(z, 8.0))
+        old = self.zoom
+        self.zoom = clamp_zoom(z)
+        if self._sheet_px is not None:
+            ratio = self.zoom / old
+            (width, height), view = self._sheet_px, self.label.size()
+            x, y = ((anchor.x(), anchor.y()) if anchor is not None
+                    else (view.width() / 2, view.height() / 2))
+            self._scroll_x = anchored_scroll(width, width * ratio, view.width(),
+                                             self._scroll_x, x)
+            self._scroll_y = anchored_scroll(height, height * ratio, view.height(),
+                                             self._scroll_y, y)
         self.navigation.zoom.setText(f"{int(self.zoom * 100)}%")
         self.refresh()
 
     def zoom_fit(self):
+        self._scroll_x = self._scroll_y = 0.0
         self._set_zoom(1.0)
 
     def zoom_actual_size(self):
@@ -227,61 +286,144 @@ class PreviewPane(QWidget):
         # The tool draws an output sheet, so its render callback supplies the
         # sheet's fit scale to page_scale() when geometry becomes available.
         self._physical_size_mode = True
+        self._scroll_x = self._scroll_y = 0.0
         self.navigation.zoom.setText("100%")
         self._watch_screen()
         self.refresh()
 
     def page_scale(self, fit_scale, zoom):
-        """Pixels per PDF point, including a true-size sheet on this monitor."""
-        if self._physical_size_mode:
-            dpi = physical_dpi(self)
-            if dpi is not None and fit_scale > 0:
-                scale = dpi / 72.0
-                self.zoom = scale / fit_scale
-                self.navigation.zoom.setText("100%")
-                return scale
-        return fit_scale * zoom
+        """Pixels per PDF point, including a true-size sheet on this monitor.
 
-    def _screen_changed(self, _screen):
-        self._watch_screen()
+        The percentage shown is relative to physical size, as in the viewer.
+        """
+        dpi = physical_dpi(self)
+        if dpi is None or fit_scale <= 0:
+            return fit_scale * zoom
+        scale = fit_scale * zoom
+        if self._physical_size_mode:
+            scale = dpi / 72.0
+            self.zoom = scale / fit_scale
+        self.navigation.zoom.setText(f"{round(scale * 72.0 / dpi * 100)}%")
+        return scale
+
+    def _screen_changed(self):
         if self._physical_size_mode:
             self.refresh()
 
     def _watch_screen(self):
-        win = self.window().windowHandle()
-        if win is not self._screen_window:
-            if self._screen_window is not None:
-                try:
-                    self._screen_window.screenChanged.disconnect(self._screen_changed)
-                except (TypeError, RuntimeError):
-                    pass
-            self._screen_window = win
-            if win is not None:
-                win.screenChanged.connect(self._screen_changed)
-        screen = win.screen() if win and win.screen() else QApplication.primaryScreen()
-        if screen is not self._watched_screen:
-            if self._watched_screen is not None:
-                try:
-                    self._watched_screen.physicalDotsPerInchChanged.disconnect(self._screen_changed)
-                except (TypeError, RuntimeError):
-                    pass
-            self._watched_screen = screen
-            if screen is not None:
-                screen.physicalDotsPerInchChanged.connect(self._screen_changed)
+        self._screen.watch()
 
     def _unwatch_screen(self):
-        if self._screen_window is not None:
-            try:
-                self._screen_window.screenChanged.disconnect(self._screen_changed)
-            except (TypeError, RuntimeError):
-                pass
-            self._screen_window = None
-        if self._watched_screen is not None:
-            try:
-                self._watched_screen.physicalDotsPerInchChanged.disconnect(self._screen_changed)
-            except (TypeError, RuntimeError):
-                pass
-            self._watched_screen = None
+        self._screen.unwatch()
+
+    # ── the sheet on screen ──────────────────────────────────────────────────
+
+    def begin_sheet(self, width, height):
+        """Declare a sheet of `width` x `height` pixels and return the QRect of
+        it to draw: all of it, or only the window on screen once the whole would
+        be too large a bitmap — the same limit the viewer works to."""
+        page = self._page_bar.value() if self._page_bar is not None else 0
+        if page != self._shown_page:
+            self._shown_page = page
+            self._scroll_x = 0.0
+            self._scroll_y = float(height) if self._want_bottom else 0.0
+            self._want_bottom = False
+        self._sheet_px = (width, height)
+        view = self.label.width(), self.label.height()
+        self._scroll_x = clamp_scroll(self._scroll_x, width, view[0])
+        self._scroll_y = clamp_scroll(self._scroll_y, height, view[1])
+        # Kept while it still covers the view, so a finished detail render does
+        # not move the window and invalidate every other one.
+        if self._window_sheet != self._sheet_px or not self._window_covers():
+            self._window = region_for_viewport(width, height, *view,
+                                               self._scroll_x, self._scroll_y)
+            self._window_sheet = self._sheet_px
+        self._pm_rect = (QRect(0, 0, width, height)
+                         if max(width, height) <= MAX_RENDER_PX else QRect(*self._window))
+        return self._pm_rect
+
+    def _window_covers(self):
+        return covers(self._window, *self._sheet_px, self.label.width(),
+                      self.label.height(), self._scroll_x, self._scroll_y)
+
+    def draw_page(self, painter, source, target, image):
+        """Draw a source page at `target` (sheet pixels) from `image`, and over
+        it the visible part rendered at exactly this size if `image` is too
+        coarse to be shown that large."""
+        painter.drawImage(target, image)
+        width, height = round(target.width()), round(target.height())
+        if (self._window is None or (image.width() >= width * (1 - _SCALE_EPS)
+                                     and image.height() >= height * (1 - _SCALE_EPS))):
+            return
+        left, top = round(target.x()), round(target.y())
+        visible = QRect(*self._window).intersected(QRect(left, top, width, height))
+        if visible.isEmpty():
+            return
+        box = (visible.x() - left, visible.y() - top, visible.width(), visible.height())
+        key = (_revision(source[0]), *source, width, height, *box)
+        self._used_details.add(key)
+        entry = self._details.get(key)
+        if entry is None:
+            task = _WindowRenderTask(key, *source, (width, height), box,
+                                     self._detail_signals)
+            self._details[key] = [task, None]
+            _render_queue.submit(task, 0)
+        elif entry[1] is not None:
+            painter.drawImage(visible.topLeft(), entry[1])
+
+    def _detail_ready(self, key, image):
+        if key in self._details:
+            self._details[key][1] = image
+            self.refresh()
+
+    def _drop_details(self, keep=()):
+        for key in [key for key in self._details if key not in keep]:
+            self._details.pop(key)[0].cancel()
+
+    def _sheet_origin(self, width, height):
+        return (int(sheet_offset(width, self.label.width(), self._scroll_x)),
+                int(sheet_offset(height, self.label.height(), self._scroll_y)))
+
+    def pixmap_position(self):
+        """Where the label paints its pixmap."""
+        if self._sheet_px is None:
+            pixmap = self.label.pixmap()
+            return ((self.label.width() - pixmap.width()) // 2,
+                    (self.label.height() - pixmap.height()) // 2)
+        x, y = self._sheet_origin(*self._sheet_px)
+        return x + self._pm_rect.x(), y + self._pm_rect.y()
+
+    def _sync_scrollbars(self):
+        width, height = self._sheet_px or (0, 0)
+        view_w, view_h = self.label.width(), self.label.height()
+        max_x, max_y = max(0, width - view_w), max(0, height - view_h)
+        for bar, maximum, value, page in ((self._hbar, max_x, self._scroll_x, view_w),
+                                          (self._vbar, max_y, self._scroll_y, view_h)):
+            with QSignalBlocker(bar):
+                bar.setRange(0, int(maximum))
+                bar.setPageStep(max(1, int(page * 0.9)))
+                bar.setSingleStep(max(16, int(page * 0.08)))
+                bar.setValue(int(round(value)))
+            bar.setVisible(maximum > 1)
+        thickness = self._vbar.width()
+        self._hbar.setGeometry(0, view_h - thickness,
+                               view_w - (thickness if max_y > 1 else 0), thickness)
+        self._vbar.setGeometry(view_w - thickness, 0, thickness,
+                               view_h - (thickness if max_x > 1 else 0))
+
+    def _set_scroll(self, x, y):
+        if self._sheet_px is None:
+            return
+        width, height = self._sheet_px
+        self._scroll_x = clamp_scroll(x, width, self.label.width())
+        self._scroll_y = clamp_scroll(y, height, self.label.height())
+        partial = self._details or self._pm_rect.size() != QRect(0, 0, width, height).size()
+        if partial and not self._window_covers():
+            self.refresh()
+            return
+        self.label.update()
+        self._sync_scrollbars()
+        self._sync_rulers(self.label.pixmap())
 
     def refresh(self):
         if not self._render_fn or self._rendering:
@@ -305,12 +447,15 @@ class PreviewPane(QWidget):
         # layout pass that comes back round here would render on top of itself.
         self._rendering = True
         self.sheet_size_pt = None
+        self._sheet_px = self._pm_rect = None
+        self._used_details = set()
         try:
             pm, info = self._render_fn(avail_w, avail_h, self.zoom)
         except Exception as ex:
             message = tr('Vorschau: {p0}').format(p0=ex)
             self.label.setText(message)
             self.info.setText(message)
+            self._sync_scrollbars()
             self._sync_rulers(None)
             return
         finally:
@@ -321,6 +466,9 @@ class PreviewPane(QWidget):
         else:
             self.label.setPixmap(pm)
             self.info.setText(info or "")
+        self._drop_details(keep=self._used_details)
+        self.label.update()
+        self._sync_scrollbars()
         self._sync_rulers(pm)
 
     def _set_rulers_visible(self, visible):
@@ -335,14 +483,13 @@ class PreviewPane(QWidget):
             self._ruler_top.set_scale(0, 0)
             self._ruler_left.set_scale(0, 0)
             return
-        # QLabel centers the output sheet even when zoom clips it. Measure the
-        # drawn sheet dimensions, including any N-Up stock and added margins.
-        width, height = pixmap.width(), pixmap.height()
+        # Measure the drawn sheet dimensions, including any N-Up stock and added
+        # margins; the pixmap may hold only a window of a deeply zoomed sheet.
+        width, height = self._sheet_px or (pixmap.width(), pixmap.height())
+        x, y = self._sheet_origin(width, height)
         width_pt, height_pt = self.sheet_size_pt
-        self._ruler_top.set_scale((self.label.width() - width) / 2,
-                                  width * MM_TO_PT / width_pt)
-        self._ruler_left.set_scale((self.label.height() - height) / 2,
-                                   height * MM_TO_PT / height_pt)
+        self._ruler_top.set_scale(x, width * MM_TO_PT / width_pt)
+        self._ruler_left.set_scale(y, height * MM_TO_PT / height_pt)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -350,7 +497,12 @@ class PreviewPane(QWidget):
             self._watch_screen()
         self.refresh()
 
+    def hideEvent(self, event):
+        self._drop_details()
+        super().hideEvent(event)
+
     def closeEvent(self, event):
+        self._drop_details()
         self._unwatch_screen()
         super().closeEvent(event)
 
@@ -366,15 +518,36 @@ class PreviewPane(QWidget):
             elif event.type() == QEvent.Type.Leave:
                 self._ruler_top.set_cursor_px(None)
                 self._ruler_left.set_cursor_px(None)
-        if obj is self.label and event.type() == QEvent.Type.Wheel:
-            if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-                step = 1.15 if event.angleDelta().y() > 0 else (1 / 1.15)
-                self._set_zoom(self.zoom * step)
-                return True
-            if self._page_step is not None and event.angleDelta().y():
-                self._page_step(-1 if event.angleDelta().y() > 0 else 1)
-                return True
+        if obj is self.label and event.type() == QEvent.Type.Wheel and self._wheel(event):
+            return True
         return super().eventFilter(obj, event)
+
+    def _wheel(self, event):
+        """The viewer's wheel: Ctrl zooms about the pointer, Shift pans across,
+        and plain scrolls down the sheet before it turns the page."""
+        dy = event.angleDelta().y()
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            step = 1.15 if dy > 0 else (1 / 1.15)
+            self._set_zoom(self.zoom * step, event.position())
+            return True
+        if not dy:
+            return False
+        width, height = self._sheet_px or (0, 0)
+        view_w, view_h = self.label.width(), self.label.height()
+        direction = -1 if dy > 0 else 1
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and width > view_w:
+            self._set_scroll(self._scroll_x + direction * wheel_step(view_w), self._scroll_y)
+            return True
+        room = self._scroll_y if direction < 0 else height - view_h - self._scroll_y
+        if room > 0.5:
+            self._set_scroll(self._scroll_x, self._scroll_y + direction * wheel_step(view_h))
+            return True
+        if self._page_step is None:
+            return False
+        self._want_bottom = direction < 0
+        self._page_step(direction)
+        self._want_bottom = False
+        return True
 
 
 class PaperFormatSelector(QWidget):
