@@ -563,6 +563,8 @@ def test_colour_operators_read_the_stream_the_way_a_pdf_writes_it():
         (b"1 0 0rg\n",      {"/DeviceRGB"},  "no space before the operator"),
         (b"0 0 0 1k\n",     {"/DeviceCMYK"}, "the same, for CMYK"),
         (b"1 0 0\frg\n",    {"/DeviceRGB"},  "form feed counts as whitespace"),
+        (b"1\x000\x000 rg", {"/DeviceRGB"}, "NUL separates RGB operands"),
+        (b"0\x000\x000\x001 k", {"/DeviceCMYK"}, "NUL separates CMYK operands"),
         (b"q 1 0 0 RG Q",   {"/DeviceRGB"},  "the stroke-side operator"),
         (b"1 0 0 rg",       {"/DeviceRGB"},  "operator at the very end"),
     ]

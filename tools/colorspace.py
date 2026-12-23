@@ -100,7 +100,9 @@ def _valid_at(data, pos, tlen, operands):
         return False
     head = data[max(0, pos - _OPERANDS_WINDOW):pos]
     m = _RE_OPERANDS.search(head)
-    return bool(m) and len(m.group(0).split()) >= operands
+    # bytes.split() does not recognize NUL, although PDF does. Without this,
+    # NUL-separated RGB/CMYK operands can make a colour page look grey.
+    return bool(m) and len(m.group(0).replace(b'\x00', b' ').split()) >= operands
 
 
 def _uses(data, tokens, operands):
