@@ -5,14 +5,18 @@ Draws the sheet as the printer will produce it: the selected paper, the margins,
 the scale, and the page itself rendered into that. It renders off the GUI thread
 and takes its settings from the dialog through update_settings.
 """
-import logging
+from html import escape
 import io
+import logging
 import os
 import tempfile
+import weakref
+from PyQt6 import sip
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel
 from PyQt6.QtCore import Qt, pyqtSignal, QRectF, QTimer, QLineF
 from PyQt6.QtGui import QPixmap, QColor, QPainter, QPen, QFont, QTransform
 from tools.i18n import tr
+from tools.jobs import Cancelled, submit
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from tools.theme import _TV
 from tools.render.document_cache import open_document as _open_pdf
@@ -28,20 +32,12 @@ from tools.pagebox import displayed_size, MM_TO_PT
 class _PrintPreview(QWidget):
     """Left-side print preview panel — mirrors Acrobat's layout preview."""
 
-    # Delivers a finished background render to the GUI thread. A signal is
-    # auto-queued across threads; the previous QTimer.singleShot(0, …) was
-    # created ON the render thread, which has no event loop, so it never fired
-    # and the preview stayed blank forever.
-    _geometry_ready = pyqtSignal(int, object, object)
-    _sheet_render_ready = pyqtSignal(int, int, object)
-    _sheet_render_failed = pyqtSignal(int, int, str)
     availability_changed = pyqtSignal(bool)
 
     def __init__(self, pdf_path, model, parent=None):
         super().__init__(parent)
-        self._geometry_ready.connect(self._on_geometry_done)
-        self._sheet_render_ready.connect(self._on_sheet_render_done)
-        self._sheet_render_failed.connect(self._on_sheet_render_failed)
+        self._sources = {}
+        self._geometry_positions = None
         self._sizes = {}
         self._geometry_pending = False
         self._geometry_errors = {}
@@ -149,7 +145,7 @@ class _PrintPreview(QWidget):
 
     def ready_for_print(self):
         """Whether every selected page has real, usable preview geometry."""
-        if self._geometry_pending:
+        if not self._pages or self._geometry_pending:
             return False
         if self._handling != "size" and self._paper_size() is None:
             return False
@@ -168,6 +164,7 @@ class _PrintPreview(QWidget):
     def update_settings(self, scale_idx, paper_key, orient_idx, margin_mm,
                         scale_pct=100, comments_forms=DOCUMENT,
                         handling="size", handling_opts=None, physical=False):
+        comments_forms = comments_forms or DOCUMENT
         content_changed = self._comments_forms != comments_forms
         handling = handling or "size"
         opts = dict(handling_opts or {})
@@ -187,7 +184,7 @@ class _PrintPreview(QWidget):
         self._orient_idx = orient_idx
         self._physical = physical
         self._margin_mm  = margin_mm
-        self._comments_forms = comments_forms or DOCUMENT
+        self._comments_forms = comments_forms
         self._handling = handling
         self._handling_opts = opts
         if changed or mode_changed:
@@ -311,79 +308,84 @@ class _PrintPreview(QWidget):
         self._prev_btn.setEnabled(self._current > 0)
         self._next_btn.setEnabled(self._current < count - 1)
 
-    def _render_page(self):
-        # Render only sources on the visible output sheet. Repeating one source
-        # in all slots was fast but misrepresented every multiple/booklet job.
+    def cancel_pending(self):
         if self._render_job is not None:
             self._render_job.cancel()
-        self._geometry_pending = False
+            self._render_job = None
         self._render_token += 1
+        self._geometry_pending = False
+        self._geometry_positions = None
+
+    def _render_page(self):
+        # Geometry belongs to the page selection. Changing the scale, paper
+        # or orientation while it loads must not make us read it all again.
+        if self._geometry_pending and self._geometry_positions is self._pages:
+            self._update_nav_label()
+            self._redraw()
+            self._update_availability()
+            return
+        self.cancel_pending()
         token = self._render_token
         self._current = min(self._current, max(0, self._nav_count() - 1))
         self._update_nav_label()
-        self._update_availability()
-        if not self._pages:
-            self._pixmap = None
-            self._redraw()
-            return
-        if self._handling != "size" and self._paper_size() is None:
+        if not self._pages or (self._handling != "size" and self._paper_size() is None):
             self._pixmap = None
             self._redraw()
             self._update_availability()
             return
 
-        sources = {}
+        missing_geometry = {}
         for pos in self._pages:
+            if pos in self._sizes or pos in self._geometry_errors:
+                continue
             try:
                 uid = self._model.order[pos]
                 path, orig = self._model.page_source(uid, self._pdf_path)
-                sources[pos] = (path, orig, self._model.get_rotation(uid))
+                missing_geometry[pos] = path, orig, self._model.get_rotation(uid)
             except Exception as exc:
                 self._geometry_errors[pos] = str(exc)
                 logging.exception("print preview: could not resolve page %s", pos + 1)
 
-        missing_geometry = [pos for pos in self._pages
-                            if pos not in self._sizes
-                            and pos not in self._geometry_errors]
+        self_ref = weakref.ref(self)
         if missing_geometry:
-            import weakref
-            from tools.jobs import submit
-            self_ref = weakref.ref(self)
-
-            # Geometry does not require rasterisation. Read each file once on
-            # the worker so tile counts and blank booklet faces are ready first.
+            # Geometry needs no rasterisation. Open each source just once,
+            # even if the selection uses several of its pages.
             def geometry(job):
+                from contextlib import ExitStack
                 from pypdf import PdfReader
-                sizes = {}
-                errors = {}
-                readers = {}
-                try:
-                    for pos in missing_geometry:
+                sizes, errors, readers, source_errors = {}, {}, {}, {}
+                with ExitStack() as stack:
+                    for pos, (path, orig, rot) in missing_geometry.items():
                         if job.cancelled:
                             return
-                        path, orig, rot = sources[pos]
                         try:
-                            if path not in readers:
-                                readers[path] = PdfReader(path, strict=False)
-                            sizes[pos] = displayed_size(
-                                readers[path].pages[orig], rot)
+                            if path not in readers and path not in source_errors:
+                                try:
+                                    readers[path] = stack.enter_context(PdfReader(path, strict=False))
+                                except Exception as exc:
+                                    source_errors[path] = str(exc)
+                            if path in source_errors:
+                                errors[pos] = source_errors[path]
+                            else:
+                                sizes[pos] = displayed_size(readers[path].pages[orig], rot)
                         except Exception as exc:
                             errors[pos] = str(exc)
-                            logging.exception(
-                                "print preview: geometry failed for page %s", pos + 1)
-                    obj = self_ref()
-                    if obj is not None and not job.cancelled:
-                        obj._geometry_ready.emit(token, sizes, errors)
-                finally:
-                    for reader in readers.values():
-                        try:
-                            reader.close()
-                        except Exception:
-                            pass
+                            logging.exception("print preview: geometry failed for page %s", pos + 1)
+                return sizes, errors
+
+            def geometry_done(result):
+                obj = self_ref()
+                if obj is not None and not sip.isdeleted(obj) and token == obj._render_token:
+                    sizes, errors = result
+                    obj._sources.update({pos: missing_geometry[pos] for pos in sizes})
+                    obj._on_geometry_done(token, sizes, errors)
 
             self._geometry_pending = True
+            self._geometry_positions = self._pages
             self._render_job = submit(
-                geometry, owner=self, name="print-preview-geometry")
+                geometry, owner=self, name="print-preview-geometry",
+                on_done=geometry_done,
+                on_error=lambda exc: geometry_done(({}, dict.fromkeys(missing_geometry, str(exc)))))
             self._pixmap = None
             self._redraw()
             self._update_availability()
@@ -409,7 +411,7 @@ class _PrintPreview(QWidget):
                            for slot in sheets[self._current].slots))
             first = self._pages[0]
         self._page_w_pt, self._page_h_pt = self._sizes[first]
-        self._placeholder_index = sources[first][1]
+        self._placeholder_index = self._sources[first][1]
         # These small print-specific images are bounded by the visible sheet
         # (at most 16 sources), not an ever-growing document cache. Screen
         # cache pixels cannot be reused because print annotation flags differ.
@@ -422,9 +424,17 @@ class _PrintPreview(QWidget):
             self._update_availability()
             return
 
-        import weakref
-        from tools.jobs import submit
-        self_ref = weakref.ref(self)
+        sources = {pos: self._sources[pos] for pos in missing}
+
+        def render_done(result):
+            obj = self_ref()
+            if obj is None or sip.isdeleted(obj):
+                return
+            pos, data, error = result
+            if error is None:
+                obj._on_sheet_render_done(token, pos, data)
+            else:
+                obj._on_sheet_render_failed(token, pos, error)
 
         def render(job):
             for pos in missing:
@@ -456,18 +466,17 @@ class _PrintPreview(QWidget):
                         pil = pil.rotate(-rot, expand=True)
                     buf = io.BytesIO()
                     pil.save(buf, "PNG")
-                    obj = self_ref()
-                    if obj is not None and not job.cancelled:
-                        obj._sheet_render_ready.emit(token, pos, buf.getvalue())
+                    job.emit_data((pos, buf.getvalue(), None))
+                except Cancelled:
+                    raise
                 except Exception as exc:
                     logging.exception("print preview: source render failed")
-                    obj = self_ref()
-                    if obj is not None and not job.cancelled:
-                        obj._sheet_render_failed.emit(token, pos, str(exc))
+                    job.emit_data((pos, None, str(exc)))
                 finally:
                     unlink(prepared)
 
-        self._render_job = submit(render, owner=self, name="print-preview-render")
+        self._render_job = submit(render, owner=self, name="print-preview-render",
+                                  on_data=render_done)
         self._update_availability()
 
     def _on_geometry_done(self, token, sizes, errors):
@@ -481,6 +490,7 @@ class _PrintPreview(QWidget):
         for pos in errors:
             self._sizes.pop(pos, None)
             self._images.pop(pos, None)
+            self._sources.pop(pos, None)
         self._layout_cache = None
         self._render_page()
         self._update_availability()
@@ -784,7 +794,7 @@ class _PrintPreview(QWidget):
                 warn = tr("Inhalt wird beschnitten")
                 self._info_lbl.setTextFormat(Qt.TextFormat.RichText)
                 self._info_lbl.setText(
-                    f'{info}  ·  <span style="color:{_TV["acc"]};'
+                    f'{escape(info)}  ·  <span style="color:{_TV["acc"]};'
                     f'font-weight:700">{warn}</span>')
                 return
         if h != "size" and self._physical and self._margin_mm >= 0.5:

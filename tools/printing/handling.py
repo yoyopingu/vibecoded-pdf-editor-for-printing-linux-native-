@@ -9,11 +9,15 @@ No Qt. The spooler prints this file. The dialog composites source rasters
 using the same sheet geometry and ordering — rasterising the imposed PDF
 inside the printing-module test process trips a heap fault.
 """
+from bisect import bisect_right
+from collections.abc import Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 import math
 import os
 
 from tools.pagebox import MM_TO_PT, is_quarter_turned
+from tools.printing.progress import page_update
 from tools.panels._imposition import (
     FIT_EPS_PT, form_factory, _flatten_annots, _slot_placement)
 
@@ -148,7 +152,6 @@ def build_poster_pdf(src, pages, paper_pts, tile_pct, overlap_mm, cut_marks,
     been applied — this only places what it is given.
     """
     from pikepdf import Pdf, Page, Stream, Name, Dictionary
-    from tools.printing.progress import page_update
 
     report = _reporter(progress)
     if not paper_pts:
@@ -359,6 +362,38 @@ class PreviewSheet:
     tile: str = ""
 
 
+class _PosterSheets(Sequence):
+    """Index the tile runs by source page. A large poster on tiny stock can
+    contain millions of tiles, while the preview draws one at a time."""
+
+    def __init__(self, sizes, paper_sizes, tile_pct, overlap):
+        self._starts = []
+        self._pages = []
+        self._count = 0
+        for (w, h), (pw, ph) in zip(sizes, paper_sizes):
+            cols, rows, scale = poster_grid(w, h, pw, ph, tile_pct, overlap)
+            dx, dy = poster_steps(pw, ph, overlap)
+            self._starts.append(self._count)
+            self._pages.append(((pw, ph), cols, dx, dy, w * scale, h * scale))
+            self._count += cols * rows
+
+    def __len__(self):
+        return self._count
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        page = bisect_right(self._starts, index) - 1
+        paper, cols, dx, dy, width, height = self._pages[page]
+        row, col = divmod(index - self._starts[page], cols)
+        slot = PreviewSlot(page, (-col * dx, -row * dy, width, height))
+        return PreviewSheet(paper, (slot,), _tile_id(row, col))
+
+
 def preview_sheets(sizes, paper_pts, orient_idx, mode, opts, *, physical=False):
     """Compose source rasters with the same geometry/order as vector output.
 
@@ -374,15 +409,7 @@ def preview_sheets(sizes, paper_pts, orient_idx, mode, opts, *, physical=False):
         paper_sizes = poster_sheet_sizes(
             paper_pts, orient_idx, sizes, physical=physical,
             tile_pct=tile_pct, overlap_mm=overlap)
-        for i, (w, h) in enumerate(sizes):
-            pw, ph = paper_sizes[i]
-            cols, rows, scale = poster_grid(w, h, pw, ph, tile_pct, overlap)
-            dx, dy = poster_steps(pw, ph, overlap)
-            for r in range(rows):
-                for c in range(cols):
-                    slot = PreviewSlot(i, (-c * dx, -r * dy, w * scale, h * scale))
-                    sheets.append(PreviewSheet((pw, ph), (slot,), _tile_id(r, c)))
-        return sheets
+        return _PosterSheets(sizes, paper_sizes, tile_pct, overlap)
     sw, sh = sheet_size(paper_pts, orient_idx, sizes, mode, physical=physical)
     if mode == "nup":
         cols, rows = nup_grid(opts.get("count", 4))
@@ -471,85 +498,75 @@ def _nup_params(paper_w, paper_h, cols, rows):
         margin = gap = 1.0 * MM_TO_PT
         slot_w = (paper_w - 2 * margin - gap * (cols - 1)) / cols
         slot_h = (paper_h - 2 * margin - gap * (rows - 1)) / rows
+    if slot_w <= 1.0 or slot_h <= 1.0:
+        # Keep positive cells even for the smallest custom stock.
+        margin = gap = min(paper_w / (2 * (cols + 1)),
+                           paper_h / (2 * (rows + 1)), margin)
+        slot_w = (paper_w - gap * (cols + 1)) / cols
+        slot_h = (paper_h - gap * (rows + 1)) / rows
     return (paper_w, paper_h, margin, margin, margin, margin,
             gap, gap, slot_w, slot_h, cols, rows)
 
 
-def build_nup_pdf(src, pages, paper_pts, count, order, border, auto_rotate,
-                  dest, progress=None):
-    """Several source pages per sheet. Returns the number of sheets.
-
-    Wraps `_build_nup` with the dialog's required paper size, the concept's
-    slot order, an optional hairline around occupied slots, and auto-rotate
-    so a landscape page fills a portrait slot (and the other way around).
-    Comments & Forms must already have been applied.
-    """
+@contextmanager
+def _imposition_source(src, pages, report):
+    """Trim explicit selections before slot indexing, and own intermediate
+    files across both subsetting and rotation failures."""
     import tempfile
     from pikepdf import Pdf
     from tools.ghostscript import unlink
+
+    work = []
+    try:
+        report.check()
+        with Pdf.open(src) as doc:
+            n_src = len(doc.pages)
+            subset = src
+            if pages is not None:
+                pages = [p for p in pages if isinstance(p, int) and 0 <= p < n_src]
+                if pages != list(range(n_src)):
+                    fd, subset = tempfile.mkstemp(suffix="_impose_sub.pdf")
+                    work.append(subset)
+                    os.close(fd)
+                    with Pdf.new() as out:
+                        for p in pages:
+                            report.check()
+                            out.pages.append(doc.pages[p])
+                        out.save(subset)
+                    n_src = len(pages)
+            if not n_src:
+                raise RuntimeError("no pages to impose")
+        yield subset, n_src, work
+    finally:
+        unlink(*work)
+
+
+def build_nup_pdf(src, pages, paper_pts, count, order, border, auto_rotate,
+                  dest, progress=None):
+    """Impose the selected pages with the same grid and fit as the preview."""
     from tools.panels.nup import _build_nup
-    from tools.printing.progress import page_update
 
     report = _reporter(progress)
     if not paper_pts:
         raise ValueError("n-up: a known paper size is required")
-    paper_w, paper_h = float(paper_pts[0]), float(paper_pts[1])
-    work = []
-    src_doc = None
-    try:
-        report.check()
-        src_doc = Pdf.open(src)
-        n_src = len(src_doc.pages)
-        if pages is None:
-            pages = list(range(n_src))
-        pages = [p for p in pages if isinstance(p, int) and 0 <= p < n_src]
-        if not pages:
-            raise RuntimeError("n-up: no pages to impose")
-
-        # `_build_nup` indexes into `src`. Subset to `pages` so a range job
-        # does not pull in pages the operator did not pick.
-        subset = src
-        if pages != list(range(n_src)):
-            fd, subset = tempfile.mkstemp(suffix="_nup_sub.pdf")
-            os.close(fd)
-            work.append(subset)
-            out = Pdf.new()
-            try:
-                for p in pages:
-                    report.check()
-                    out.pages.append(src_doc.pages[p])
-                out.save(subset)
-            finally:
-                out.close()
-            n_src = len(pages)
-        src_doc.close()
-        src_doc = None
-
+    with _imposition_source(src, pages, report) as (subset, n_src, work):
         cols, rows = nup_grid(count)
         count = cols * rows
-        params = _nup_params(paper_w, paper_h, cols, rows)
-        slot_w, slot_h = params[8], params[9]
-
-        rotated = subset
-        if auto_rotate and slot_w > 1 and slot_h > 1:
-            rotated = _rotated_for_slots(subset, (slot_w, slot_h), work, report)
+        params = _nup_params(*map(float, paper_pts), cols, rows)
+        slot_w, slot_h = params[8:10]
+        if auto_rotate:
+            subset = _rotated_for_slots(subset, (slot_w, slot_h), work, report)
 
         src_pages = _nup_page_list(n_src, count, order)
-        n_sheets = max(1, math.ceil(len(src_pages) / count))
 
         def sheet_progress(index, total, completed):
             page_update(report, "layout", range(total), index,
                         "Druckbögen werden aufgebaut…", completed, sheet=True)
 
-        _build_nup(rotated, dest, src_pages, params, count,
-                   report, border=bool(border), sheet_progress=sheet_progress)
+        _build_nup(subset, dest, src_pages, params, count, report,
+                   border=bool(border), sheet_progress=sheet_progress)
         report.check()
-        with Pdf.open(dest) as out:
-            return len(out.pages)
-    finally:
-        if src_doc is not None:
-            src_doc.close()
-        unlink(*work)
+        return len(src_pages) // count
 
 
 def booklet_faces(n_pages, bind="left", side="both", sheet_from=1, sheet_to=None):
@@ -590,58 +607,28 @@ def build_booklet_pdf(src, pages, paper_pts, bind, side, sheet_from, sheet_to,
     applies bind / front-back / sheet range. Fitting is always required for
     booklet output; Automatisch drehen only controls an extra quarter turn.
     """
-    import tempfile
-    from pikepdf import Pdf
-    from tools.ghostscript import unlink
     from tools.panels._imposition import _build_impose
 
     report = _reporter(progress)
     if not paper_pts:
         raise ValueError("booklet: a known paper size is required")
-    src_doc = Pdf.open(src)
-    n_src = len(src_doc.pages)
-    if pages is None:
-        pages = list(range(n_src))
-    pages = [p for p in pages if isinstance(p, int) and 0 <= p < n_src]
-    if not pages:
-        src_doc.close()
-        raise RuntimeError("booklet: no pages to impose")
 
-    work = []
-    subset = src
-    if pages != list(range(n_src)):
-        fd, subset = tempfile.mkstemp(suffix="_bk_sub.pdf")
-        os.close(fd)
-        work.append(subset)
-        out = Pdf.new()
-        for p in pages:
-            out.pages.append(src_doc.pages[p])
-        out.save(subset)
-        out.close()
-    src_doc.close()
-    with Pdf.open(subset) as d:
-        n_src = len(d.pages)
-
-    sheet_w, sheet_h = map(float, paper_pts)
-    if sheet_w < sheet_h:
-        sheet_w, sheet_h = sheet_h, sheet_w
-
-    faces = booklet_faces(n_src, bind=bind, side=side,
-                          sheet_from=sheet_from, sheet_to=sheet_to)
+    sheet_h, sheet_w = sorted(map(float, paper_pts))
     half_w = sheet_w / 2.0
     halves = [(0.0, 0.0, half_w, sheet_h), (half_w, 0.0, sheet_w, sheet_h)]
-    sheets = [list(zip(face, halves)) for face in faces]
-    try:
+    with _imposition_source(src, pages, report) as (subset, n_src, work):
+        faces = booklet_faces(n_src, bind=bind, side=side,
+                              sheet_from=sheet_from, sheet_to=sheet_to)
+        sheets = [list(zip(face, halves)) for face in faces]
         if auto_rotate:
             subset = _rotated_for_slots(subset, (half_w, sheet_h), work, report)
-        report.check()
+
+        def sheet_progress(index, total, completed):
+            page_update(report, "layout", range(total), index,
+                        "Druckbögen werden aufgebaut…", completed, sheet=True)
+
         _build_impose(subset, dest, sheets, sheet_w, sheet_h, True,
-                      report, lambda _placed, _nsheets: "")
+                      report, lambda _placed, _nsheets: "",
+                      sheet_progress=sheet_progress)
         report.check()
-    finally:
-        unlink(*work)
-
-    with Pdf.open(dest) as out:
-        return len(out.pages)
-
-
+        return len(sheets)

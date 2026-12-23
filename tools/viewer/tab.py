@@ -189,7 +189,10 @@ class PdfTab(PdfTabBase):
         if not self.model or self.single.has_unapplied_text():
             return
         dlg = PrintDialog(self.pdf_path, self.model, self)
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def page_count(self):
         return len(self.model.order) if self.model else 0

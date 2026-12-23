@@ -107,3 +107,24 @@ def test_tiny_stock_cut_marks_shorten_instead_of_crossing():
     assert left[1] + left[5] <= bottom_left[1] - bottom_left[5] + 1e-6
     assert right[0] - right[4] >= left[0] + left[4] - 1e-6
     assert bottom_right[1] - bottom_right[5] >= left[1] + left[5] - 1e-6
+
+
+def test_poster_can_index_large_tile_runs_and_cross_source_pages():
+    sizes = [(2000, 3000), (200, 300)]
+    stock = (30, 40)
+    opts = {"tile_pct": 400, "overlap_mm": 50}
+    layouts = preview_sheets(sizes, stock, 1, "poster", opts)
+    cols, rows, _ = poster_grid(*sizes[0], *stock, 400, 50)
+    assert cols * rows > 1_000_000
+    assert layouts[cols * rows - 1].slots[0].page == 0
+    assert layouts[cols * rows].slots[0].page == 1
+    assert layouts[cols * rows].tile == layouts[0].tile
+    assert layouts[-1].slots[0].page == 1
+
+
+def test_small_custom_stock_keeps_nup_slots_positive():
+    layouts = preview_sheets([(200, 300)], (10, 10), 1, "nup", {"count": 16})
+    x, y, width, height = layouts[0].slots[0].rect
+    assert 0 < width < 10 and 0 < height < 10
+    assert 0 <= x < x + width <= 10
+    assert 0 <= y < y + height <= 10

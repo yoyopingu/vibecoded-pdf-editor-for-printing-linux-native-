@@ -1,13 +1,9 @@
 """Printing: bitmap behavior."""
-import os, shutil
-from pypdf import PdfReader
-from reportlab.pdfgen import canvas
-from reportlab.lib.pagesizes import A4
+import os
+from unittest.mock import patch
 import pypdfium2 as pdfium
-from tools.jobs import null_progress
-from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
-from tests.printing_support import _print_dialog, _lp_options, _stub_queue
+from tests.support import _TMP, _app
+from tests.printing_support import _print_dialog
 
 
 def test_bitmap_print_does_not_inherit_a_false_grayscale_default():
@@ -31,7 +27,7 @@ def test_bitmap_print_does_not_inherit_a_false_grayscale_default():
     dlg._finish = lambda *args: None
 
     def to_file(*args, **kwargs):
-        p = real_qprinter(*args, **kwargs)
+        p = real_qprinter(QPrinter.PrinterMode.HighResolution)
         p.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         p.setOutputFileName(output["path"])
         p.setColorMode(QPrinter.ColorMode.GrayScale)  # Qt's wrong queue guess
@@ -51,14 +47,15 @@ def test_bitmap_print_does_not_inherit_a_false_grayscale_default():
         return any(r > g + 50 and r > b + 50
                    for r, g, b in image.get_flattened_data())
 
-    QtPS.QPrinter = to_file
+    from unittest.mock import Mock
+    mock_info = Mock()
+    mock_info.isNull.return_value = False
     try:
-        assert is_colour({}, "bitmap_auto_colour.pdf"), \
-            "bitmap auto inherited Qt's false grayscale default"
-        assert not is_colour({"color_mode": "mono"}, "bitmap_auto_mono.pdf"), \
-            "an actual monochrome queue default was ignored"
+        with patch.object(QtPS, "QPrinter", to_file), \
+                patch.object(QtPS.QPrinterInfo, "printerInfo", return_value=mock_info):
+            assert is_colour({}, "bitmap_auto_colour.pdf")
+            assert not is_colour({"color_mode": "mono"}, "bitmap_auto_mono.pdf")
     finally:
-        QtPS.QPrinter = real_qprinter
         if old_info is None:
             dialog_mod._QUEUE_INFO_CACHE.pop(queue, None)
         else:

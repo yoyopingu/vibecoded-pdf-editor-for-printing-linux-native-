@@ -278,11 +278,26 @@ def prepare_print_pdf(src, dest, mode=DOCUMENT, progress=None):
         if has_widgets:
             try:
                 _bake_appearances(filtered, dest, progress=progress)
-                return dest
             except Exception:
-                if getattr(progress, "cancelled", False):
-                    raise
-                logging.exception("print content: could not bake form appearances")
+                _check_progress(progress)
+                logging.exception("print content: could not regenerate form appearances")
+                import pikepdf
+                try:
+                    # Layout transforms move page content. Leaving raw
+                    # widgets here would leave their appearances behind.
+                    with pikepdf.open(filtered) as pdf:
+                        del pdf.Root.AcroForm["/NeedAppearances"]
+                        pdf.flatten_annotations("print")
+                        if any(_iter_annots(page) for page in pdf.pages):
+                            raise RuntimeError("widgets have no usable appearance")
+                        _check_progress(progress)
+                        pdf.save(dest)
+                except Exception as exc:
+                    _check_progress(progress)
+                    raise PrintContentError(tr(
+                        "Formularfelder konnten nicht für den Druck übernommen werden."
+                    )) from exc
+            return dest
         _check_progress(progress)
         if filtered != dest:
             shutil.copyfile(filtered, dest)
@@ -297,10 +312,10 @@ def prepare_print_page(src, page_index, dest, mode=DOCUMENT, progress=None):
     fd, one = tempfile.mkstemp(suffix="_print_page.pdf")
     os.close(fd)
     try:
-        with pikepdf.open(src) as pdf:
+        _check_progress(progress)
+        with pikepdf.open(src) as pdf, pikepdf.new() as out:
             if page_index < 0 or page_index >= len(pdf.pages):
                 raise IndexError(page_index)
-            out = pikepdf.new()
             out.pages.append(pdf.pages[page_index])
             out.save(one)
         return prepare_print_pdf(one, dest, mode, progress)

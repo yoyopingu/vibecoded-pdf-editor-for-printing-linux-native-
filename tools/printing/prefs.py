@@ -56,7 +56,8 @@ def last_printer():
 def _all():
     try:
         raw = _settings().value(_BY_PRINTER, "")
-        return json.loads(raw) if raw else {}
+        store = json.loads(raw) if raw else {}
+        return store if isinstance(store, dict) else {}
     except Exception:
         logging.debug("printing prefs: unreadable store", exc_info=True)
         return {}
@@ -70,7 +71,7 @@ def for_printer(printer_name):
     return dict(saved) if isinstance(saved, dict) else {}
 
 
-def remember(printer_name, values):
+def remember(printer_name, values, *, make_last=True):
     """Store what the operator prints this printer with.
 
     A successful job hands over its whole settings; the duplex dialog also
@@ -85,7 +86,8 @@ def remember(printer_name, values):
         store[printer_name] = kept
         qs = _settings()
         qs.setValue(_BY_PRINTER, json.dumps(store))
-        qs.setValue(_LAST_PRINTER, printer_name)
+        if make_last:
+            qs.setValue(_LAST_PRINTER, printer_name)
         qs.sync()
     except Exception:
         logging.debug("printing prefs: could not save", exc_info=True)

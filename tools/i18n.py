@@ -677,6 +677,16 @@ _EN: dict[str, str] = {
         "No pages could be read (file corrupted?).",
     "Rendere Seite {i} / {total}…": "Rendering page {i} / {total}…",
     "Keine Seiten konnten gerendert werden.": "No pages could be rendered.",
+    "Formularfelder konnten nicht für den Druck übernommen werden.":
+        "Form fields could not be prepared for printing.",
+    "Der gewählte Papierschacht benötigt den CUPS-Druckpfad (lp).":
+        "The selected paper tray requires the CUPS print path (lp).",
+    "Drucker »{name}« ist nicht verfügbar.": "Printer “{name}” is unavailable.",
+    "Neue Druckseite konnte nicht begonnen werden.": "Could not start a new print page.",
+    "Druckauftrag konnte nicht abgeschlossen werden.": "Could not finish the print job.",
+    "Graustufen-PDF benötigt Ghostscript (gs).": "Grayscale PDF output requires Ghostscript (gs).",
+    "Ghostscript (gs) konnte das Graustufen-PDF nicht erstellen.":
+        "Ghostscript (gs) could not create the grayscale PDF.",
     "QPainter konnte nicht gestartet werden.": "QPainter could not be started.",
     "Qt-Druckfehler: {e}": "Qt print error: {e}",
     "Re-centre: keine Seiten.": "Re-centre: no pages.",

@@ -95,7 +95,7 @@ def page_bleed(path):
     return measured, bleeds, untrimmed
 
 
-def unembedded_fonts(path):
+def unembedded_fonts(path, *, page_index=None):
     """Names of fonts the file only references.
 
     A base-14 font like Helvetica carries no /FontDescriptor at all, which is
@@ -117,9 +117,12 @@ def unembedded_fonts(path):
             missing.add(str(font.get("/BaseFont", "?")).lstrip("/"))
 
     with pikepdf.open(path) as pdf:
-        for i, page in enumerate(pdf.pages):
-            if i >= MAX_PAGES:
-                break
+        if page_index is None:
+            indices = range(min(len(pdf.pages), MAX_PAGES))
+        else:
+            indices = (page_index,)
+        for i in indices:
+            page = pdf.pages[i]
             fonts = (page.obj.get("/Resources") or {}).get("/Font")
             for font in (fonts or {}).values():
                 try:

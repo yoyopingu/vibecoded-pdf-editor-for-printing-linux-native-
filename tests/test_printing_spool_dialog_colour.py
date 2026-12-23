@@ -1,13 +1,14 @@
 """Printing: spool behavior."""
-import os, shutil
-from pypdf import PdfReader
+import os
+import shutil
+from subprocess import CompletedProcess
+from unittest.mock import patch
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
 from tools.jobs import null_progress
 from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
-from tests.printing_support import _print_dialog, _lp_options, _stub_queue
+from tests.support import _TMP, _app
 
 
 def test_print_never_destroys_colour_in_the_spooled_file():
@@ -30,54 +31,56 @@ def test_print_never_destroys_colour_in_the_spooled_file():
     c.showPage(); c.save()
 
     def saturation(path):
-        d = pdfium.PdfDocument(path)
-        pil = d[0].render(scale=0.4).to_pil().convert("RGB"); d.close()
+        from tools.render.document_cache import PDFIUM_LOCK
+        with PDFIUM_LOCK, pdfium.PdfDocument(path) as doc:
+            page = doc[0]
+            try:
+                bitmap = page.render(scale=0.4)
+                try:
+                    pil = bitmap.to_pil().convert("RGB")
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
         return _hist_stats(_colour_histogram(pil), 20)[0]
 
     src_sat = saturation(src)
     assert src_sat > 100, "fixture is not colourful enough to test with"
 
-    tab, dlg = _print_dialog(1, "print_colour_tab.pdf")
-    dlg = None
     from tools.viewer.tab import PdfTab
     from tools.printing.dialog import PrintDialog
-    tab = PdfTab(src)
-    dlg = PrintDialog(tab.pdf_path, tab.model, tab)
-
-    assert dlg.color_combo.isEnabled(), \
-        "the colour control is locked — the user cannot override a wrong guess"
-    assert dlg.color_combo.currentData() == "auto", \
-        "the dialog does not open on 'printer decides'"
-
-    captured = {}
-    real = subprocess.run
-    def spy(cmd, *a, **k):
-        if cmd and cmd[0] == "lp":
-            captured["opts"] = [x for i, x in enumerate(cmd) if cmd[i-1] == "-o"]
-            keep = os.path.join(_TMP, f"spooled_{captured['tag']}.pdf")
-            shutil.copyfile(cmd[-1], keep)
-            captured["file"] = keep
-            class R: returncode = 0; stdout = "request id is test-1"; stderr = ""
-            return R()
-        return real(cmd, *a, **k)
-
     from tools.printing.spool import print_via_gs
 
-    expected = {"auto": [], "color": ["print-color-mode=color"],
-                "mono":  ["print-color-mode=monochrome", "ColorModel=Gray"]}
-    for mode, want in expected.items():
-        captured.clear(); captured["tag"] = mode
-        subprocess.run = spy
-        try:
-            print_via_gs(dlg.pdf_path, dlg.model,
-                         [0], 1, mode, False, False, "long",
-                         "test-printer", 0, "A4", 0, null_progress())
-        finally:
-            subprocess.run = real
-        got = [o for o in captured["opts"]
-               if "color" in o.lower() or o.startswith("ColorModel")]
-        assert got == want, f"{mode}: sent {got}, expected {want}"
-        assert saturation(captured["file"]) == src_sat, \
-            f"{mode}: the spooled file lost its colour — it cannot be recovered"
+    tab = PdfTab(src)
+    dlg = PrintDialog(tab.pdf_path, tab.model, tab)
+    captured = {}
+    real = subprocess.run
+
+    def spy(cmd, *args, **kwargs):
+        if cmd[0] != "lp":
+            return real(cmd, *args, **kwargs)
+        captured["opts"] = [cmd[i + 1] for i, value in enumerate(cmd) if value == "-o"]
+        shutil.copyfile(cmd[-1], captured["file"])
+        return CompletedProcess(cmd, 0, stdout="request id is test-1", stderr="")
+
+    try:
+        assert dlg.color_combo.isEnabled()
+        assert dlg.color_combo.currentData() == "auto"
+        expected = {"auto": [], "color": ["print-color-mode=color"],
+                    "mono": ["print-color-mode=monochrome", "ColorModel=Gray"]}
+        for mode, want in expected.items():
+            captured["file"] = os.path.join(_TMP, f"spooled_{mode}.pdf")
+            with patch("subprocess.run", side_effect=spy):
+                print_via_gs(dlg.pdf_path, dlg.model, [0], 1, mode, False,
+                             False, "long", "test-printer", 0, "A4", 0, null_progress())
+            got = [o for o in captured["opts"]
+                   if "color" in o.lower() or o.startswith("ColorModel")]
+            assert got == want, f"{mode}: sent {got}, expected {want}"
+            assert saturation(captured["file"]) == src_sat, mode
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+        tab.deleteLater()
+        _app.processEvents()
     return "auto / color / mono, colour intact"
 

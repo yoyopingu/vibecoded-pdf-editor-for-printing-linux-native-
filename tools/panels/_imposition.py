@@ -189,7 +189,8 @@ def _largest_page(doc):
                key=lambda wh: wh[0] * wh[1], default=(595.28, 841.89))
 
 
-def _build_impose(src, out, sheets, sheet_w, sheet_h, fit, report, summary):
+def _build_impose(src, out, sheets, sheet_w, sheet_h, fit, report, summary, *,
+                  sheet_progress=None):
     """Render saddle-stitch sheets with the shared Form-XObject engine."""
     from pikepdf import Pdf, Page, Stream, Name
     from tools.i18n import tr
@@ -205,6 +206,8 @@ def _build_impose(src, out, sheets, sheet_w, sheet_h, fit, report, summary):
             if check is not None:
                 check()
             report(f"{tr('Blatt')} {sheet_i + 1} / {len(sheets)} …")
+            if sheet_progress is not None:
+                sheet_progress(sheet_i, len(sheets), 0)
             sheet = Page(out_doc.add_blank_page(page_size=(sheet_w, sheet_h)))
             names = {}
             for page_i, rect in slots:
@@ -223,6 +226,8 @@ def _build_impose(src, out, sheets, sheet_w, sheet_h, fit, report, summary):
                     .encode("latin-1")))
                 placed += 1
             sheet.contents_coalesce()
+            if sheet_progress is not None:
+                sheet_progress(sheet_i, len(sheets), 1)
         report(tr("Schreibe Datei …"))
         check = getattr(report, "check", None)
         if check is not None:

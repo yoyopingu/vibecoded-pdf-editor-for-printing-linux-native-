@@ -170,7 +170,7 @@ def test_imposed_preview_never_guesses_geometry_while_metadata_is_pending():
 
     src = _source()
     model = PageModel(8)
-    with mock.patch("tools.jobs.submit", side_effect=lambda *a, **k: HeldJob()):
+    with mock.patch("tools.printing.preview.submit", side_effect=lambda *a, **k: HeldJob()) as submit:
         pv = _PrintPreview(src, model)
         try:
             pv.update_settings(0, "A4", 0, 0, handling="nup",
@@ -179,10 +179,8 @@ def test_imposed_preview_never_guesses_geometry_while_metadata_is_pending():
             assert not pv.ready_for_print()
             assert "Seiteninformationen" in pv._info_lbl.text()
 
-            pv._geometry_pending = False
-            pv._geometry_errors[0] = "source is missing"
-            pv._layout_cache = None
-            pv._redraw()
+            assert submit.call_count == 1, "layout changes restarted geometry"
+            submit.call_args.kwargs["on_done"](({}, {0: "source is missing"}))
             assert "Seite 1" in pv._info_lbl.text()
             assert "source is missing" in pv._info_lbl.text()
             assert not pv.ready_for_print()
@@ -203,12 +201,11 @@ def test_poster_caption_reports_effective_clamped_overlap():
 
     src = _source()
     model = PageModel(8)
-    with mock.patch("tools.jobs.submit", side_effect=lambda *a, **k: HeldJob()):
+    with mock.patch("tools.printing.preview.submit", side_effect=lambda *a, **k: HeldJob()) as submit:
         pv = _PrintPreview(src, model)
         try:
             pv.set_pages([0])
-            pv._sizes = {0: (100, 100)}
-            pv._geometry_pending = False
+            submit.call_args.kwargs["on_done"](({0: (100, 100)}, {}))
             pv.update_settings(0, "Custom.10x10mm", 1, 0, handling="poster",
                                handling_opts={"tile_pct": 100, "overlap_mm": 50})
             pv._set_caption(True, False, 100, 100, 10, 10)

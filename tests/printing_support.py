@@ -83,20 +83,27 @@ def _lp_options(**kw):
 
 def _stub_queue(text):
     """Run something with lpoptions answering `text`."""
+    import shutil
     import subprocess
     from contextlib import contextmanager
+    from unittest.mock import patch
 
     @contextmanager
     def ctx():
-        real = subprocess.run
+        real_run = subprocess.run
+        real_which = shutil.which
 
-        class _R:
-            stdout = text
-        subprocess.run = lambda *a, **k: _R()
-        try:
+        def run(cmd, *args, **kwargs):
+            if cmd[0] == "lpoptions":
+                return subprocess.CompletedProcess(cmd, 0, stdout=text, stderr="")
+            return real_run(cmd, *args, **kwargs)
+
+        def which(name, *args, **kwargs):
+            return None if name == "ipptool" else real_which(name, *args, **kwargs)
+
+        with patch("subprocess.run", side_effect=run), patch("shutil.which", side_effect=which):
             yield
-        finally:
-            subprocess.run = real
+
     return ctx()
 
 

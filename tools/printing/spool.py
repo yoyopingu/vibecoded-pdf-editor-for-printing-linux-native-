@@ -7,6 +7,7 @@ the settings that were chosen, and it is the part that has to be right when the
 copy shop is billing for the output.
 """
 import logging
+import math
 from PIL import Image
 from PyQt6.QtGui import QPageLayout
 from tools.ghostscript import ghostscript_binary, unlink
@@ -150,17 +151,6 @@ def _normalize_pdf(cmd, pages, page_progress, progress=None):
                 raise
 
 
-# Paper in points, from the one list the operator edits in Einstellungen.
-# A dict rather than a call at each site because two places iterate it, and a
-# function that rereads QSettings per lookup inside a loop is a poor trade.
-def _paper_table():
-    """Every size known, for resolving a name and for matching a measured
-    sheet to one. Not sizes(): a size hidden from the dropdowns must still
-    resolve, or a job saved with it — or a queue reporting it — stops working
-    the moment somebody tidies the list."""
-    from tools.paper import all_sizes
-    return all_sizes()
-
 # "Whatever the queue is already set to." Not a size: the option is left off
 # the job entirely, so the printer's own default applies.
 PAPER_PRINTER_DEFAULT = ""
@@ -203,25 +193,22 @@ def paper_size_pt(paper_key):
     if not paper_key:
         return None
     if paper_key.startswith(_CUSTOM_PREFIX):
+        spec = paper_key[len(_CUSTOM_PREFIX):]
+        factor = 1.0  # an unsuffixed Custom size is in points
+        for suffix, conversion in (("mm", 72 / 25.4), ("cm", 72 / 2.54), ("in", 72)):
+            if spec.endswith(suffix):
+                spec, factor = spec[:-len(suffix)], conversion
+                break
         try:
-            spec = paper_key[len(_CUSTOM_PREFIX):]
-            unit = "pt"
-            for suffix, name in (("mm", "mm"), ("cm", "cm"), ("in", "in")):
-                if spec.endswith(suffix):
-                    spec, unit = spec[:-len(suffix)], name
-                    break
-            w, h = (float(v) for v in spec.lower().split("x", 1))
-            factor = {"pt": 1.0, "mm": 72.0 / 25.4,
-                      "cm": 72.0 / 2.54, "in": 72.0}[unit]
-            return (w * factor, h * factor) if w > 0 and h > 0 else None
-        except Exception:
-            logging.debug("could not read the custom paper size %r", paper_key,
-                          exc_info=True)
+            w, h = (float(v) * factor for v in spec.lower().split("x", 1))
+        except ValueError:
             return None
-    return _paper_table().get(paper_key)
+        return (w, h) if all(math.isfinite(v) and v > 0 for v in (w, h)) else None
+    from tools.paper import size_pt
+    return size_pt(paper_key)
 
 
-def print_path_redraws_the_page(pdf_path, page_index=0, timeout=30):
+def print_path_redraws_the_page(pdf_path, page_index=0, timeout=30, *, progress=None):
     """Whether the print path lays a page out differently from the preview.
 
     The preview is drawn by pdfium; the printed job is a PDF that Ghostscript
@@ -240,44 +227,31 @@ def print_path_redraws_the_page(pdf_path, page_index=0, timeout=30):
     """
     import os
     import tempfile
-    import pikepdf
+    from tools.jobs import Cancelled
+    from tools.printing.content import prepare_print_page
 
     gs_bin = ghostscript_binary()
     if not gs_bin:
         return None
 
-    one = through = prepared = None
+    one = through = None
     try:
-        # One page, so this costs the same on a 500-page document as on a
-        # one-page one — it runs every time the print dialog opens.
-        fd, one = tempfile.mkstemp(suffix="_one.pdf"); os.close(fd)
-        fd, through = tempfile.mkstemp(suffix="_gs.pdf"); os.close(fd)
-        with pikepdf.open(pdf_path) as src:
-            if page_index >= len(src.pages):
-                return None
-            out = pikepdf.new()
-            out.pages.append(src.pages[page_index])
-            out.save(one)
-
-        # Compare the print path as the job actually runs it: form values
-        # baked in, then Ghostscript. Comparing the raw file against GS
-        # used to flag every NeedAppearances form as "the print will look
-        # different", which was true of the old path and is no longer.
-        prepared = one + "_prep.pdf"
-        try:
-            prepare_print_pdf(one, prepared, DOCUMENT)
-            gs_in = prepared
-        except Exception:
-            logging.debug("print: could not prepare the page for the "
-                          "preview comparison", exc_info=True)
-            gs_in = one
-            prepared = None
-
-        r = _run_capturing([
+        # Preparing only the compared page keeps this check independent of
+        # document length and makes it use the same content as the preview.
+        fd, one = tempfile.mkstemp(suffix="_one.pdf")
+        os.close(fd)
+        fd, through = tempfile.mkstemp(suffix="_gs.pdf")
+        os.close(fd)
+        prepare_print_page(pdf_path, page_index, one, DOCUMENT, progress=progress)
+        cmd = [
             gs_bin, "-dBATCH", "-dNOPAUSE", "-dQUIET", "-sDEVICE=pdfwrite",
-            f"-dCompatibilityLevel={_GS_COMPAT}", "-dPDFSETTINGS=/printer",
-            "-dEmbedAllFonts=true", "-dSubsetFonts=true",
-            f"-sOutputFile={through}", gs_in], timeout=timeout)
+            "-dAutoRotatePages=/None", f"-dCompatibilityLevel={_GS_COMPAT}",
+            "-dPDFSETTINGS=/printer", "-dEmbedAllFonts=true", "-dSubsetFonts=true",
+            f"-sOutputFile={through}", one]
+        if progress is None:
+            r = _run_capturing(cmd, timeout=timeout)
+        else:
+            r = progress.run(cmd, timeout=timeout, text=True, errors="replace")
         if r.returncode != 0 or not os.path.getsize(through):
             return None
 
@@ -285,15 +259,23 @@ def print_path_redraws_the_page(pdf_path, page_index=0, timeout=30):
             with _pdfium_lock:
                 doc = _open_pdf(path)
                 try:
-                    pil = doc[0].render(
-                        scale=1.5, fill_color=(255, 255, 255, 255)
-                    ).to_pil().convert("L")
+                    page = doc[0]
+                    try:
+                        bitmap = page.render(scale=1.5, fill_color=(255, 255, 255, 255))
+                        try:
+                            pil = bitmap.to_pil().convert("L")
+                        finally:
+                            bitmap.close()
+                    finally:
+                        page.close()
                 finally:
                     doc.close()
             from PIL import ImageOps
             return ImageOps.invert(pil).getbbox(), pil.size
 
-        a, size_a = ink(gs_in)
+        _check_progress(progress)
+        a, size_a = ink(one)
+        _check_progress(progress)
         b, size_b = ink(through)
         if a is None or b is None or size_a != size_b:
             # A page that is blank either side of the conversion says nothing
@@ -306,14 +288,14 @@ def print_path_redraws_the_page(pdf_path, page_index=0, timeout=30):
         w, h = size_a
         tol = max(3.0, 0.004 * max(w, h))
         return any(abs(x - y) > tol for x, y in zip(a, b))
+    except Cancelled:
+        raise
     except Exception:
         logging.debug("print: could not compare the print path with the preview",
                       exc_info=True)
         return None
     finally:
-        for tmp in (one, through, prepared):
-            if tmp:
-                unlink(tmp)
+        unlink(one, through)
 
 
 def printer_options(printer_name, timeout=10):
@@ -337,6 +319,10 @@ def printer_options(printer_name, timeout=10):
     except Exception:
         logging.debug("printer_options: lpoptions failed for %s", printer_name,
                       exc_info=True)
+        return options
+    if r.returncode:
+        logging.info("printer_options: lpoptions failed for %s (rc=%s)",
+                     printer_name, r.returncode)
         return options
     for line in r.stdout.splitlines():
         head, sep, rest = line.partition(":")
@@ -418,7 +404,7 @@ def _ipp_sides_default(printer_name):
     return next(iter(sides), None)
 
 
-def queue_defaults(printer_name):
+def queue_defaults(printer_name, *, options=None):
     """What the queue itself is set to: duplex and colour.
 
     Read from CUPS rather than from Qt. QPrinterInfo.defaultPageSize() and
@@ -435,7 +421,8 @@ def queue_defaults(printer_name):
 
     Any key the queue does not answer for is left out rather than guessed.
     """
-    options = printer_options(printer_name)
+    if options is None:
+        options = printer_options(printer_name)
     found = {}
 
     # Apply duplex only for an understood system default. A driver may
@@ -515,18 +502,21 @@ def media_for_tray(printer_name, source):
     loaded = ready_media(printer_name).get(source)
     if not loaded:
         return ""
-    w_mm, h_mm = loaded
-    for name, (w_pt, h_pt) in _paper_table().items():
+    from tools.paper import all_sizes
+    w_mm, h_mm = sorted(loaded)
+    for name, size in all_sizes().items():
+        w_pt, h_pt = sorted(size)
         if (abs(w_pt * 25.4 / 72.0 - w_mm) < 1.5
                 and abs(h_pt * 25.4 / 72.0 - h_mm) < 1.5):
             return name
     return custom_paper_key(round(w_mm, 1), round(h_mm, 1))
 
 
-def paper_sources(printer_name):
+def paper_sources(printer_name, *, options=None):
     """(keyword, choices, default) for the paper tray, or None if the queue
     does not offer a choice of one."""
-    options = printer_options(printer_name)
+    if options is None:
+        options = printer_options(printer_name)
     for keyword in PAPER_SOURCE_KEYWORDS:
         if keyword in options:
             _label, choices, default = options[keyword]
@@ -558,12 +548,13 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None,
             _check_progress(progress)
             stage = "Seite wird zusammengestellt…"
             page_update(page_progress, "collect", pages, index, stage)
-            uid            = model.order[pos]
-            src_path, orig = model.page_source(uid, pdf_path)
-            rot            = model.get_rotation(uid)
             try:
+                uid = model.order[pos]
+                src_path, orig = model.page_source(uid, pdf_path)
+                rot = model.get_rotation(uid)
                 add_turned_page(writer, _rdr(src_path).pages[orig], rot)
             except Exception:
+                logging.exception("print subset: could not read page %d", pos + 1)
                 skipped.append(pos + 1)
             else:
                 page_update(page_progress, "collect", pages, index, stage, 1)
@@ -574,7 +565,7 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None,
             writer.write(f)
     finally:
         for r in readers.values():
-            try: r.stream.close()
+            try: r.close()
             except Exception: pass   # inside a finally: anything raised here would
                                      # replace the error that brought us in
     return skipped
@@ -706,20 +697,22 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
                     pil = pil.transpose(Image.Transpose.ROTATE_270)
                     page_orient = QPageLayout.Orientation.Portrait
                     target_w, target_h = target_h, target_w
-                item = (pil, page_orient, target_w, target_h)
-                _check_progress(report)
-                if on_page is None:
-                    rendered.append(item)
-                else:
-                    on_page(item)
-                produced += 1
-                page_update(page_progress, "render", kept, i, stage, 2, 2)
-
             except Exception:
-                if getattr(report, "cancelled", False):
-                    raise
+                _check_progress(report)
                 logging.exception("Qt render: page %d", orig_pos + 1)
                 skipped.append(orig_pos + 1)
+                continue
+
+            # Staging is part of output, so a failed write must fail the
+            # job instead of silently publishing fewer pages.
+            _check_progress(report)
+            item = (pil, page_orient, target_w, target_h)
+            if on_page is None:
+                rendered.append(item)
+            else:
+                on_page(item)
+            produced += 1
+            page_update(page_progress, "render", kept, i, stage, 2, 2)
     finally:
         with _pdfium_lock:
             if pdfium_doc is not None:
@@ -900,6 +893,8 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
         src = prep_tmp
 
         gs_bin = ghostscript_binary()
+        if color_mode == "mono" and not gs_bin:
+            raise RuntimeError(tr("Graustufen-PDF benötigt Ghostscript (gs)."))
         if gs_bin:
             norm_fd, norm_tmp = tempfile.mkstemp(suffix="_pdfnorm.pdf")
             os.close(norm_fd)
@@ -925,6 +920,9 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
             if r.returncode == 0 and os.path.getsize(norm_tmp) > 100:
                 src = norm_tmp
             else:
+                if color_mode == "mono":
+                    raise RuntimeError(tr(
+                        "Ghostscript (gs) konnte das Graustufen-PDF nicht erstellen."))
                 logging.warning("print to pdf: ghostscript failed (rc=%s): %s",
                                 r.returncode, (r.stderr or "")[:300])
 
@@ -959,7 +957,7 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
 
 
 def write_raster_pdf(rendered, dest_path, dpi, *, pages=(), page_progress=None,
-                     report=None):
+                     report=None, sheet_pt=None):
     """Wrap already-rasterised print pages into a PDF of the right sheet size.
 
     "Als Bitmap" for Print to PDF. A raster may occupy only part of the
@@ -992,12 +990,16 @@ def write_raster_pdf(rendered, dest_path, dpi, *, pages=(), page_progress=None,
                 with Image.open(image) as src:
                     image = src.copy()
             try:
-                pdf.setPageSize((width * points_per_pixel, height * points_per_pixel))
+                # A CUPS bitmap is already scaled to the printable area.
+                # It still needs the full stock around it for fixed-size feed.
+                sheet_w, sheet_h = sheet_pt or (
+                    width * points_per_pixel, height * points_per_pixel)
+                image_w = image.width * points_per_pixel
+                image_h = image.height * points_per_pixel
+                pdf.setPageSize((sheet_w, sheet_h))
                 pdf.drawImage(ImageReader(image),
-                              (width - image.width) * points_per_pixel / 2,
-                              (height - image.height) * points_per_pixel / 2,
-                              width=image.width * points_per_pixel,
-                              height=image.height * points_per_pixel)
+                              (sheet_w - image_w) / 2, (sheet_h - image_h) / 2,
+                              width=image_w, height=image_h)
                 pdf.showPage()
                 written += 1
                 page_update(page_progress, "output", pages, i, stage, 1)
@@ -1124,106 +1126,114 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
                 logging.warning("GS normalization failed (rc=%d): %s",
                                 r.returncode, r.stderr[:300])
 
-        # Spool via lp/CUPS
-        report(tr("Sende an Drucker…"))
-        cmd = ["lp"]
-        if printer_name and printer_name not in ("lp", "none"):
-            cmd += ["-d", printer_name]
-        cmd += ["-n", str(copies)]
-
-        for opt in _scaling_options(FIXED if fixed_sheet else scale_idx):
-            cmd += ["-o", opt]
-
-        if sheet:
-            # Prepared pages agree with the canonical media axes. Some queues
-            # apply orientation-requested as another rotation (e.g. the C70).
-            cmd += ["-o", "pdfAutoRotate=false", "-o", "landscape=false"]
-
-        if duplex:
-            # Emit BOTH the IPP attribute AND the PPD driver keyword.
-            # Driverless/IPP queues (e.g. the Xerox) honour `sides`; the
-            # EPSON/Brother-style PPD filters read the `Duplex` keyword and
-            # otherwise fall back to the queue's stored default — which is
-            # what made portrait backs come out tumbled (short edge) even
-            # though we asked for long edge. Both values are synonyms, and
-            # CUPS ignores whichever the driver doesn't understand, so
-            # sending both is safe and forces the correct binding edge.
-            if duplex_edge == "short":
-                cmd += ["-o", "sides=two-sided-short-edge",
-                        "-o", "Duplex=DuplexTumble"]
-            else:
-                cmd += ["-o", "sides=two-sided-long-edge",
-                        "-o", "Duplex=DuplexNoTumble"]
-        else:
-            # Say one-sided, rather than saying nothing. Sending nothing leaves
-            # the queue's own default in force, and a queue defaulted to duplex
-            # — which is the usual office setting, and what `lpoptions -d
-            # printer -o sides=two-sided-long-edge` leaves behind — then printed
-            # both sides however the box was left. Unticking it did nothing.
-            #
-            # Both spellings again, for the same reason as above. GTK's print
-            # dialog and Qt's CUPS plugin both send one-sided explicitly.
-            cmd += ["-o", "sides=one-sided", "-o", "Duplex=None"]
-        # Force the colour mode explicitly so this job overrides the
-        # printer's system-wide default (e.g. a queue whose default is
-        # monochrome must still print in colour when the user picks "Farbe").
-        # print-color-mode is the driver-independent IPP attribute;
-        # ColorModel=Gray is kept as a fallback for older PPD-only drivers.
-        if color_mode == "mono":
-            cmd += ["-o", "print-color-mode=monochrome",
-                    "-o", "ColorModel=Gray"]
-        elif color_mode == "color":
-            cmd += ["-o", "print-color-mode=color"]
-        # "auto": send no colour option at all, so the queue's own default
-        # applies and the decision can still be made downstream.
-
-        # Collation via standard IPP multiple-document-handling attribute
-        if copies > 1:
-            mdc = ("separate-documents-collated-copies" if collate
-                   else "separate-documents-uncollated-copies")
-            cmd += ["-o", f"multiple-document-handling={mdc}"]
-
-        # Only when the operator actually chose a size. Naming one on every job
-        # is how a press with SRA3 in the tray was told "media=A4" and printed
-        # an A4 area on a 320x450 sheet; saying nothing lets the queue's own
-        # setting stand, which is what the colour control beside it has always
-        # done with "Drucker-Standard".
-        # Feed axes and custom media must agree. The dialog allows entering
-        # width and height in either order; the queue gets the same canonical
-        # custom dimensions for either entry.
-        media_name = _feed_media_name(paper_key) if sheet else paper_key
-        if not media_name and paper_source:
-            # A tray was chosen and the size was left to the printer. Sending
-            # nothing lets CUPS fill in the queue's *default* size, which is
-            # not what the chosen tray holds — and when the two disagree the
-            # printer refuses the job outright, saying it has not got the right
-            # paper. Ask what is actually loaded in that tray and say so.
-            try:
-                media_name = media_for_tray(printer_name, paper_source[1])
-                if media_name:
-                    report(tr("Papier im Schacht: {p0}").format(p0=media_name))
-            except Exception:
-                logging.debug("could not read the loaded paper", exc_info=True)
-                media_name = ""
-        if media_name:
-            cmd += ["-o", f"media={media_name}"]
-        # The tray, under the keyword this queue actually uses — InputSlot on a
-        # driver queue, media-source on a driverless one. paper_source carries
-        # both, so nothing here has to guess which kind it is talking to.
-        if paper_source:
-            keyword, choice = paper_source
-            cmd += ["-o", f"{keyword}={choice}"]
-        cmd.append(print_src)
-
-        # 60s: handing the finished file to the spooler, not doing the work —
-        # `lp` returns as soon as CUPS has accepted the job.
-        _begin_handoff(report)
-        result = _run_reported(cmd, 60, report)
-        if result.returncode != 0:
-            raise RuntimeError(
-                result.stderr.strip() or result.stdout.strip()
-                or f"lp: exit code {result.returncode}")
+        submit_pdf_to_cups(print_src, copies, color_mode, collate, duplex,
+                           duplex_edge, printer_name, FIXED if fixed_sheet else scale_idx,
+                           paper_key, report, paper_source=paper_source)
         return skipped
 
     finally:
         unlink(sub_tmp, prep_tmp, norm_tmp, *scaled_tmps)
+
+
+def submit_pdf_to_cups(print_src, copies, color_mode, collate, duplex, duplex_edge,
+                       printer_name, scale_idx, paper_key, report, *, paper_source=None):
+    """Submit a prepared vector or bitmap PDF with the queue's job options."""
+    sheet = paper_size_pt(paper_key) is not None
+    report(tr("Sende an Drucker…"))
+    cmd = ["lp"]
+    if printer_name and printer_name not in ("lp", "none"):
+        cmd += ["-d", printer_name]
+    cmd += ["-n", str(copies)]
+
+    for opt in _scaling_options(scale_idx):
+        cmd += ["-o", opt]
+
+    if sheet:
+        # Prepared pages agree with the canonical media axes. Some queues
+        # apply orientation-requested as another rotation (e.g. the C70).
+        cmd += ["-o", "pdfAutoRotate=false", "-o", "landscape=false"]
+
+    if duplex:
+        # Emit BOTH the IPP attribute AND the PPD driver keyword.
+        # Driverless/IPP queues (e.g. the Xerox) honour `sides`; the
+        # EPSON/Brother-style PPD filters read the `Duplex` keyword and
+        # otherwise fall back to the queue's stored default — which is
+        # what made portrait backs come out tumbled (short edge) even
+        # though we asked for long edge. Both values are synonyms, and
+        # CUPS ignores whichever the driver doesn't understand, so
+        # sending both is safe and forces the correct binding edge.
+        if duplex_edge == "short":
+            cmd += ["-o", "sides=two-sided-short-edge",
+                    "-o", "Duplex=DuplexTumble"]
+        else:
+            cmd += ["-o", "sides=two-sided-long-edge",
+                    "-o", "Duplex=DuplexNoTumble"]
+    else:
+        # Say one-sided, rather than saying nothing. Sending nothing leaves
+        # the queue's own default in force, and a queue defaulted to duplex
+        # — which is the usual office setting, and what `lpoptions -d
+        # printer -o sides=two-sided-long-edge` leaves behind — then printed
+        # both sides however the box was left. Unticking it did nothing.
+        #
+        # Both spellings again, for the same reason as above. GTK's print
+        # dialog and Qt's CUPS plugin both send one-sided explicitly.
+        cmd += ["-o", "sides=one-sided", "-o", "Duplex=None"]
+    # Force the colour mode explicitly so this job overrides the
+    # printer's system-wide default (e.g. a queue whose default is
+    # monochrome must still print in colour when the user picks "Farbe").
+    # print-color-mode is the driver-independent IPP attribute;
+    # ColorModel=Gray is kept as a fallback for older PPD-only drivers.
+    if color_mode == "mono":
+        cmd += ["-o", "print-color-mode=monochrome",
+                "-o", "ColorModel=Gray"]
+    elif color_mode == "color":
+        cmd += ["-o", "print-color-mode=color"]
+    # "auto": send no colour option at all, so the queue's own default
+    # applies and the decision can still be made downstream.
+
+    # Collation via standard IPP multiple-document-handling attribute
+    if copies > 1:
+        mdc = ("separate-documents-collated-copies" if collate
+               else "separate-documents-uncollated-copies")
+        cmd += ["-o", f"multiple-document-handling={mdc}"]
+
+    # Only when the operator actually chose a size. Naming one on every job
+    # is how a press with SRA3 in the tray was told "media=A4" and printed
+    # an A4 area on a 320x450 sheet; saying nothing lets the queue's own
+    # setting stand, which is what the colour control beside it has always
+    # done with "Drucker-Standard".
+    # Feed axes and custom media must agree. The dialog allows entering
+    # width and height in either order; the queue gets the same canonical
+    # custom dimensions for either entry.
+    media_name = _feed_media_name(paper_key) if sheet else ""
+    if not media_name and paper_source:
+        # A tray was chosen and the size was left to the printer. Sending
+        # nothing lets CUPS fill in the queue's *default* size, which is
+        # not what the chosen tray holds — and when the two disagree the
+        # printer refuses the job outright, saying it has not got the right
+        # paper. Ask what is actually loaded in that tray and say so.
+        try:
+            media_name = media_for_tray(printer_name, paper_source[1])
+            if media_name:
+                report(tr("Papier im Schacht: {p0}").format(p0=media_name))
+        except Exception:
+            logging.debug("could not read the loaded paper", exc_info=True)
+            media_name = ""
+    if media_name:
+        cmd += ["-o", f"media={media_name}"]
+    # The tray, under the keyword this queue actually uses — InputSlot on a
+    # driver queue, media-source on a driverless one. paper_source carries
+    # both, so nothing here has to guess which kind it is talking to.
+    if paper_source:
+        keyword, choice = paper_source
+        cmd += ["-o", f"{keyword}={choice}"]
+    cmd.append(print_src)
+
+    # 60s: handing the finished file to the spooler, not doing the work —
+    # `lp` returns as soon as CUPS has accepted the job.
+    _begin_handoff(report)
+    result = _run_reported(cmd, 60, report)
+    if result.returncode != 0:
+        raise RuntimeError(
+            result.stderr.strip() or result.stdout.strip()
+            or f"lp: exit code {result.returncode}")

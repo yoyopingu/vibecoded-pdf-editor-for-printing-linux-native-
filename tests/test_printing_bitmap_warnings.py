@@ -1,13 +1,6 @@
 """Printing: bitmap behavior."""
-import os, shutil
-from pypdf import PdfReader
-from reportlab.pdfgen import canvas
-from reportlab.lib.pagesizes import A4
-import pypdfium2 as pdfium
-from tools.jobs import null_progress
-from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
-from tests.printing_support import _print_dialog, _lp_options, _stub_queue
+import os
+from tests.support import _TMP, _app, _wait_for
 
 
 def test_a_file_the_print_path_redraws_says_so_before_it_is_printed():
@@ -19,7 +12,6 @@ def test_a_file_the_print_path_redraws_says_so_before_it_is_printed():
     So the check runs a page through the print path and redraws it with the
     preview's renderer, and warns about what it sees rather than about the one
     cause somebody thought of first."""
-    import time
     import pikepdf
     from tools.printing.dialog import PrintDialog
     from tools.viewer.tab import PdfTab
@@ -40,11 +32,7 @@ def test_a_file_the_print_path_redraws_says_so_before_it_is_printed():
 
     tab = PdfTab(src); dlg = PrintDialog(src, tab.model, tab)
     try:
-        for _ in range(250):
-            _app.processEvents(); time.sleep(0.02)
-            if dlg.status_lbl.text():
-                break
-        assert dlg._print_differs, \
+        assert _wait_for(lambda: dlg._print_differs), \
             "the print path redraws this page and the check did not notice"
         said = dlg.status_lbl.text()
         assert said, "nothing was said about a page that will print wrong"
@@ -57,7 +45,6 @@ def test_a_file_the_print_path_redraws_says_so_before_it_is_printed():
 
 def test_a_file_with_nothing_to_warn_about_stays_quiet():
     """A warning shown on every job is one nobody reads."""
-    import time
     import pikepdf
     from tools.printing.dialog import PrintDialog
     from tools.viewer.tab import PdfTab
@@ -70,8 +57,8 @@ def test_a_file_with_nothing_to_warn_about_stays_quiet():
 
     tab = PdfTab(src); dlg = PrintDialog(src, tab.model, tab)
     try:
-        for _ in range(150):
-            _app.processEvents(); time.sleep(0.02)
+        assert _wait_for(lambda: dlg._font_job.is_finished)
+        _app.processEvents()
         assert dlg._unembedded == [], dlg._unembedded
         assert not dlg._print_differs, "a blank page was said to redraw"
         assert dlg.status_lbl.text() == "", \

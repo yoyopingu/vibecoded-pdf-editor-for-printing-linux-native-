@@ -1,13 +1,12 @@
 """Printing: bitmap behavior."""
-import os, shutil
+import os
 from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
 from tools.jobs import null_progress
-from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
-from tests.printing_support import _print_dialog, _lp_options, _stub_queue
+from tests.support import _TMP, _app
+from tests.printing_support import _print_dialog
 
 
 def test_the_qt_print_path_actually_runs():
@@ -61,6 +60,14 @@ def test_the_qt_print_path_actually_runs():
     try:
         dlg._qt_send_to_printer(rendered, [], [0, 1], 1, "auto", True,
                                 False, "long", "none", "A4", 0)
+        from unittest.mock import Mock, patch
+        missing_printer = Mock()
+        missing_printer.isNull.return_value = True
+        with patch.object(QtPS.QPrinterInfo, "printerInfo", return_value=missing_printer):
+            dlg._qt_send_to_printer(rendered, [], [0, 1], 1, "auto", True,
+                                    False, "long", "missing-queue", "A4", 0)
+        assert len(finished) == 1, "Qt silently sent the job to a different printer"
+        assert failures and "missing-queue" in failures.pop()
     finally:
         QtPS.QPrinter = real_qprinter
         dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
@@ -119,3 +126,89 @@ def test_bitmap_mono_uses_bounded_file_handoff_and_writes_gray_pdf():
         unlink(*work)
 
 
+
+
+def test_a_bitmap_staging_failure_fails_the_whole_job():
+    from tools.printing.spool import FIT, prerender_for_qt
+    from tools.viewer.model import PageModel
+
+    src = os.path.join(_TMP, "bitmap_staging_failure.pdf")
+    pdf = canvas.Canvas(src, pagesize=A4)
+    for _ in range(2):
+        pdf.drawString(100, 100, "page")
+        pdf.showPage()
+    pdf.save()
+    staged = []
+
+    def stage(item):
+        if staged:
+            raise OSError("no space left")
+        staged.append(item)
+
+    try:
+        prerender_for_qt(src, PageModel(2), [0, 1], "auto", FIT, 0, "A4",
+                        30, 0, null_progress(), on_page=stage)
+    except OSError as exc:
+        assert "no space left" in str(exc)
+    else:
+        raise AssertionError("an incomplete print job was reported as ready")
+    finally:
+        for image, *_ in staged:
+            image.close()
+
+
+def test_bitmap_print_sends_the_selected_cups_tray_at_fixed_size():
+    from subprocess import CompletedProcess
+    from unittest.mock import patch
+    from tests.support import _wait_for
+    from tools.printing import dialog, spool
+
+    tab, dlg = _print_dialog(1, "bitmap_cups_tray.pdf")
+    sent = []
+    failures = []
+
+    def accept(cmd, **kwargs):
+        assert cmd[:3] == ["lp", "-d", "press"]
+        options = [cmd[i + 1] for i, value in enumerate(cmd) if value == "-o"]
+        assert "media-source=tray-2" in options
+        assert "media=A4" in options
+        assert "print-scaling=none" in options
+        with PdfReader(cmd[-1]) as pdf:
+            page = pdf.pages[0]
+            assert abs(float(page.mediabox.width) - A4[0]) < 1
+            assert abs(float(page.mediabox.height) - A4[1]) < 1
+            assert page.images, "lp received a PDF without bitmap artwork"
+        sent.append(cmd)
+        return CompletedProcess(cmd, 0, stdout="request id is press-1", stderr="")
+
+    try:
+        # Keep capability discovery separate from the handoff under test.
+        dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData(dialog.PDF_PRINTER))
+        assert _wait_for(dlg._preview.ready_for_print)
+        dlg.printer_combo.blockSignals(True)
+        dlg.printer_combo.addItem("press", "press")
+        dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData("press"))
+        dlg.printer_combo.blockSignals(False)
+        dlg.paper_combo.setCurrentIndex(dlg.paper_combo.findData("A4"))
+        dlg.source_combo.addItem("Tray 2", "tray-2")
+        dlg.source_combo.setCurrentIndex(dlg.source_combo.findData("tray-2"))
+        dlg._source_keyword = "media-source"
+        dlg.bitmap_check.setChecked(True)
+        dlg.bitmap_dpi.setCurrentIndex(dlg.bitmap_dpi.findData(150))
+        dlg._print_failed.connect(failures.append)
+        dlg._print_finished.disconnect()
+        finished = []
+        dlg._print_finished.connect(lambda *args: finished.append(args))
+        with patch("shutil.which", return_value="/usr/bin/lp"), \
+                patch.object(spool, "_run_capturing", side_effect=accept), \
+                patch.object(dialog, "print_via_gs") as vector:
+            dlg._do_print()
+            assert _wait_for(lambda: finished or failures), "printer handoff never finished"
+            vector.assert_not_called()
+        assert not failures, failures
+        assert len(sent) == 1
+    finally:
+        dlg.accept()
+        dlg.deleteLater()
+        tab.deleteLater()
+        _app.processEvents()

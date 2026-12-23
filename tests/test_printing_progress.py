@@ -51,3 +51,22 @@ def test_bitmap_print_reports_render_steps_and_pdf_output():
         (3, 0), (3, 1), (1, 0), (1, 1)]
     for image, *_ in rendered:
         image.close()
+
+
+def test_booklet_layout_reports_each_output_face():
+    from tools.printing.handling import build_booklet_pdf
+
+    updates = []
+
+    class Reporter:
+        __call__ = staticmethod(updates.append)
+
+        def check(self):
+            pass
+
+    out = os.path.join(_TMP, "booklet_progress.pdf")
+    assert build_booklet_pdf(FX["normal"], [0], (595, 842), "left",
+                             "both", 1, 1, False, out, Reporter()) == 2
+    assert [(e.page, e.completed, e.sheet) for e in updates
+            if isinstance(e, PageProgress)] == [
+                (1, 0, True), (1, 1, True), (2, 0, True), (2, 1, True)]

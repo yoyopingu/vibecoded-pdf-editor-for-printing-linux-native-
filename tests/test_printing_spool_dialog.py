@@ -1,13 +1,8 @@
 """Printing: spool behavior."""
-import os, shutil
+import os
 from pypdf import PdfReader
-from reportlab.pdfgen import canvas
-from reportlab.lib.pagesizes import A4
-import pypdfium2 as pdfium
-from tools.jobs import null_progress
-from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
-from tests.printing_support import _print_dialog, _lp_options, _stub_queue
+from tests.support import _TMP, _app, _page_labels
+from tests.printing_support import _print_dialog
 
 
 def test_print_spools_exactly_what_was_asked_for():

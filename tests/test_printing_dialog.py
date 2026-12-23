@@ -1,13 +1,11 @@
 """Printing: dialog behavior."""
-import os, shutil
+import os
 from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
-from tools.jobs import null_progress
-from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _settle, _spin, _wait_for
-from tests.printing_support import _print_dialog, _lp_options, _stub_queue
+from tests.support import FX, _TMP, _app, _settle, _spin, _wait_for
+from tests.printing_support import _print_dialog
 
 
 def test_original_size_takes_a_percentage_that_reaches_the_file():

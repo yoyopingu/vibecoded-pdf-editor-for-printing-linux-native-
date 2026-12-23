@@ -236,3 +236,31 @@ def test_unconfirmed_lp_handoff_never_retries_through_qt():
         assert "Druckerwarteschlange" in failed[0], failed[0]
     finally:
         dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
+
+def test_queued_events_from_cancelled_job_cannot_reach_a_retry():
+    from tools.printing import dialog
+
+    tab, dlg = _print_dialog(1, "cancel_retry.pdf")
+    try:
+        index = dlg.printer_combo.findData(dialog.PDF_PRINTER)
+        dlg.printer_combo.setCurrentIndex(index)
+        assert _wait_for(dlg._preview.ready_for_print)
+        dlg._ask_print_pdf_path = lambda: os.path.join(_TMP, "cancel_retry_out.pdf")
+        with mock.patch.object(dialog, "submit") as submit:
+            dlg._do_print()
+            stale = submit.call_args.kwargs["on_data"]
+            dlg._cancel_print_job()
+            dlg._do_print()
+            current = submit.call_args.kwargs["on_data"]
+            current(("status", ("new job",)))
+            stale(("status", ("old job",)))
+            stale(("failed", ("old failure",)))
+            assert dlg.status_lbl.text() == "new job"
+            assert dlg._printing
+            assert dlg._progress is not None
+            dlg._cancel_print_job()
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+        tab.deleteLater()
+        _app.processEvents()

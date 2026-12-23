@@ -1,25 +1,28 @@
 """Printing: forms behavior."""
 import os, shutil
-from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
-from tools.jobs import null_progress
-from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
+from tests.support import _TMP, _app
 from tests.printing_support import _form_pdf, _print_dialog
 
 
 def _dark_box(path, box, scale=2, forms=False):
     """Dark pixels in a PDF-space box (x, y_from_bottom, w, h) in points."""
-    d = pdfium.PdfDocument(path)
-    if forms:
-        d.init_forms()
-    try:
-        pil = d[0].render(scale=scale, fill_color=(255, 255, 255, 255),
-                          may_draw_forms=forms).to_pil().convert("L")
-    finally:
-        d.close()
+    from tools.render.document_cache import PDFIUM_LOCK
+    with PDFIUM_LOCK, pdfium.PdfDocument(path) as doc:
+        if forms:
+            doc.init_forms()
+        page = doc[0]
+        try:
+            bitmap = page.render(scale=scale, fill_color=(255, 255, 255, 255),
+                                 may_draw_forms=forms)
+            try:
+                pil = bitmap.to_pil().convert("L")
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
     x, y, w, h = box
     x0, y0 = int(x * scale), int((842 - y - h) * scale)
     crop = pil.crop((x0, y0, x0 + int(w * scale), y0 + int(h * scale)))
@@ -265,3 +268,15 @@ def test_unrenderable_stamp_stops_the_job_before_spooling():
             run.assert_not_called()
         else:
             raise AssertionError("a job with a missing stamp reached the queue")
+
+
+
+def test_stored_form_appearances_are_baked_if_regeneration_fails():
+    from unittest.mock import patch
+    from tools.printing import content
+
+    src = _form_pdf("stored_form.pdf")
+    out = os.path.join(_TMP, "stored_form_prepared.pdf")
+    with patch.object(content, "_bake_appearances", side_effect=RuntimeError("PDFium")):
+        content.prepare_print_pdf(src, out)
+    assert _dark_box(out, _FIELD_BOX, forms=False) > 500

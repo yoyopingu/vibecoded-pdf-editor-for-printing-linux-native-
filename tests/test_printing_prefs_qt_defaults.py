@@ -1,13 +1,6 @@
 """Printing: prefs behavior."""
-import os, shutil
-from pypdf import PdfReader
-from reportlab.pdfgen import canvas
-from reportlab.lib.pagesizes import A4
-import pypdfium2 as pdfium
 from unittest.mock import patch
-from tools.jobs import null_progress
-from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin, _wait_for
+from tests.support import _app, _spin, _wait_for
 from tests.printing_support import _print_dialog, _stub_queue, _fake_qt_printer
 
 
@@ -68,7 +61,7 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
                 queued = []
 
                 def switch(target):
-                    with patch("tools.jobs.submit") as submit:
+                    with patch.object(dialog_mod, "submit") as submit:
                         dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData(target))
                     requests = [call.kwargs["on_done"] for call in submit.call_args_list
                                 if call.kwargs.get("name") == "queue-info"]
@@ -166,7 +159,7 @@ def test_a_switch_back_resets_the_printer_to_its_system_default():
             dlg.printer_combo.blockSignals(False)
 
             def switch(target):
-                with patch("tools.jobs.submit") as submit:
+                with patch.object(dialog_mod, "submit") as submit:
                     dlg.printer_combo.setCurrentIndex(
                         dlg.printer_combo.findData(target))
                 queued.extend(call.kwargs["on_done"]

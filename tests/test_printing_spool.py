@@ -1,13 +1,9 @@
 """Printing: spool behavior."""
-import os, shutil
-from pypdf import PdfReader
+import os
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
-import pypdfium2 as pdfium
-from tools.jobs import null_progress
-from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
-from tests.printing_support import _print_dialog, _lp_options, _stub_queue
+from tests.support import FX, _TMP
+from tests.printing_support import _lp_options, _stub_queue
 
 
 def test_unticking_two_sided_says_one_sided():
@@ -156,19 +152,11 @@ def test_the_chosen_paper_tray_reaches_lp():
 def test_paper_sources_are_read_from_the_queue():
     """Parsed from `lpoptions -p NAME -l`, which is what CUPS documents as the
     way to ask. Both kinds of queue answer, in their own vocabulary."""
-    import subprocess
     import tools.printing.spool as spool
 
     def with_output(text):
-        real_run = subprocess.run
-
-        class _R:
-            stdout = text
-        subprocess.run = lambda *a, **k: _R()
-        try:
+        with _stub_queue(text):
             return spool.printer_options("q"), spool.paper_sources("q")
-        finally:
-            subprocess.run = real_run
 
     opts, source = with_output(
         "PageSize/Media Size: *A4 Letter\n"
@@ -275,3 +263,26 @@ def test_bitmap_color_default_reads_the_cups_queue():
         assert queue_defaults("q")["color_mode"] == "mono"
     with _stub_queue("ColorModel/Color Mode: *Gray RGB CMYK\n"):
         assert queue_defaults("q")["color_mode"] == "mono"
+
+
+def test_grayscale_pdf_failure_preserves_existing_output():
+    from pathlib import Path
+    from subprocess import CompletedProcess
+    from unittest.mock import patch
+    from tools.printing import spool
+    from tools.viewer.model import PageModel
+
+    dest = Path(_TMP, "existing_print.pdf")
+    dest.write_bytes(b"existing output")
+    for binary in (None, "/usr/bin/gs"):
+        with patch.object(spool, "ghostscript_binary", return_value=binary), \
+                patch.object(spool, "_normalize_pdf", return_value=CompletedProcess(
+                    ["gs"], 1, stderr="rewrite failed")):
+            try:
+                spool.build_print_pdf(FX["normal"], PageModel(5), [0], dest,
+                                      color_mode="mono")
+            except RuntimeError as exc:
+                assert "Ghostscript" in str(exc)
+            else:
+                raise AssertionError("grayscale output silently fell back to color")
+        assert dest.read_bytes() == b"existing output"
