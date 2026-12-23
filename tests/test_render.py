@@ -280,6 +280,34 @@ def test_document_cache_never_closes_a_document_in_use():
     dc.close_all()
 
 
+def test_reopened_document_does_not_share_pages_with_retired_handle():
+    from unittest.mock import patch
+    from tools.render import document_cache as dc
+
+    dc.close_all()
+    with tempfile.TemporaryDirectory(dir=_TMP) as tmp:
+        path = _cache_fixture(tmp, 'reopened.pdf', 1, 'A')
+        old = dc._checkout(path)
+        try:
+            dc.release(path)
+            with dc.open_page(path, 0) as new_page:
+                new_doc = new_page.pdf
+            # This checkout started before release but reached the page cache
+            # after a new document for the same file was opened.
+            reserved, old = old, None  # open_page takes over the checkout
+            with patch.object(dc, '_checkout', return_value=reserved):
+                with dc.open_page(path, 0) as old_page:
+                    assert old_page.pdf is reserved.doc
+                    assert old_page.pdf is not new_doc
+            with dc.open_page(path, 0) as page:
+                assert page.pdf is new_doc and page.raw
+            assert dc.stats()['pages'] == 1
+        finally:
+            if old is not None:
+                dc._checkin(old)
+            dc.close_all()
+
+
 def test_a_narrower_thumbnail_is_shrunk_not_re_rendered():
     """Rendering a thumbnail costs what walking the page's drawing costs, near
     enough whatever size comes out — a 160x113 thumbnail of a page carrying

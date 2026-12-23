@@ -141,7 +141,7 @@ class DocumentHandle:
 _registry: "OrderedDict" = OrderedDict()
 _registry_lock = threading.Lock()
 
-# (document key, page index) -> loaded page, least-recently-used order. See
+# (document handle, page index) -> loaded page, least-recently-used order. See
 # "Why there is a page cache as well" above. Guarded by _pages_lock, a leaf.
 _pages: "OrderedDict" = OrderedDict()
 _pages_lock = threading.Lock()
@@ -198,7 +198,7 @@ def open_document(path):
     return doc
 
 
-def _forget_pages(key):
+def _forget_pages(handle):
     """Drop a document's pages from the page cache, without closing them.
 
     Closing is the document's job: ``PdfDocument.close()`` closes the pages
@@ -207,7 +207,7 @@ def _forget_pages(key):
     from under a render that is still going.
     """
     with _pages_lock:
-        for k in [k for k in _pages if k[0] == key]:
+        for k in [k for k in _pages if k[0] is handle]:
             _pages.pop(k, None)
 
 
@@ -247,7 +247,7 @@ def _retire_locked(handle, doomed):
     lock and nobody is about to take it.
     """
     handle.retired = True
-    _forget_pages(handle.key)
+    _forget_pages(handle)
     if handle.users == 0:
         doomed.append(handle.doc)
 
@@ -305,6 +305,9 @@ def _checkin(handle):
     with _registry_lock:
         handle.users -= 1
         if handle.retired and handle.users == 0:
+            # A checkout already in flight can load pages after retirement.
+            # Remove those entries before closing their owning document.
+            _forget_pages(handle)
             doomed.append(handle.doc)
     _close_docs(doomed)
 
@@ -370,7 +373,9 @@ def open_page(path, index):
     try:
         with PDFIUM_LOCK:
             with handle.lock:
-                cache_key = (handle.key, index)
+                # The same revision can be reopened while a retired handle is
+                # still in use. Pages must remain with their actual document.
+                cache_key = (handle, index)
                 with _pages_lock:
                     page = _pages.get(cache_key)
                     if page is not None and not page.raw:
