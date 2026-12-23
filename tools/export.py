@@ -273,11 +273,12 @@ def _epub(src, target, stage, report):
     # retain page geometry, vectors and embedded images without rasterising a
     # second time or pretending the PDF has a recoverable paragraph structure.
     program = _program('pdftocairo')
-    reader = PdfReader(src)
     manifest = []
     spine = []
     navigation = []
-    with zipfile.ZipFile(target, 'w') as book:
+    # Close the reader on conversion errors and cancellation as well as on
+    # success; repeated failed exports must not retain open PDF handles.
+    with contextlib.closing(PdfReader(src)) as reader, zipfile.ZipFile(target, 'w') as book:
         book.writestr('mimetype', 'application/epub+zip', compress_type=zipfile.ZIP_STORED)
         book.writestr('META-INF/container.xml',
                       '<?xml version="1.0"?><container version="1.0" '
@@ -321,7 +322,6 @@ def _epub(src, target, stage, report):
                       '<meta property="rendition:spread">none</meta></metadata><manifest>'
                       '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
                       + ''.join(manifest) + '</manifest><spine>' + ''.join(spine) + '</spine></package>')
-    reader.close()
 
 
 def _publish(staged, destinations, stage):

@@ -436,6 +436,24 @@ def test_epub_contains_all_pages_with_fixed_geometry_and_valid_references():
                 assert svg.attrib['height'] == f'{dimensions[1]}pt'
 
 
+def test_epub_closes_source_reader_on_conversion_failure():
+    from tools.export import _epub
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = _fixture(folder)
+        reader = PdfReader(source)
+        with patch('tools.export.PdfReader', return_value=reader), \
+             patch('tools.export._program', return_value='pdftocairo'), \
+             patch('tools.export._run', side_effect=RuntimeError('conversion failed')):
+            try:
+                _epub(source, os.path.join(folder, 'book.epub'), folder, null_progress())
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError('conversion failure was swallowed')
+        assert reader.stream.closed
+
+
 def test_failed_pdf_save_as_does_not_delete_existing_destination():
     with tempfile.TemporaryDirectory(dir=_TMP) as folder:
         source = _fixture(folder)
