@@ -89,6 +89,17 @@ def test_progress_run_still_behaves_like_subprocess_run():
     return "return code, stdout, stderr and timeout all behave"
 
 
+def test_subprocess_timeout_shorter_than_poll_interval_is_honoured():
+    report = null_progress()
+    report.POLL_INTERVAL = 1.0
+    try:
+        report.run(["sleep", "0.5"], timeout=0.05)
+    except subprocess.TimeoutExpired:
+        pass
+    else:
+        raise AssertionError("a process finishing after the deadline was accepted")
+
+
 def test_every_tool_that_runs_in_the_background_can_be_stopped():
     """Structural, so a panel added later is covered without anyone
     remembering: if it hands work to run_async, it must offer a way out."""

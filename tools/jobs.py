@@ -278,17 +278,21 @@ def _watch(proc, cmd, timeout, should_stop, poll_interval=0.2):
 
     deadline = None if timeout is None else _time.monotonic() + timeout
     while True:
-        try:
-            out, err = proc.communicate(timeout=poll_interval)
-            return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
-        except subprocess.TimeoutExpired:
-            pass
         if should_stop():
             _stop_process(proc)
             raise Cancelled()
-        if deadline is not None and _time.monotonic() > deadline:
+        remaining = None if deadline is None else deadline - _time.monotonic()
+        if remaining is not None and remaining <= 0:
             _stop_process(proc)
             raise subprocess.TimeoutExpired(cmd, timeout)
+        try:
+            # A timeout shorter than the poll interval must still be honored:
+            # otherwise a child can finish late and be accepted as successful.
+            wait = poll_interval if remaining is None else min(poll_interval, remaining)
+            out, err = proc.communicate(timeout=wait)
+            return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def _stop_process(proc):
