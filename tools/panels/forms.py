@@ -64,16 +64,17 @@ def _flatten_form(filled, out, has_values):
         pdf.save(out)
     after = _plain_ink(out)
     # Refuse to hand over a form that lost what was typed into it.
-    if len(after) == len(before):
-        if any(a < b for a, b in zip(after, before)):
-            raise RuntimeError(tr(
-                "Reduzieren hat Seiteninhalt entfernt — die Datei wurde nicht "
-                "gespeichert. Bitte ohne 'Reduzieren' erneut speichern."))
-        if has_values and sum(after) <= sum(before):
-            raise RuntimeError(tr(
-                "Reduzieren hat die ausgefuellten Werte nicht ins Seitenbild "
-                "uebernommen — die Datei wurde nicht gespeichert. Bitte ohne "
-                "'Reduzieren' erneut speichern."))
+    # A different page count makes the comparison incomplete too; accepting
+    # it would silently pass precisely when an entire page was lost.
+    if len(after) != len(before) or any(a < b for a, b in zip(after, before)):
+        raise RuntimeError(tr(
+            "Reduzieren hat Seiteninhalt entfernt — die Datei wurde nicht "
+            "gespeichert. Bitte ohne 'Reduzieren' erneut speichern."))
+    if has_values and sum(after) <= sum(before):
+        raise RuntimeError(tr(
+            "Reduzieren hat die ausgefuellten Werte nicht ins Seitenbild "
+            "uebernommen — die Datei wurde nicht gespeichert. Bitte ohne "
+            "'Reduzieren' erneut speichern."))
 
 
 class FormsPanel(BasePanel):
@@ -132,8 +133,7 @@ class FormsPanel(BasePanel):
         self.log.log(tr('{p0} Feld(er) geladen.').format(p0=len(fields)))
 
     def _run_action(self):
-        # The field values are read here; writing and the optional flatten —
-        # which shells out to Ghostscript — go to a worker.
+        # Read widget values here; writing and optional flattening go to a worker.
         src = self.require_pdf()
         out = self.save_pdf("Ausgefuelltes Formular speichern als")
         if not out: raise ValueError(tr("Kein Ausgabepfad."))
@@ -184,17 +184,20 @@ def _fill_form(src, out, data, flatten, report):
             "\"Felder laden\" zeigt, was ausfüllbar ist."))
     for page in writer.pages:
         writer.update_page_form_field_values(page, data)
-    filled_fd, filled = tempfile.mkstemp(suffix=".pdf"); os.close(filled_fd)
-    try:
+    # Verify a staged result before replacing the destination. Flattening
+    # can fail after writing its PDF, and must not destroy an existing file.
+    with tempfile.TemporaryDirectory(prefix=".copyshop-form-",
+                                     dir=os.path.dirname(os.path.abspath(out))) as stage:
+        filled = os.path.join(stage, "filled.pdf")
+        candidate = os.path.join(stage, "result.pdf")
         with open(filled, "wb") as f: writer.write(f)
         if flatten:
-            report(tr("Ghostscript: reduziere …"))
-            _flatten_form(filled, out,
+            report(tr("Formular wird reduziert …"))
+            _flatten_form(filled, candidate,
                           has_values=any(str(v).strip() not in ("", "/Off")
                                          for v in data.values()))
         else:
-            shutil.copyfile(filled, out)
-    finally:
-        try: os.remove(filled)
-        except OSError: pass
+            shutil.copyfile(filled, candidate)
+        report.check()
+        os.replace(candidate, out)
     return out, len(data)

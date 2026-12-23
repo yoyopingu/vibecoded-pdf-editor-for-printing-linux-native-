@@ -1200,6 +1200,7 @@ _EN: dict[str, str] = {
     "Seiten analysieren …": "Analysing pages …",
     "Pruefung laeuft …": "Checking …",
     "Formular wird ausgefüllt …": "Filling in the form …",
+    "Formular wird reduziert …": "Flattening the form …",
     "Bilder werden exportiert …": "Exporting images …",
     "Ghostscript: komprimiere …": "Ghostscript: compressing …",
     "Ghostscript: CMYK-Konvertierung …": "Ghostscript: converting to CMYK …",

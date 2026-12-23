@@ -488,3 +488,75 @@ def test_plugin_discovery_tolerates_missing_or_unreadable_directory():
         with patch("tools.plugin_manager.os.listdir", side_effect=PermissionError("denied")):
             assert discover_plugins(root) == []
 
+
+def test_form_flatten_refuses_an_incomplete_page_comparison():
+    from tools.panels import forms
+
+    readings = iter(([10, 20], [10]))
+    original = forms._plain_ink
+    forms._plain_ink = lambda _path: next(readings)
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                forms._flatten_form(FX["normal"], os.path.join(directory, "out.pdf"), False)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("a missing page passed form verification")
+    finally:
+        forms._plain_ink = original
+
+
+def test_form_flatten_failure_preserves_existing_destination():
+    from tools.panels import forms
+
+    with tempfile.TemporaryDirectory() as directory:
+        src, out = (os.path.join(directory, name) for name in ("form.pdf", "out.pdf"))
+        c = canvas.Canvas(src, pagesize=A4)
+        c.acroForm.textfield(name="name", x=50, y=50, width=100, height=20)
+        c.showPage(); c.save()
+        with open(out, "wb") as file:
+            file.write(b"existing output")
+        original = forms._flatten_form
+        def fail_after_writing(_filled, candidate, has_values):
+            with open(candidate, "wb") as file:
+                file.write(b"damaged output")
+            raise RuntimeError("verification failed")
+        forms._flatten_form = fail_after_writing
+        try:
+            try:
+                forms._fill_form(src, out, {"name": "test"}, True, null_progress())
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("verification failure was swallowed")
+            with open(out, "rb") as file:
+                assert file.read() == b"existing output"
+        finally:
+            forms._flatten_form = original
+
+
+def test_form_cancellation_before_publication_preserves_destination():
+    from tools.jobs import Cancelled
+    from tools.panels import forms
+
+    class Stopped:
+        def __call__(self, _message): pass
+        def check(self): raise Cancelled()
+
+    with tempfile.TemporaryDirectory() as directory:
+        src, out = (os.path.join(directory, name) for name in ("form.pdf", "out.pdf"))
+        c = canvas.Canvas(src, pagesize=A4)
+        c.acroForm.textfield(name="name", x=50, y=50, width=100, height=20)
+        c.showPage(); c.save()
+        with open(out, "wb") as file:
+            file.write(b"existing output")
+        try:
+            forms._fill_form(src, out, {"name": "test"}, False, Stopped())
+        except Cancelled:
+            pass
+        else:
+            raise AssertionError("cancelled form was published")
+        with open(out, "rb") as file:
+            assert file.read() == b"existing output"
+
