@@ -89,12 +89,8 @@ directly.
 ### Python packages
 
 See [`requirements.txt`](requirements.txt). Derived from the actual imports:
-<<<<<<< HEAD
-PyQt6, pypdf, pikepdf, pypdfium2, PyMuPDF, Pillow, img2pdf, reportlab, pdf2image.
-=======
-PyQt6, pypdf, pikepdf, pypdfium2, Pillow>=11.3, img2pdf, reportlab, pdf2image.
+PyQt6, pypdf, pikepdf, pypdfium2, PyMuPDF, Pillow>=11.3, img2pdf, reportlab, pdf2image.
 Pillow 11.3+ provides PFM reading and QOI encoding.
->>>>>>> experimantal_task
 
 ---
 
