@@ -887,3 +887,10 @@ def test_the_form_survives_the_page_manager():
         QFileDialog.getSaveFileName = real_dialog
     assert _field_value(extracted) == "Firma Muster GmbH", \
         "the extracted file lost the form"
+def test_page_selection_clamps_large_range_before_iterating():
+    from tools.viewer.model import _parse_positions
+
+    assert _parse_positions("1-1000000000000", 3) == {0, 1, 2}
+    assert _parse_positions("2-1000000000000, 1", 3) == {0, 1, 2}
+    assert _parse_positions("1000000000000-2000000000000", 3) == set()
+

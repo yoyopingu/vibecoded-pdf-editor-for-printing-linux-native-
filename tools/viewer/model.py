@@ -34,8 +34,12 @@ def _parse_positions(text, n):
         try:
             if "-" in part:
                 a, b = part.split("-", 1)
-                for i in range(int(a.strip())-1, int(b.strip())):
-                    if 0 <= i < n: out.add(i)
+                # Clamp before constructing the range. A mistyped endpoint
+                # such as 999999999 must not freeze the GUI while selecting
+                # a small document.
+                start = max(0, int(a.strip()) - 1)
+                end = min(n, int(b.strip()))
+                out.update(range(start, end))
             else:
                 i = int(part) - 1
                 if 0 <= i < n: out.add(i)
