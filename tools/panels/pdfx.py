@@ -484,6 +484,21 @@ def _boxes_survived(src, dst):
 def _export_pdfx(src, out, icc, oci, condition, dpi, standard, report):
     """Write `src` to `out` as PDF/X. Plain data only — runs on a worker."""
     import tempfile
+
+    # Preserve the destination through conversion, verification and Stop.
+    # Staging beside it makes the final replacement an atomic rename.
+    with tempfile.TemporaryDirectory(prefix=".copyshop-pdfx-",
+                                     dir=os.path.dirname(os.path.abspath(out))) as stage:
+        candidate = os.path.join(stage, "result.pdf")
+        _, off, capped, version = _export_pdfx_staged(
+            src, candidate, icc, oci, condition, dpi, standard, report)
+        report.check()
+        os.replace(candidate, out)
+    return out, off, capped, version
+
+
+def _export_pdfx_staged(src, out, icc, oci, condition, dpi, standard, report):
+    import tempfile
     import pikepdf
 
     standard, version, _label = standard_of(standard)

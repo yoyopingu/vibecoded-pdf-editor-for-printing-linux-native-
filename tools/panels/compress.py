@@ -68,6 +68,20 @@ class CompressPanel(BasePanel):
 
 def _compress(src, out, gs_setting, use_gs, report):
     """Compress `src` into `out` on a worker thread. Plain data only."""
+    import tempfile
+
+    # Both backends can fail while writing. Keep the existing destination
+    # until conversion and verification have completed on its filesystem.
+    with tempfile.TemporaryDirectory(prefix=".copyshop-compress-",
+                                     dir=os.path.dirname(os.path.abspath(out))) as stage:
+        candidate = os.path.join(stage, "result.pdf")
+        _, before, after = _compress_staged(src, candidate, gs_setting, use_gs, report)
+        report.check()
+        os.replace(candidate, out)
+    return out, before, after
+
+
+def _compress_staged(src, out, gs_setting, use_gs, report):
     import pikepdf
     size_before = os.path.getsize(src)
 

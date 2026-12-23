@@ -560,3 +560,43 @@ def test_form_cancellation_before_publication_preserves_destination():
         with open(out, "rb") as file:
             assert file.read() == b"existing output"
 
+
+def test_compression_and_pdfx_preserve_destination_on_failure_or_cancel():
+    from unittest.mock import patch
+    from tools.jobs import Cancelled
+    from tools.panels import compress, pdfx
+
+    class Stopped:
+        def check(self): raise Cancelled()
+
+    with tempfile.TemporaryDirectory() as directory:
+        out = os.path.join(directory, "output.pdf")
+        for module, name, invoke, result in (
+                (compress, "_compress_staged",
+                 lambda report: compress._compress(FX["normal"], out, "/prepress", True, report),
+                 (None, 100, 50)),
+                (pdfx, "_export_pdfx_staged",
+                 lambda report: pdfx._export_pdfx(FX["normal"], out, None, "", "", 300, "x4", report),
+                 (None, [], None, "PDF/X-4"))):
+            for failure in (RuntimeError, Cancelled):
+                with open(out, "wb") as file:
+                    file.write(b"existing output")
+
+                def staged(_src, candidate, *_args):
+                    with open(candidate, "wb") as file:
+                        file.write(b"candidate")
+                    if failure is RuntimeError:
+                        raise RuntimeError("conversion failed")
+                    return result
+
+                report = null_progress() if failure is RuntimeError else Stopped()
+                with patch.object(module, name, side_effect=staged):
+                    try:
+                        invoke(report)
+                    except failure:
+                        pass
+                    else:
+                        raise AssertionError("failed or cancelled output was published")
+                with open(out, "rb") as file:
+                    assert file.read() == b"existing output"
+
