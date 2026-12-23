@@ -339,6 +339,72 @@ def test_cmyk_never_ships_a_blacked_out_page():
     return "refused"
 
 
+def test_cmyk_refuses_conversion_with_missing_or_extra_pages():
+    import pikepdf
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from tools.jobs import null_progress
+    from tools.panels import colour_profile
+
+    src = FX["color"]
+    out = os.path.join(_TMP, "cmyk_page_count_guard.pdf")
+    with pikepdf.open(src) as pdf:
+        source_count = len(pdf.pages)
+    for count in (source_count - 1, source_count + 1):
+        with open(out, "wb") as file:
+            file.write(b"existing output")
+
+        def fake_conversion(_report, _build, dest, _count, **_kwargs):
+            with pikepdf.new() as pdf:
+                for _ in range(count):
+                    pdf.add_blank_page()
+                pdf.save(dest)
+            return [SimpleNamespace(returncode=0)]
+
+        with patch.object(colour_profile, "require_ghostscript", return_value="gs"), \
+             patch.object(colour_profile, "run_chunked", side_effect=fake_conversion):
+            try:
+                colour_profile._to_cmyk(src, out, None, null_progress())
+            except RuntimeError as exc:
+                assert "Seitenzahl" in str(exc)
+            else:
+                raise AssertionError("a changed page count was accepted")
+        with open(out, "rb") as file:
+            assert file.read() == b"existing output"
+
+
+def test_cmyk_does_not_publish_unverified_or_cancelled_output():
+    from unittest.mock import patch
+    from tools.jobs import Cancelled, null_progress
+    from tools.panels import colour_profile
+
+    class Stopped:
+        def check(self): raise Cancelled()
+
+    out = os.path.join(_TMP, "cmyk_publication_guard.pdf")
+    for failure in (RuntimeError, Cancelled):
+        with open(out, "wb") as file:
+            file.write(b"existing output")
+
+        def conversion(_src, candidate, _icc, _report):
+            with open(candidate, "wb") as file:
+                file.write(b"candidate")
+            if failure is RuntimeError:
+                raise RuntimeError("verification failed")
+            return candidate, {}, False, True
+
+        report = null_progress() if failure is RuntimeError else Stopped()
+        with patch.object(colour_profile, "_to_cmyk_staged", side_effect=conversion):
+            try:
+                colour_profile._to_cmyk(FX["color"], out, None, report)
+            except failure:
+                pass
+            else:
+                raise AssertionError("failed or cancelled output was published")
+        with open(out, "rb") as file:
+            assert file.read() == b"existing output"
+
+
 def test_greyscale_vector():
     if not (shutil.which("gs") or shutil.which("gswin64c")):
         return "SKIP (no ghostscript)"

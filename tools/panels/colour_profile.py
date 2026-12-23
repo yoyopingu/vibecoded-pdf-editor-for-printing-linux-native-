@@ -138,6 +138,20 @@ def _to_cmyk(src, out, icc, report):
     Returns (out, damaged, found_rgb, verified). Plain data only — the panel
     turns it into a report back on the GUI thread.
     """
+    import tempfile
+
+    # Conversion, damaged-page recovery and verification can all fail after
+    # writing bytes. Publish only the verified result, on the same filesystem.
+    with tempfile.TemporaryDirectory(prefix=".copyshop-cmyk-",
+                                     dir=os.path.dirname(os.path.abspath(out))) as stage:
+        candidate = os.path.join(stage, "result.pdf")
+        _, damaged, found_rgb, verified = _to_cmyk_staged(src, candidate, icc, report)
+        report.check()
+        os.replace(candidate, out)
+    return out, damaged, found_rgb, verified
+
+
+def _to_cmyk_staged(src, out, icc, report):
     import tempfile, contextlib, pikepdf
 
     # Bewährter GS-Befehl für RGB→CMYK ohne ICC-Profil-Problematik.
@@ -180,7 +194,11 @@ def _to_cmyk(src, out, icc, report):
             raise RuntimeError(tr("Ghostscript hat keine Ausgabedatei erzeugt."))
 
         with pikepdf.open(cmyk_tmp) as _c:
-            n_ok = min(n_src, len(_c.pages))
+            n_ok = len(_c.pages)
+        if n_ok != n_src:
+            raise RuntimeError(tr(
+                'Seitenzahl stimmt nicht: {p0} statt {p1} — die Datei wurde '
+                'nicht gespeichert.').format(p0=n_ok, p1=n_src))
         report(tr("Prüfe Seiten …"))
         damaged = _verify_pages_intact(src, cmyk_tmp, range(n_ok), report)
         if damaged:
