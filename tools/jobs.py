@@ -167,10 +167,8 @@ class Progress:
         live at once; None runs them all, which is what the callers want —
         ghostscript.plan_chunks has already sized the list to the machine.
 
-        One command falling over stops the others. The results of a chunked
-        conversion are only useful all together, so leaving the rest to finish
-        work that is about to be thrown away only makes the failure slower to
-        report.
+        A launch error or timeout stops the others. Nonzero exit codes remain
+        results for callers to inspect, just as with run().
 
         Plain threads rather than concurrent.futures: a thread here does
         nothing but the poll loop run() already does, and the module is built
@@ -178,6 +176,8 @@ class Progress:
         """
         import subprocess
 
+        if max_workers is not None and max_workers < 0:
+            raise ValueError("max_workers must not be negative")
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)
         results = [None] * len(cmds)
@@ -186,15 +186,19 @@ class Progress:
         procs_lock = threading.Lock()
         # Set by whichever command fails first; the rest read it and give up.
         abort = threading.Event()
-        gate = threading.Semaphore(max_workers) if max_workers else None
+        pending = iter(enumerate(cmds))
+        pending_lock = threading.Lock()
 
         def stop_now():
             return self._job.cancelled or abort.is_set()
 
-        def one(i, cmd):
-            try:
-                if gate is not None:
-                    gate.acquire()
+        def worker():
+            while not stop_now():
+                with pending_lock:
+                    item = next(pending, None)
+                if item is None:
+                    return
+                i, cmd = item
                 try:
                     if stop_now():
                         return
@@ -202,18 +206,19 @@ class Progress:
                     with procs_lock:
                         procs[i] = proc
                     results[i] = _watch(proc, cmd, timeout, stop_now, self.POLL_INTERVAL)
-                finally:
-                    if gate is not None:
-                        gate.release()
-            except Cancelled:
-                pass                    # cancelled or abandoned; nothing to report
-            except Exception as exc:    # noqa: BLE001 — reraised in the caller's thread
-                failures[i] = exc
-                abort.set()
+                except Cancelled:
+                    return              # cancelled or abandoned; nothing to report
+                except Exception as exc:  # noqa: BLE001 — reraised in the caller's thread
+                    failures[i] = exc
+                    abort.set()
+                    return
 
-        threads = [threading.Thread(target=one, args=(i, c), daemon=True,
+        # A semaphore bounded subprocesses but still created one thread per
+        # command. Reuse a bounded set of workers for large batches too.
+        count = min(len(cmds), max_workers) if max_workers else len(cmds)
+        threads = [threading.Thread(target=worker, daemon=True,
                                     name=f"run_many-{i}")
-                   for i, c in enumerate(cmds)]
+                   for i in range(count)]
         for t in threads:
             t.start()
         for t in threads:

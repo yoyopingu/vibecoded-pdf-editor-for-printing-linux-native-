@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import threading
 import time
+from unittest.mock import patch
 
 import pikepdf
 from pypdf import PdfReader
@@ -103,6 +104,31 @@ def test_the_worker_count_is_capped_on_both_sides():
 
 
 # ── run_many ─────────────────────────────────────────────────────────────────
+
+def test_worker_limit_bounds_threads_as_well_as_processes():
+    report = Progress(_FakeJob())
+    real_thread = threading.Thread
+    cmds = [["printf", str(i)] for i in range(24)]
+    with patch('tools.jobs.threading.Thread', wraps=real_thread) as thread:
+        results = report.run_many(cmds, max_workers=3, text=True)
+    assert thread.call_count == 3
+    assert [r.stdout for r in results] == [str(i) for i in range(24)]
+
+
+def test_worker_failure_does_not_start_queued_commands():
+    report = Progress(_FakeJob())
+    marker = os.path.join(_TMP, 'run_many_queued_marker')
+    if os.path.exists(marker):
+        os.unlink(marker)
+    try:
+        report.run_many([['/nonexistent/copyshop-command'],
+                         ['touch', marker]], max_workers=1)
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError('failed command was not reported')
+    assert not os.path.exists(marker), 'queued command ran after failure'
+
 
 def test_results_come_back_in_the_order_the_commands_were_given():
     """Chunk N's output file is matched to chunk N's page range by position,
