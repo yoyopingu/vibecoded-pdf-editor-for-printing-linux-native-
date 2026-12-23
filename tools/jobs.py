@@ -85,6 +85,11 @@ class Job(QRunnable):
                 self.signals.done.emit(result)
         except Cancelled:
             pass
+        except RecoveryError as exc:
+            # A cancellation can still fail while restoring existing files.
+            # The operator needs the recovery location even after pressing Stop.
+            logging.exception("background job %r needs recovery", self.name)
+            self.signals.error.emit(exc)
         except Exception as exc:                       # noqa: BLE001
             logging.exception("background job %r failed", self.name)
             if not self.cancelled:
@@ -105,6 +110,14 @@ class Cancelled(Exception):
 
     Raised by Progress.check() and Progress.run(), and swallowed by the panel:
     a stopped job leaves no error dialog and no half-written output.
+    """
+
+
+class RecoveryError(RuntimeError):
+    """An interrupted job could not restore its previous files.
+
+    Unlike ordinary cancellation errors this must reach the owner, which can
+    still suppress its callback if its widget or tab has already been closed.
     """
 
 

@@ -20,6 +20,7 @@ from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
 from tools.i18n import tr
+from tools.jobs import RecoveryError
 from tools.pagebox import _visible_box, displayed_size, write_view_pages
 
 
@@ -369,7 +370,7 @@ def _publish(staged, destinations, report):
                 'Export fehlgeschlagen: {p0}\n'
                 'Einige Dateien konnten nicht wiederhergestellt werden:\n{p1}'
             ).format(p0=failure, p1='\n'.join(failures))
-            raise RuntimeError(message) from failure
+            raise RecoveryError(message) from failure
         raise
     finally:
         if backup_dir is not None and not keep_backups:

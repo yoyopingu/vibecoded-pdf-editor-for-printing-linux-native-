@@ -100,6 +100,20 @@ def test_subprocess_timeout_shorter_than_poll_interval_is_honoured():
         raise AssertionError("a process finishing after the deadline was accepted")
 
 
+def test_cancelled_job_reports_a_failed_file_recovery():
+    from tools.jobs import Job, RecoveryError
+
+    errors = []
+    def work(job):
+        job.cancel()
+        raise RecoveryError("backup location")
+
+    job = Job(work)
+    job.signals.error.connect(errors.append)
+    job.run()
+    assert len(errors) == 1 and str(errors[0]) == "backup location"
+
+
 def test_every_tool_that_runs_in_the_background_can_be_stopped():
     """Structural, so a panel added later is covered without anyone
     remembering: if it hands work to run_async, it must offer a way out."""
