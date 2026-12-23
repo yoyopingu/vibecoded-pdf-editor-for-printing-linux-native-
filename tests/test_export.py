@@ -61,6 +61,36 @@ def test_snapshot_keeps_order_foreign_pages_and_independent_duplicate_rotations(
         assert PdfReader(source).pages[1].rotation == 0
 
 
+def test_export_rejects_stale_page_indices_without_replacing_output():
+    fmt = next(f for f in export_formats() if f.key == 'pdf')
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = _fixture(folder)
+        out = os.path.join(folder, 'existing.pdf')
+        Path(out).write_bytes(b'existing output')
+        try:
+            export_document(((source, 0, 0), (source, 99, 0)), out, fmt, null_progress())
+        except RuntimeError as exc:
+            assert 'Seitenzahl' in str(exc)
+        else:
+            raise AssertionError('export silently omitted the missing page')
+        assert Path(out).read_bytes() == b'existing output'
+
+
+def test_snapshot_clips_crop_box_to_media_box():
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = _fixture(folder)
+        cropped = os.path.join(folder, 'oversized_crop.pdf')
+        writer = PdfWriter(clone_from=source)
+        writer.pages[0].cropbox.lower_left = (-30, -40)
+        writer.pages[0].cropbox.upper_right = (200, 300)
+        writer.write(cropped)
+        writer.close()
+        out = os.path.join(folder, 'view.pdf')
+        _snapshot(((cropped, 0, 0),), out, null_progress())
+        page = PdfReader(out).pages[0]
+        assert tuple(page.mediabox) == (0, 0, 90, 120)
+
+
 def test_every_installed_image_encoder_and_multipage_tiff():
     with tempfile.TemporaryDirectory(dir=_TMP) as folder:
         source = _fixture(folder)

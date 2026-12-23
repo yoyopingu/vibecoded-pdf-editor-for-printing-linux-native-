@@ -19,7 +19,7 @@ from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
 from tools.i18n import tr
-from tools.pagebox import displayed_size, write_view_pages
+from tools.pagebox import _visible_box, displayed_size, write_view_pages
 
 
 @dataclass(frozen=True)
@@ -142,9 +142,18 @@ def _snapshot(sources, path, report, *, crop_to_visible=True):
             [(source, index) for source, index, _ in sources],
             [rotation for _, _, rotation in sources],
             check=report.check)
+        # The shared page writer can skip stale indices. An export must not
+        # silently publish a shorter document when a source changed meanwhile.
+        if len(pages) != len(sources):
+            raise RuntimeError(tr(
+                'Seitenzahl stimmt nicht: {p0} statt {p1} — die Datei wurde '
+                'nicht gespeichert.').format(p0=len(pages), p1=len(sources)))
         if crop_to_visible:
+            from pypdf.generic import RectangleObject
             for page in pages:
-                page.mediabox = page.cropbox
+                # CropBox can extend beyond MediaBox; only their intersection
+                # was visible in the viewer and should reach the converter.
+                page.mediabox = RectangleObject(_visible_box(page))
         writer.write(path)
     finally:
         writer.close()
