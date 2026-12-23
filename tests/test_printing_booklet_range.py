@@ -6,6 +6,11 @@ from tests.printing_support import _print_dialog
 def test_booklet_range_follows_selection_and_keeps_endpoints_ordered():
     tab, dlg = _print_dialog(8, 'booklet_range.pdf')
     try:
+        paper = dlg.paper_combo.findData("A4")
+        if paper < 0:
+            dlg.paper_combo.addItem("A4", "A4")
+            paper = dlg.paper_combo.findData("A4")
+        dlg.paper_combo.setCurrentIndex(paper)
         dlg._handling_bar.setCurrentIndex(3)
         assert _wait_for(lambda: len(dlg._preview._sizes) == 8)
         assert dlg._preview._nav_count() == 4

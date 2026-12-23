@@ -96,7 +96,11 @@ Imports only point downwards.
   Never read the original path alone and lose unsaved page-manager edits.
 - Do not guess a paper size. Unknown or "leave it to the printer" is `None` /
   empty, and the job sends no `media` option. Guessing A4 is how an SRA3 job
-  printed an A4 area.
+  printed an A4 area. Poster, N-Up and booklet are the exception that needs a
+  real sheet: they refuse to print until the operator selects a resolvable
+  stock (and clears "Papier dem Drucker überlassen"). Queue-only sizes keep
+  their measured dimensions as a `Custom.…` key; source-sized fallback is never
+  allowed for imposed output.
 - A page copied in the page manager is a second entry for the *same* source
   page. pypdf's `rotate()` adds to the `/Rotate` it finds, and a reader hands
   out the same page object for both entries, so the turn must go onto the
@@ -320,7 +324,10 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   document page numbers (or output sheet numbers for imposed layouts).
   Ghostscript and pdfium can leave the page bar busy while they work because
   they do not supply a within-page percentage. Queue acceptance completes
-  the popup; it cannot report physical printer progress.
+  the popup; it cannot report physical printer progress. Cancellation and
+  handoff are atomic: cancel before handoff prevents `lp` and destination
+  publication; after handoff the UI refuses to claim cancellation. An
+  unconfirmed `lp` handoff never retries automatically through Qt.
 
 `docs/print-dialog-concept.html` is the original arrangement (preview left,
 settings right, text tabs for Größe / Poster / Mehrere / Broschüre, no Page
@@ -339,7 +346,10 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   writes the vector job and `write_raster_pdf` writes it when Als Bitmap is
   on. Copies, duplex and the tray are disabled for that target. Fit, Shrink
   and the percentage are applied in the file. Automatic chooses sheet axes
-  for each displayed page.
+  for each displayed page. Imposed Poster keeps that per-source choice in a
+  PDF; imposed N-Up uses one canonical portrait geometry for the whole job.
+  Physical Automatic Poster uses canonical portrait stock and turns each
+  source to fit. Page reversal never chooses the stock geometry.
 - `handling.size_orientation` shares Size-mode geometry across preview,
   vector output and Qt raster output. Preserve CropBox and model rotation.
   Physical Automatic turns content to fit portrait stock axes. Automatic

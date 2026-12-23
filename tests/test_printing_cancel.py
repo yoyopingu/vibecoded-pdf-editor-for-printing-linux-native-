@@ -3,7 +3,7 @@ import os, threading
 from unittest import mock
 from PyQt6.QtCore import Qt, QEvent
 from PyQt6.QtGui import QKeyEvent
-from tests.support import _TMP, _app, _wait_for
+from tests.support import _TMP, _app, _wait_for, FX
 from tests.printing_support import _print_dialog
 from tools.i18n import tr
 
@@ -125,3 +125,114 @@ def test_the_popup_escape_cancels_like_the_button():
         assert calls == ["cancel"], "a key that is not Esc was swallowed"
     finally:
         popup.deleteLater()
+
+
+def test_handoff_and_cancellation_are_atomic():
+    from tools.jobs import Cancelled
+    from tools.printing.dialog import _JobReporter
+
+    class Job:
+        def __init__(self):
+            self.cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    job = Job()
+    reporter = _JobReporter(job, lambda _msg: None)
+    assert reporter.cancel()
+    assert job.cancelled
+    try:
+        reporter.begin_handoff()
+    except Cancelled:
+        pass
+    else:
+        raise AssertionError("handoff started after cancellation")
+
+    job = Job()
+    reporter = _JobReporter(job, lambda _msg: None)
+    reporter.begin_handoff()
+    assert reporter.handoff_started
+    assert not reporter.cancel()
+    assert not job.cancelled
+
+
+def test_cancel_before_handoff_preserves_destination_and_never_calls_lp():
+    from tools.jobs import Cancelled
+    from tools.printing import spool
+    from tools.viewer.model import PageModel
+
+    class Reporter:
+        cancelled = True
+
+        def __call__(self, _message):
+            pass
+
+        def check(self):
+            raise Cancelled()
+
+    reporter = Reporter()
+    dest = os.path.join(_TMP, "cancel_preserves_existing.pdf")
+    with open(dest, "wb") as handle:
+        handle.write(b"existing output")
+    try:
+        spool.build_print_pdf(FX["normal"], PageModel(1), [0], dest,
+                              report=reporter)
+    except Cancelled:
+        pass
+    else:
+        raise AssertionError("PDF publication ignored cancellation")
+    with open(dest, "rb") as handle:
+        assert handle.read() == b"existing output"
+
+    with mock.patch.object(spool, "_run_capturing") as run:
+        try:
+            spool.print_via_gs(FX["normal"], PageModel(1), [0], 1, "auto", True,
+                               False, "long", "queue", spool.FIT, "A4", 0,
+                               reporter)
+        except Cancelled:
+            pass
+        else:
+            raise AssertionError("lp path ignored cancellation")
+        run.assert_not_called()
+
+
+def test_unconfirmed_lp_handoff_never_retries_through_qt():
+    import shutil
+    import tools.printing.dialog as dialog_mod
+    from tools.printing.dialog import _JobReporter
+
+    tab, dlg = _print_dialog(1, "ambiguous_handoff.pdf")
+    failed = []
+    finished = []
+    try:
+        dlg.printer_combo.blockSignals(True)
+        dlg.printer_combo.clear()
+        dlg.printer_combo.addItem("office", "office")
+        dlg.printer_combo.blockSignals(False)
+        dlg._use_system_printer_defaults = False
+        dlg._queue_request = None
+        paper = dlg.paper_combo.findData("A4")
+        if paper < 0:
+            dlg.paper_combo.addItem("A4", "A4")
+            paper = dlg.paper_combo.findData("A4")
+        dlg.paper_combo.setCurrentIndex(paper)
+        assert _wait_for(lambda: dlg._preview.ready_for_print())
+        dlg._print_failed.connect(failed.append)
+        dlg._print_finished.connect(lambda *args: finished.append(args))
+
+        def lose_response(*args, **kwargs):
+            reporter = next(arg for arg in args if isinstance(arg, _JobReporter))
+            reporter.begin_handoff()
+            raise RuntimeError("response lost")
+
+        with mock.patch.object(dialog_mod, "print_via_gs", side_effect=lose_response), \
+                mock.patch.object(dialog_mod, "prerender_for_qt") as fallback, \
+                mock.patch.object(shutil, "which", return_value="/usr/bin/lp"):
+            dlg._do_print()
+            assert _wait_for(lambda: bool(failed), timeout=20)
+            fallback.assert_not_called()
+        assert not finished
+        assert "Druckerwarteschlange" in failed[0], failed[0]
+    finally:
+        dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()

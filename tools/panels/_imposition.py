@@ -24,7 +24,7 @@ def full_scale_problem(page_w, page_h, slot_w, slot_h, need_w, need_h):
     its own way, because a grid and a folded sheet arrive at it differently.
     """
     from tools.i18n import tr
-    from tools.panels._shared import MM_TO_PT
+    from tools.pagebox import MM_TO_PT
     import math
     if fits_at_full_scale(page_w, page_h, slot_w, slot_h):
         return None
@@ -67,7 +67,7 @@ def form_factory(src_doc):
     document are never reused for another.
     """
     from pikepdf import Array
-    from tools.panels._shared import _inherited_rotate, _visible_box
+    from tools.pagebox import _inherited_rotate, _visible_box
 
     forms = {}
 
@@ -163,3 +163,73 @@ def _flatten_annots(doc):
             pass          # older qpdf: better an un-flattened page than no output
     finally:
         unlink(src, dst)
+
+
+def _booklet_sides(n_pages):
+    """Saddle-stitch imposition order for `n_pages` source pages.
+
+    Returns one list per printed sheet side — [left, right] as 0-based source
+    page indexes, None for a blank — ordered front, back, front, back … so the
+    result prints duplex and folds into a booklet. Padded to a multiple of four
+    because a folded sheet always carries four pages."""
+    n = n_pages
+    while n % 4:
+        n += 1
+    sides = []
+    for k in range(1, n // 4 + 1):
+        sides.append([n - 2 * k + 1, 2 * k - 2])
+        sides.append([2 * k - 1, n - 2 * k])
+    return [[(i if i < n_pages else None) for i in side] for side in sides]
+
+
+def _largest_page(doc):
+    """The biggest displayed page, used by the sidebar booklet tool."""
+    from tools.pagebox import _visible_size
+    return max((_visible_size(p) for p in doc.pages),
+               key=lambda wh: wh[0] * wh[1], default=(595.28, 841.89))
+
+
+def _build_impose(src, out, sheets, sheet_w, sheet_h, fit, report, summary):
+    """Render saddle-stitch sheets with the shared Form-XObject engine."""
+    from pikepdf import Pdf, Page, Stream, Name
+    from tools.i18n import tr
+    src_doc = Pdf.open(src)
+    out_doc = None
+    try:
+        _flatten_annots(src_doc)
+        out_doc = Pdf.new()
+        form_for = form_factory(src_doc)
+        placed = 0
+        for sheet_i, slots in enumerate(sheets):
+            check = getattr(report, "check", None)
+            if check is not None:
+                check()
+            report(f"{tr('Blatt')} {sheet_i + 1} / {len(sheets)} …")
+            sheet = Page(out_doc.add_blank_page(page_size=(sheet_w, sheet_h)))
+            names = {}
+            for page_i, rect in slots:
+                check = getattr(report, "check", None)
+                if check is not None:
+                    check()
+                if page_i is None or page_i >= len(src_doc.pages):
+                    continue
+                fx, box, rot = form_for(page_i)
+                s, tx, ty = _slot_placement(
+                    box, rot, rect, fixed_scale=None if fit else 1.0)
+                if page_i not in names:
+                    names[page_i] = sheet.add_resource(fx, Name.XObject, prefix="Imp")
+                sheet.contents_add(Stream(out_doc,
+                    f"q {s:.6f} 0 0 {s:.6f} {tx:.6f} {ty:.6f} cm {names[page_i]} Do Q\n"
+                    .encode("latin-1")))
+                placed += 1
+            sheet.contents_coalesce()
+        report(tr("Schreibe Datei …"))
+        check = getattr(report, "check", None)
+        if check is not None:
+            check()
+        out_doc.save(out)
+        return out, summary(placed, len(sheets))
+    finally:
+        src_doc.close()
+        if out_doc is not None:
+            out_doc.close()

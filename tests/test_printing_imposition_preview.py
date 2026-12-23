@@ -79,7 +79,8 @@ def test_preview_matches_printed_sheets_for_all_imposition_modes():
         assert _wait_for(lambda: len(pv._sizes) == 8)
         paper = (200, 300)
         scenarios = [
-            ('nup', list(range(8)), {'count': 6, 'order': 'v', 'nup_rotate': True}),
+            ('nup', list(range(8)), {'count': 6, 'order': 'v', 'nup_rotate': True,
+                                     'border': True}),
             ('nup', list(reversed(range(8))), {'count': 6, 'order': 'vr', 'nup_rotate': False}),
             ('booklet', list(range(5)), {'side': 'both', 'booklet_rotate': True}),
             ('booklet', list(range(8)), {'side': 'back', 'bind': 'right',
@@ -97,7 +98,7 @@ def test_preview_matches_printed_sheets_for_all_imposition_modes():
             out = os.path.join(_TMP, 'imposition_' + mode + '.pdf')
             if mode == 'nup':
                 build_nup_pdf(subset, None, paper, opts['count'], opts['order'],
-                              False, opts['nup_rotate'], out)
+                              opts.get('border', False), opts['nup_rotate'], out)
             elif mode == 'booklet':
                 build_booklet_pdf(subset, None, paper, opts.get('bind', 'left'),
                                   opts.get('side', 'both'), opts.get('sheet_from', 1),
@@ -112,3 +113,66 @@ def test_preview_matches_printed_sheets_for_all_imposition_modes():
         pv.close()
         pv.deleteLater()
         _app.processEvents()
+
+
+def test_imposed_preview_never_guesses_geometry_while_metadata_is_pending():
+    from unittest import mock
+
+    class HeldJob:
+        def __init__(self):
+            self.cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    src = _source()
+    model = PageModel(8)
+    with mock.patch("tools.jobs.submit", side_effect=lambda *a, **k: HeldJob()):
+        pv = _PrintPreview(src, model)
+        try:
+            pv.update_settings(0, "A4", 0, 0, handling="nup",
+                               handling_opts={"count": 4})
+            assert pv._sheets() == []
+            assert not pv.ready_for_print()
+            assert "Seiteninformationen" in pv._info_lbl.text()
+
+            pv._geometry_pending = False
+            pv._geometry_errors[0] = "source is missing"
+            pv._layout_cache = None
+            pv._redraw()
+            assert "Seite 1" in pv._info_lbl.text()
+            assert "source is missing" in pv._info_lbl.text()
+            assert not pv.ready_for_print()
+        finally:
+            pv.close()
+            pv.deleteLater()
+            _app.processEvents()
+
+
+def test_poster_caption_reports_effective_clamped_overlap():
+    from unittest import mock
+
+    class HeldJob:
+        cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    src = _source()
+    model = PageModel(8)
+    with mock.patch("tools.jobs.submit", side_effect=lambda *a, **k: HeldJob()):
+        pv = _PrintPreview(src, model)
+        try:
+            pv.set_pages([0])
+            pv._sizes = {0: (100, 100)}
+            pv._geometry_pending = False
+            pv.update_settings(0, "Custom.10x10mm", 1, 0, handling="poster",
+                               handling_opts={"tile_pct": 100, "overlap_mm": 50})
+            pv._set_caption(True, False, 100, 100, 10, 10)
+            caption = pv._info_lbl.text()
+            assert "9 mm" in caption, caption
+            assert "50 mm" not in caption, caption
+        finally:
+            pv.close()
+            pv.deleteLater()
+            _app.processEvents()

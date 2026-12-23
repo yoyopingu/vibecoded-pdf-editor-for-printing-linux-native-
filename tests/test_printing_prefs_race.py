@@ -46,3 +46,40 @@ def test_the_queue_answer_does_not_overwrite_a_deliberate_choice():
         prefs.forget()
         dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
 
+
+def test_queue_answer_does_not_restore_over_handling_edits():
+    import tools.printing.dialog as dialog_mod
+    from tools.printing import prefs
+
+    queue = "PageSize/Media Size: *A4 Letter A3\n"
+    prefs.forget()
+    tab, dlg = _print_dialog(3, "race_handling.pdf")
+    try:
+        _spin(60, 0.0)
+        prefs.remember("office", {
+            "handling": "nup", "nup_count": 16, "nup_order": "h",
+            "tile_pct": 200, "paper": "A4",
+        })
+        with _stub_queue(queue):
+            dialog_mod._QUEUE_INFO_CACHE.clear()
+            dlg.printer_combo.blockSignals(True)
+            dlg.printer_combo.clear()
+            dlg.printer_combo.addItem("office", "office")
+            dlg.printer_combo.blockSignals(False)
+            dlg._on_printer_changed()
+
+            dlg._handling_bar.setCurrentIndex(1)
+            dlg.poster_pct.setValue(175)
+            dlg.nup_count.setCurrentIndex(dlg.nup_count.findData(4))
+            dlg.nup_order.setCurrentIndex(dlg.nup_order.findData("vr"))
+            assert dlg._settings_touched
+
+            _spin(40, 0.0)
+            assert dlg.handling == "poster"
+            assert dlg.poster_pct.value() == 175
+            assert dlg.nup_count.currentData() == 4
+            assert dlg.nup_order.currentData() == "vr"
+    finally:
+        prefs.forget()
+        dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
+

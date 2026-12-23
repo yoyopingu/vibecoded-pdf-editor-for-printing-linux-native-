@@ -13,6 +13,8 @@ import ast
 import builtins
 import pathlib
 import symtable
+import subprocess
+import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 TOOLS = REPO / "tools"
@@ -157,3 +159,35 @@ def test_no_module_imports_itself_in_a_circle():
         if mod not in state:
             visit(mod)
     assert not cycles, "import cycles:\n  " + "\n  ".join(sorted(set(cycles)))
+
+
+def test_print_imposition_builds_without_pyqt():
+    script = r'''
+import sys
+import tempfile
+class BlockQt:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "PyQt6" or fullname.startswith("PyQt6."):
+            raise ImportError("PyQt6 blocked for headless test")
+        return None
+sys.meta_path.insert(0, BlockQt())
+import os
+import pikepdf
+from tools.printing.handling import (
+    build_poster_pdf, build_nup_pdf, build_booklet_pdf)
+with tempfile.TemporaryDirectory() as folder:
+    src = os.path.join(folder, "src.pdf")
+    doc = pikepdf.new()
+    doc.add_blank_page(page_size=(200, 300))
+    doc.save(src)
+    doc.close()
+    build_poster_pdf(src, None, (200, 300), 100, 0, False, False,
+                     os.path.join(folder, "poster.pdf"))
+    build_nup_pdf(src, None, (200, 300), 4, "h", False, False,
+                  os.path.join(folder, "nup.pdf"))
+    build_booklet_pdf(src, None, (400, 300), "left", "both", 1, 0,
+                      False, os.path.join(folder, "booklet.pdf"))
+'''
+    result = subprocess.run([sys.executable, "-c", script], cwd=REPO,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr

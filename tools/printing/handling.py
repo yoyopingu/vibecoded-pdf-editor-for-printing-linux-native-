@@ -13,9 +13,23 @@ from dataclasses import dataclass
 import math
 import os
 
-from tools.panels._shared import MM_TO_PT
+from tools.pagebox import MM_TO_PT
 from tools.panels._imposition import (
     FIT_EPS_PT, form_factory, _flatten_annots, _slot_placement)
+
+
+class _NullProgress:
+    cancelled = False
+
+    def __call__(self, _message):
+        pass
+
+    def check(self):
+        pass
+
+
+def _reporter(progress):
+    return progress if progress is not None else _NullProgress()
 
 
 def poster_steps(paper_w, paper_h, overlap_mm):
@@ -48,6 +62,21 @@ def poster_grid(src_w, src_h, paper_w, paper_h, tile_pct, overlap_mm=0):
     return cols, rows, scale
 
 
+def cut_mark_geometry(paper_w, paper_h, length=10.0, inset=6.0):
+    """Inward tick geometry in top-left coordinates, shortened on tiny stock."""
+    paper_w = max(float(paper_w), 1e-6)
+    paper_h = max(float(paper_h), 1e-6)
+    inset = max(0.0, min(float(inset), paper_w / 4.0, paper_h / 4.0))
+    length_x = max(0.0, min(float(length), paper_w / 2.0 - inset))
+    length_y = max(0.0, min(float(length), paper_h / 2.0 - inset))
+    return (
+        (inset, inset, 1, 1, length_x, length_y),
+        (paper_w - inset, inset, -1, 1, length_x, length_y),
+        (inset, paper_h - inset, 1, -1, length_x, length_y),
+        (paper_w - inset, paper_h - inset, -1, -1, length_x, length_y),
+    )
+
+
 def _inward_cut_marks(paper_w, paper_h, length=10.0, inset=6.0):
     """L-shaped crop marks sitting on the tile, not outside it.
 
@@ -56,25 +85,49 @@ def _inward_cut_marks(paper_w, paper_h, length=10.0, inset=6.0):
     Acrobat draws the ticks on the tile so they survive the cut.
     """
     ops = ["q", "0 0 0 RG", "0.5 w"]
-    for cx, cy, dx, dy in (
-            (inset, inset, 1, 1),
-            (paper_w - inset, inset, -1, 1),
-            (inset, paper_h - inset, 1, -1),
-            (paper_w - inset, paper_h - inset, -1, -1)):
-        ops.append(f"{cx:.2f} {cy:.2f} m {cx + dx * length:.2f} {cy:.2f} l S")
-        ops.append(f"{cx:.2f} {cy:.2f} m {cx:.2f} {cy + dy * length:.2f} l S")
+    for x, y, dx, dy, lx, ly in cut_mark_geometry(
+            paper_w, paper_h, length=length, inset=inset):
+        pdf_y = paper_h - y
+        if lx:
+            ops.append(f"{x:.2f} {pdf_y:.2f} m {x + dx * lx:.2f} {pdf_y:.2f} l S")
+        if ly:
+            ops.append(f"{x:.2f} {pdf_y:.2f} m {x:.2f} {pdf_y - dy * ly:.2f} l S")
     ops.append("Q")
     return ("\n".join(ops)).encode("latin-1")
 
 
+def pdf_label_text(text):
+    """The single-line Helvetica label alphabet shared by preview and output."""
+    return str(text or "").encode("latin-1", "replace").decode("latin-1")
+
+
 def _pdf_literal(text):
-    s = str(text or "").encode("latin-1", "replace").decode("latin-1")
+    s = pdf_label_text(text)
     return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
 def _tile_id(row, col):
-    """A1 is top-left, then A2, B1 — Acrobat's poster labels."""
-    return f"{chr(65 + (row % 26))}{col + 1}"
+    """A1 is top-left, then A2, B1; rows continue Z, AA, AB without repeats."""
+    n = int(row) + 1
+    letters = ""
+    while n:
+        n, rem = divmod(n - 1, 26)
+        letters = chr(65 + rem) + letters
+    return f"{letters}{col + 1}"
+
+
+def poster_label_prefix(model, pos, pdf_path):
+    """Identify the displayed source page, including foreign page-manager pages."""
+    try:
+        uid = model.order[pos]
+        path, _orig = model.page_source(uid, pdf_path)
+    except Exception:
+        path = pdf_path
+    return f"{os.path.basename(path or pdf_path)}  p.{pos + 1}"
+
+
+def poster_tag(prefix, tile):
+    return pdf_label_text(f"{prefix}  {tile}")
 
 
 def _visual_size(box, rot):
@@ -86,53 +139,72 @@ def _visual_size(box, rot):
 
 
 def build_poster_pdf(src, pages, paper_pts, tile_pct, overlap_mm, cut_marks,
-                     labels, dest, label_name=""):
+                     labels, dest, label_name="", page_labels=None,
+                     page_paper_pts=None, progress=None):
     """One source page → N paper-sized tiles. Returns the number of tiles.
 
-    `pages` are 0-based indices into `src`. `paper_pts` is the oriented sheet
-    as (width, height); when it is None each page is tiled onto a sheet of
-    its own size (100 % then stays one tile). Comments & Forms must already
-    have been applied — this only places what it is given.
+    `pages` are 0-based indices into `src`. `paper_pts` is the required
+    oriented sheet as (width, height). Comments & Forms must already have
+    been applied — this only places what it is given.
     """
     from pikepdf import Pdf, Page, Stream, Name, Dictionary
+    from tools.printing.progress import page_update
 
+    report = _reporter(progress)
+    if not paper_pts:
+        raise ValueError("poster: a known paper size is required")
+    paper_w, paper_h = float(paper_pts[0]), float(paper_pts[1])
     src_doc = Pdf.open(src)
-    _flatten_annots(src_doc)
-    n_src = len(src_doc.pages)
-    if pages is None:
-        pages = list(range(n_src))
-    pages = [p for p in pages if isinstance(p, int) and 0 <= p < n_src]
-    if not pages:
-        src_doc.close()
-        raise RuntimeError("poster: no pages to tile")
-
-    overlap_mm = max(0.0, float(overlap_mm or 0.0))
-    want_marks = bool(cut_marks)
-    want_labels = bool(labels)
-    name = label_name or os.path.basename(src)
-    form_for = form_factory(src_doc)
-    out_doc = Pdf.new()
-    font = Dictionary(Type=Name.Font, Subtype=Name.Type1,
-                      BaseFont=Name.Helvetica)
-
-    tiled = 0
+    out_doc = None
     try:
-        for src_i in pages:
+        report.check()
+        _flatten_annots(src_doc)
+        n_src = len(src_doc.pages)
+        if pages is None:
+            pages = list(range(n_src))
+        pages = [p for p in pages if isinstance(p, int) and 0 <= p < n_src]
+        if not pages:
+            raise RuntimeError("poster: no pages to tile")
+
+        overlap_mm = max(0.0, float(overlap_mm or 0.0))
+        want_marks = bool(cut_marks)
+        want_labels = bool(labels)
+        name = label_name or os.path.basename(src)
+        form_for = form_factory(src_doc)
+        out_doc = Pdf.new()
+        font = Dictionary(Type=Name.Font, Subtype=Name.Type1,
+                          BaseFont=Name.Helvetica)
+
+        plan = []
+        for order_i, src_i in enumerate(pages):
+            report.check()
             fx, box, rot = form_for(src_i)
             vw, vh = _visual_size(box, rot)
-            if paper_pts:
-                paper_w, paper_h = float(paper_pts[0]), float(paper_pts[1])
+            pw, ph = paper_w, paper_h
+            if page_paper_pts is not None and order_i < len(page_paper_pts):
+                pw, ph = map(float, page_paper_pts[order_i])
+            cols, rows, scale = poster_grid(
+                vw, vh, pw, ph, tile_pct, overlap_mm)
+            step_w, step_h = poster_steps(pw, ph, overlap_mm)
+            if page_labels is not None and order_i < len(page_labels):
+                prefix = page_labels[order_i]
             else:
-                paper_w, paper_h = vw, vh
-            cols, rows, scale = poster_grid(vw, vh, paper_w, paper_h, tile_pct,
-                                            overlap_mm)
-            step_w, step_h = poster_steps(paper_w, paper_h, overlap_mm)
-            scaled_w, scaled_h = vw * scale, vh * scale
-            mark_ops = (_inward_cut_marks(paper_w, paper_h)
-                        if want_marks else None)
+                prefix = f"{name}  p.{src_i + 1}"
+            plan.append((fx, box, rot, vw, vh, cols, rows, scale,
+                         step_w, step_h, prefix, pw, ph))
 
+        total = sum(item[5] * item[6] for item in plan)
+        output_pages = range(total)
+        tiled = 0
+        for fx, box, rot, vw, vh, cols, rows, scale, step_w, step_h, prefix, pw, ph in plan:
+            paper_w, paper_h = pw, ph
+            scaled_w, scaled_h = vw * scale, vh * scale
+            mark_ops = _inward_cut_marks(paper_w, paper_h) if want_marks else None
             for row in range(rows):          # row 0 = top of the page
                 for col in range(cols):
+                    report.check()
+                    page_update(report, "layout", output_pages, tiled,
+                                "Druckbögen werden aufgebaut…", sheet=True)
                     sheet = Page(out_doc.add_blank_page(
                         page_size=(paper_w, paper_h)))
                     xobj = sheet.add_resource(fx, Name.XObject, prefix="Pst")
@@ -157,7 +229,7 @@ def build_poster_pdf(src, pages, paper_pts, tile_pct, overlap_mm, cut_marks,
                         sheet.contents_add(Stream(out_doc, mark_ops))
                     if want_labels:
                         fname = sheet.add_resource(font, Name.Font, prefix="Lbl")
-                        tag = f"{name}  {_tile_id(row, col)}"
+                        tag = poster_tag(prefix, _tile_id(row, col))
                         text = (
                             f"q BT {fname} 7 Tf 8 {paper_h - 14:.2f} Td "
                             f"({_pdf_literal(tag)}) Tj ET Q\n"
@@ -165,16 +237,21 @@ def build_poster_pdf(src, pages, paper_pts, tile_pct, overlap_mm, cut_marks,
                         sheet.contents_add(
                             Stream(out_doc, text.encode("latin-1")))
                     sheet.contents_coalesce()
+                    page_update(report, "layout", output_pages, tiled,
+                                "Druckbögen werden aufgebaut…", 1, sheet=True)
                     tiled += 1
 
+        report.check()
         out_doc.save(dest)
+        report.check()
+        return tiled
     finally:
         src_doc.close()
-        try:
-            out_doc.close()
-        except Exception:
-            pass
-    return tiled
+        if out_doc is not None:
+            try:
+                out_doc.close()
+            except Exception:
+                pass
 
 
 NUP_GRID = {2: (2, 1), 4: (2, 2), 6: (3, 2), 9: (3, 3), 16: (4, 4)}
@@ -226,15 +303,25 @@ def size_orientation(paper_pts, orient_idx, page_size, *, physical=False):
     return ((long, short) if landscape else (short, long)), False
 
 
-def sheet_size(paper_pts, orient_idx, sizes, mode):
+def sheet_size(paper_pts, orient_idx, sizes, mode, *, physical=False):
     """Sheet geometry shared by preview and imposition, in displayed points."""
-    first = sizes[0]
+    if not paper_pts or not sizes:
+        return None
+    if mode == "booklet":
+        return size_orientation(paper_pts, 2, sizes[0])[0]
+    if orient_idx == 0 and mode in ("poster", "nup"):
+        return tuple(sorted(paper_pts))
+    return size_orientation(paper_pts, orient_idx, sizes[0])[0]
+
+
+def poster_sheet_sizes(paper_pts, orient_idx, sizes, *, physical=False):
+    """One oriented stock size per source page for Poster preview and output."""
     if not paper_pts:
-        if mode == "booklet":
-            w, h = max(sizes, key=lambda wh: wh[0] * wh[1])
-            return w * 2, h
-        return first
-    return size_orientation(paper_pts, 2 if mode == "booklet" else orient_idx, first)[0]
+        return []
+    if orient_idx == 0 and not physical:
+        return [size_orientation(paper_pts, 0, size)[0] for size in sizes]
+    sheet = sheet_size(paper_pts, orient_idx, sizes, "poster", physical=physical)
+    return [sheet] * len(sizes)
 
 
 def rotation_to_fit(size, slot):
@@ -259,28 +346,35 @@ class PreviewSheet:
     tile: str = ""
 
 
-def preview_sheets(sizes, paper_pts, orient_idx, mode, opts):
+def preview_sheets(sizes, paper_pts, orient_idx, mode, opts, *, physical=False):
     """Compose source rasters with the same geometry/order as vector output.
 
     No imposed PDF is rasterised: only the source pages on the visible sheet
     are needed. Page indexes refer to the already ordered print selection.
     """
-    if not sizes:
+    if not sizes or not paper_pts:
         return []
-    sw, sh = sheet_size(paper_pts, orient_idx, sizes, mode)
     sheets = []
     if mode == "poster":
+        paper_sizes = poster_sheet_sizes(
+            paper_pts, orient_idx, sizes, physical=physical)
         for i, (w, h) in enumerate(sizes):
-            pw, ph = (sw, sh) if paper_pts else (w, h)
+            pw, ph = paper_sizes[i]
+            turn = bool(physical and orient_idx == 0
+                        and rotation_to_fit((w, h), (pw, ph)))
+            if turn:
+                w, h = h, w
             overlap = opts.get("overlap_mm", 0)
             cols, rows, scale = poster_grid(w, h, pw, ph, opts.get("tile_pct", 200),
                                             overlap)
             dx, dy = poster_steps(pw, ph, overlap)
             for r in range(rows):
                 for c in range(cols):
-                    slot = PreviewSlot(i, (-c * dx, -r * dy, w * scale, h * scale))
+                    slot = PreviewSlot(i, (-c * dx, -r * dy, w * scale, h * scale),
+                                       rotate=turn)
                     sheets.append(PreviewSheet((pw, ph), (slot,), _tile_id(r, c)))
         return sheets
+    sw, sh = sheet_size(paper_pts, orient_idx, sizes, mode, physical=physical)
     if mode == "nup":
         cols, rows = nup_grid(opts.get("count", 4))
         count = cols * rows
@@ -316,14 +410,16 @@ def preview_sheets(sizes, paper_pts, orient_idx, mode, opts):
     return sheets
 
 
-def _rotated_for_slots(src, slot, work):
+def _rotated_for_slots(src, slot, work, progress=None):
     """Keep rotation separate from fitting; both booklet and n-up always fit."""
     import tempfile
     from pikepdf import Pdf
     from tools.pagebox import displayed_size
+    report = _reporter(progress)
     with Pdf.open(src) as doc:
         changed = False
         for page in doc.pages:
+            report.check()
             if rotation_to_fit(displayed_size(page), slot):
                 page.rotate(90, relative=True)
                 changed = True
@@ -332,7 +428,9 @@ def _rotated_for_slots(src, slot, work):
         fd, rotated = tempfile.mkstemp(suffix="_print_rot.pdf")
         os.close(fd)
         work.append(rotated)
+        report.check()
         doc.save(rotated)
+        report.check()
         return rotated
 
 
@@ -369,70 +467,80 @@ def _nup_params(paper_w, paper_h, cols, rows):
 
 
 def build_nup_pdf(src, pages, paper_pts, count, order, border, auto_rotate,
-                  dest):
+                  dest, progress=None):
     """Several source pages per sheet. Returns the number of sheets.
 
-    Wraps `_build_nup` with the dialog's paper size, the concept's slot
-    order, an optional hairline around occupied slots, and auto-rotate so
-    a landscape page fills a portrait slot (and the other way around).
+    Wraps `_build_nup` with the dialog's required paper size, the concept's
+    slot order, an optional hairline around occupied slots, and auto-rotate
+    so a landscape page fills a portrait slot (and the other way around).
     Comments & Forms must already have been applied.
     """
     import tempfile
     from pikepdf import Pdf
     from tools.ghostscript import unlink
-    from tools.panels._shared import _visible_size
-    from tools.jobs import null_progress
     from tools.panels.nup import _build_nup
+    from tools.printing.progress import page_update
 
-    src_doc = Pdf.open(src)
-    n_src = len(src_doc.pages)
-    if pages is None:
-        pages = list(range(n_src))
-    pages = [p for p in pages if isinstance(p, int) and 0 <= p < n_src]
-    if not pages:
-        src_doc.close()
-        raise RuntimeError("n-up: no pages to impose")
-
-    # `_build_nup` indexes into `src`. Subset to `pages` so a range job
-    # does not pull in pages the operator did not pick.
+    report = _reporter(progress)
+    if not paper_pts:
+        raise ValueError("n-up: a known paper size is required")
+    paper_w, paper_h = float(paper_pts[0]), float(paper_pts[1])
     work = []
-    subset = src
-    if pages != list(range(n_src)):
-        fd, subset = tempfile.mkstemp(suffix="_nup_sub.pdf")
-        os.close(fd)
-        work.append(subset)
-        out = Pdf.new()
-        for p in pages:
-            out.pages.append(src_doc.pages[p])
-        out.save(subset)
-        out.close()
-        n_src = len(pages)
-    src_doc.close()
-
-    cols, rows = nup_grid(count)
-    count = cols * rows
-    if paper_pts:
-        paper_w, paper_h = float(paper_pts[0]), float(paper_pts[1])
-    else:
-        with Pdf.open(subset) as d:
-            w, h = _visible_size(d.pages[0])
-        paper_w, paper_h = w, h
-    params = _nup_params(paper_w, paper_h, cols, rows)
-    slot_w, slot_h = params[8], params[9]
-
-    rotated = subset
-    if auto_rotate and slot_w > 1 and slot_h > 1:
-        rotated = _rotated_for_slots(subset, (slot_w, slot_h), work)
-
-    src_pages = _nup_page_list(n_src, count, order)
+    src_doc = None
     try:
-        _build_nup(rotated, dest, src_pages, params, count,
-                   null_progress(), border=bool(border))
-    finally:
-        unlink(*work)
+        report.check()
+        src_doc = Pdf.open(src)
+        n_src = len(src_doc.pages)
+        if pages is None:
+            pages = list(range(n_src))
+        pages = [p for p in pages if isinstance(p, int) and 0 <= p < n_src]
+        if not pages:
+            raise RuntimeError("n-up: no pages to impose")
 
-    with Pdf.open(dest) as out:
-        return len(out.pages)
+        # `_build_nup` indexes into `src`. Subset to `pages` so a range job
+        # does not pull in pages the operator did not pick.
+        subset = src
+        if pages != list(range(n_src)):
+            fd, subset = tempfile.mkstemp(suffix="_nup_sub.pdf")
+            os.close(fd)
+            work.append(subset)
+            out = Pdf.new()
+            try:
+                for p in pages:
+                    report.check()
+                    out.pages.append(src_doc.pages[p])
+                out.save(subset)
+            finally:
+                out.close()
+            n_src = len(pages)
+        src_doc.close()
+        src_doc = None
+
+        cols, rows = nup_grid(count)
+        count = cols * rows
+        params = _nup_params(paper_w, paper_h, cols, rows)
+        slot_w, slot_h = params[8], params[9]
+
+        rotated = subset
+        if auto_rotate and slot_w > 1 and slot_h > 1:
+            rotated = _rotated_for_slots(subset, (slot_w, slot_h), work, report)
+
+        src_pages = _nup_page_list(n_src, count, order)
+        n_sheets = max(1, math.ceil(len(src_pages) / count))
+
+        def sheet_progress(index, total, completed):
+            page_update(report, "layout", range(total), index,
+                        "Druckbögen werden aufgebaut…", completed, sheet=True)
+
+        _build_nup(rotated, dest, src_pages, params, count,
+                   report, border=bool(border), sheet_progress=sheet_progress)
+        report.check()
+        with Pdf.open(dest) as out:
+            return len(out.pages)
+    finally:
+        if src_doc is not None:
+            src_doc.close()
+        unlink(*work)
 
 
 def booklet_faces(n_pages, bind="left", side="both", sheet_from=1, sheet_to=None):
@@ -443,7 +551,7 @@ def booklet_faces(n_pages, bind="left", side="both", sheet_from=1, sheet_to=None
     on that list. The order itself is `_booklet_sides` — the Broschüre
     tool's saddle-stitch, not a second copy of it.
     """
-    from tools.panels.impose import _booklet_sides
+    from tools.panels._imposition import _booklet_sides
     sides = _booklet_sides(n_pages)
     if (bind or "left") == "right":
         sides = [list(reversed(pair)) for pair in sides]
@@ -464,7 +572,7 @@ def booklet_faces(n_pages, bind="left", side="both", sheet_from=1, sheet_to=None
 
 
 def build_booklet_pdf(src, pages, paper_pts, bind, side, sheet_from, sheet_to,
-                      auto_rotate, dest):
+                      auto_rotate, dest, progress=None):
     """Saddle-stitch 2-up on a landscape sheet. Returns the number of faces.
 
     The order and the Form-XObject placement are the Broschüre tool's:
@@ -476,8 +584,11 @@ def build_booklet_pdf(src, pages, paper_pts, bind, side, sheet_from, sheet_to,
     import tempfile
     from pikepdf import Pdf
     from tools.ghostscript import unlink
-    from tools.panels.impose import _build_impose, _largest_page
+    from tools.panels._imposition import _build_impose
 
+    report = _reporter(progress)
+    if not paper_pts:
+        raise ValueError("booklet: a known paper size is required")
     src_doc = Pdf.open(src)
     n_src = len(src_doc.pages)
     if pages is None:
@@ -501,14 +612,10 @@ def build_booklet_pdf(src, pages, paper_pts, bind, side, sheet_from, sheet_to,
     src_doc.close()
     with Pdf.open(subset) as d:
         n_src = len(d.pages)
-        page_w, page_h = _largest_page(d)
 
-    if paper_pts:
-        sheet_w, sheet_h = float(paper_pts[0]), float(paper_pts[1])
-        if sheet_w < sheet_h:
-            sheet_w, sheet_h = sheet_h, sheet_w
-    else:
-        sheet_w, sheet_h = page_w * 2.0, page_h
+    sheet_w, sheet_h = map(float, paper_pts)
+    if sheet_w < sheet_h:
+        sheet_w, sheet_h = sheet_h, sheet_w
 
     faces = booklet_faces(n_src, bind=bind, side=side,
                           sheet_from=sheet_from, sheet_to=sheet_to)
@@ -517,10 +624,11 @@ def build_booklet_pdf(src, pages, paper_pts, bind, side, sheet_from, sheet_to,
     sheets = [list(zip(face, halves)) for face in faces]
     try:
         if auto_rotate:
-            subset = _rotated_for_slots(subset, (half_w, sheet_h), work)
+            subset = _rotated_for_slots(subset, (half_w, sheet_h), work, report)
+        report.check()
         _build_impose(subset, dest, sheets, sheet_w, sheet_h, True,
-                      lambda _msg: None,
-                      lambda placed, nsheets: "")
+                      report, lambda _placed, _nsheets: "")
+        report.check()
     finally:
         unlink(*work)
 

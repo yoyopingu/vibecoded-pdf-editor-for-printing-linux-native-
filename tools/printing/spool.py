@@ -24,7 +24,33 @@ from tools.printing.progress import page_update
 # prints in full, and the source document (1.7) prints as is.
 _GS_COMPAT = "1.7"
 
-def _run_capturing(cmd, timeout):
+
+def _check_progress(report):
+    if report is None:
+        return
+    check = getattr(report, "check", None)
+    if check is not None:
+        check()
+    elif getattr(report, "cancelled", False):
+        from tools.jobs import Cancelled
+        raise Cancelled()
+
+
+def _begin_handoff(report):
+    begin = getattr(report, "begin_handoff", None)
+    if begin is not None:
+        begin()
+    else:
+        _check_progress(report)
+
+
+def _run_reported(cmd, timeout, report):
+    if hasattr(report, "begin_handoff"):
+        return _run_capturing(cmd, timeout=timeout, progress=report)
+    return _run_capturing(cmd, timeout)
+
+
+def _run_capturing(cmd, timeout, progress=None):
     """subprocess.run with the shape every call to lp/lpstat/lpoptions/
     Ghostscript here wants: stdout and stderr captured as text, with whatever
     the child wrote in the system locale decoded leniently rather than
@@ -37,11 +63,30 @@ def _run_capturing(cmd, timeout):
     number when none was chosen for the caller doing the choosing.
     """
     import subprocess
-    return subprocess.run(cmd, capture_output=True, text=True,
-                          errors="replace", timeout=timeout)
+    import time
+    if progress is None or not hasattr(progress, "begin_handoff"):
+        return subprocess.run(cmd, capture_output=True, text=True,
+                              errors="replace", timeout=timeout)
+    _check_progress(progress)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, errors="replace")
+    deadline = None if timeout is None else time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                out, err = proc.communicate(timeout=0.2)
+                return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                _check_progress(progress)
+                if deadline is not None and time.monotonic() > deadline:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+    except BaseException:
+        proc.kill()
+        proc.communicate()
+        raise
 
 
-def _normalize_pdf(cmd, pages, page_progress):
+def _normalize_pdf(cmd, pages, page_progress, progress=None):
     """Read Ghostscript's page notices during the same pdfwrite invocation.
 
     A page notice marks its start. The next notice (or a successful exit)
@@ -50,7 +95,7 @@ def _normalize_pdf(cmd, pages, page_progress):
     pipes cannot be selected, and let communicate drain stderr as usual.
     """
     if page_progress is None:
-        return _run_capturing(cmd, timeout=240)
+        return _run_reported(cmd, 240, progress)
 
     import re
     import subprocess
@@ -58,6 +103,7 @@ def _normalize_pdf(cmd, pages, page_progress):
     import time
 
     cmd = [arg for arg in cmd if arg != "-dQUIET"]
+    _check_progress(progress)
     current = None
     stage = "Ghostscript: Seite wird normalisiert…"
     with tempfile.TemporaryDirectory() as folder:
@@ -70,6 +116,7 @@ def _normalize_pdf(cmd, pages, page_progress):
             pending = b""
             try:
                 while True:
+                    _check_progress(progress)
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise subprocess.TimeoutExpired(cmd, 240)
@@ -493,7 +540,8 @@ def recenter_on_paper(src_path, dest_path, paper_w_pt, paper_h_pt, factor=1.0):
     _place_on_sheet(src_path, dest_path, paper_w_pt, paper_h_pt, FIXED, factor * 100)
 
 
-def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None):
+def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None,
+                     progress=None):
     """Write a subset of pages (with rotations) to dest_path."""
     from pypdf import PdfReader, PdfWriter
     from tools.pagebox import add_turned_page
@@ -507,6 +555,7 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None):
     skipped = []
     try:
         for index, pos in enumerate(pages):
+            _check_progress(progress)
             stage = "Seite wird zusammengestellt…"
             page_update(page_progress, "collect", pages, index, stage)
             uid            = model.order[pos]
@@ -520,6 +569,7 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None):
                 page_update(page_progress, "collect", pages, index, stage, 1)
         if not writer.pages:
             raise RuntimeError(tr("Keine Seiten konnten gelesen werden (Datei beschädigt?)."))
+        _check_progress(progress)
         with open(dest_path, "wb") as f:
             writer.write(f)
     finally:
@@ -532,7 +582,8 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None):
 
 def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
                      paper_key, qt_dpi, hw_margin_mm, report, scale_pct=100,
-                     comments_forms=DOCUMENT, physical=False, *, page_progress=None):
+                     comments_forms=DOCUMENT, physical=False, *, page_progress=None,
+                     on_page=None):
     """Rasterise PDF pages via pypdfium2 in background.
 
     No QPrinter usage here — Qt objects must stay on the GUI thread.
@@ -566,10 +617,12 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
 
     rendered    = []
     skipped     = []
+    produced    = 0
     pdfium_doc  = None
     sub_tmp = prep_tmp = oriented_tmp = None
 
     try:
+        _check_progress(report)
         # Same file the Ghostscript path sends: subset, then form values
         # baked in and comments filtered. Rendering the original here
         # showed filled fields (pdfium draws them) while the GS job
@@ -577,10 +630,12 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
         import tempfile, os
         fd, sub_tmp = tempfile.mkstemp(suffix="_qt_sub.pdf"); os.close(fd)
         fd, prep_tmp = tempfile.mkstemp(suffix="_qt_prep.pdf"); os.close(fd)
-        subset_skipped = write_subset_pdf(pdf_path, model, pages, sub_tmp, page_progress=page_progress)
+        subset_skipped = write_subset_pdf(
+            pdf_path, model, pages, sub_tmp, page_progress=page_progress,
+            progress=report)
         kept = [p for p in pages if (p + 1) not in subset_skipped]
         skipped = list(subset_skipped)
-        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
+        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms, progress=report)
         render_src = prep_tmp
 
         if physical and orient_idx == 0:
@@ -588,13 +643,14 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
             os.close(fd)
             _scale_pages(render_src, oriented_tmp, 1.0,
                          orient_to=(pw_pt, ph_pt) if sheet else None,
-                         pages=kept, page_progress=page_progress)
+                         pages=kept, page_progress=page_progress, progress=report)
             render_src = oriented_tmp
 
         with _pdfium_lock:
             pdfium_doc = _open_pdf(render_src)
             n = len(pdfium_doc)
         for i in range(n):
+            _check_progress(report)
             orig_pos = kept[i] if i < len(kept) else i
             stage = "Seite wird gerendert…"
             if page_progress is None:
@@ -636,7 +692,8 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
                         try:
                             stage = "Seitenbild wird für die Ausgabe vorbereitet…"
                             page_update(page_progress, "render", kept, i, stage, 1, 2)
-                            pil = bm.to_pil().convert("RGB")
+                            pil = (bm.to_pil().convert("L") if color_mode == "mono"
+                                   else bm.to_pil().convert("RGB"))
                         finally:
                             bm.close()
                     finally:
@@ -649,10 +706,18 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
                     pil = pil.transpose(Image.Transpose.ROTATE_270)
                     page_orient = QPageLayout.Orientation.Portrait
                     target_w, target_h = target_h, target_w
-                rendered.append((pil, page_orient, target_w, target_h))
+                item = (pil, page_orient, target_w, target_h)
+                _check_progress(report)
+                if on_page is None:
+                    rendered.append(item)
+                else:
+                    on_page(item)
+                produced += 1
                 page_update(page_progress, "render", kept, i, stage, 2, 2)
 
             except Exception:
+                if getattr(report, "cancelled", False):
+                    raise
                 logging.exception("Qt render: page %d", orig_pos + 1)
                 skipped.append(orig_pos + 1)
     finally:
@@ -662,7 +727,7 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
                 except Exception: pass
         unlink(sub_tmp, prep_tmp, oriented_tmp)
 
-    if not rendered:
+    if not produced:
         raise RuntimeError(tr("Keine Seiten konnten gerendert werden."))
     return rendered, skipped
 
@@ -703,7 +768,8 @@ def _scaling_options(scale_idx):
 
 def _place_on_sheet(src_path, dest_path, paper_w_pt, paper_h_pt,
                     scale_idx, scale_pct, auto_orient=False, *,
-                    physical=False, margin_pt=0.0, pages=(), page_progress=None):
+                    physical=False, margin_pt=0.0, pages=(), page_progress=None,
+                    progress=None):
     """Put every page on a sheet of the given size.
 
     Fit scales up and down so the page fills the sheet. Shrink only scales
@@ -723,6 +789,7 @@ def _place_on_sheet(src_path, dest_path, paper_w_pt, paper_h_pt,
         # Fitted from the displayed size. The MediaBox is the sheet a crop
         # hid, and fitting that brought the hidden drawing back.
         for i, page in enumerate(pdf.pages):
+            _check_progress(progress)
             stage = "Seitenlayout wird angewendet…"
             page_update(page_progress, "layout", pages, i, stage)
             box = _visible_box(page)
@@ -759,6 +826,7 @@ def _place_on_sheet(src_path, dest_path, paper_w_pt, paper_h_pt,
                 sheet_w, sheet_h = sheet_h, sheet_w
             apply_visible_transform(page, pdf, placed, box, sheet_w, sheet_h)
             page_update(page_progress, "layout", pages, i, stage, 1)
+        _check_progress(progress)
         pdf.save(dest_path)
 
 
@@ -766,7 +834,8 @@ def _clockwise_turn(width):
     return (0.0, -1.0, 1.0, 0.0, 0.0, width)
 
 
-def _scale_pages(src_path, dest_path, factor, orient_to=None, *, pages=(), page_progress=None):
+def _scale_pages(src_path, dest_path, factor, orient_to=None, *, pages=(),
+                 page_progress=None, progress=None):
     """Bake displayed geometry, optionally turning pages to match known stock.
 
     Fitting remains separate: a rotated page keeps its physical dimensions so
@@ -780,6 +849,7 @@ def _scale_pages(src_path, dest_path, factor, orient_to=None, *, pages=(), page_
         if not pdf.pages:
             raise RuntimeError(tr("Re-centre: keine Seiten."))
         for i, page in enumerate(pdf.pages):
+            _check_progress(progress)
             stage = "Seitenlayout wird angewendet…"
             page_update(page_progress, "layout", pages, i, stage)
             box = _visible_box(page)
@@ -794,6 +864,7 @@ def _scale_pages(src_path, dest_path, factor, orient_to=None, *, pages=(), page_
             placed = _mat_mul(display, (factor, 0.0, 0.0, factor, 0.0, 0.0))
             apply_visible_transform(page, pdf, placed, box, dw * factor, dh * factor)
             page_update(page_progress, "layout", pages, i, stage, 1)
+        _check_progress(progress)
         pdf.save(dest_path)
 
 
@@ -818,12 +889,14 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
     os.close(sub_fd)
     prep_fd, prep_tmp = tempfile.mkstemp(suffix="_pdfprep.pdf")
     os.close(prep_fd)
-    norm_tmp = placed_tmp = None
+    norm_tmp = placed_tmp = staged_tmp = None
     try:
         report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
-        skipped = write_subset_pdf(pdf_path, model, pages, sub_tmp, page_progress=page_progress)
+        skipped = write_subset_pdf(
+            pdf_path, model, pages, sub_tmp, page_progress=page_progress,
+            progress=report)
         kept = [p for p in pages if p + 1 not in skipped]
-        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
+        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms, progress=report)
         src = prep_tmp
 
         gs_bin = ghostscript_binary()
@@ -848,7 +921,7 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
             else:
                 gs_cmd += ["-sColorConversionStrategy=LeaveColorUnchanged"]
             gs_cmd += [f"-sOutputFile={norm_tmp}", src]
-            r = _normalize_pdf(gs_cmd, kept, page_progress)
+            r = _normalize_pdf(gs_cmd, kept, page_progress, progress=report)
             if r.returncode == 0 and os.path.getsize(norm_tmp) > 100:
                 src = norm_tmp
             else:
@@ -862,22 +935,31 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
             os.close(placed_fd)
             _place_on_sheet(src, placed_tmp, *axes,
                             scale_idx, scale_pct, auto_orient=(orient_idx == 0),
-                            pages=kept, page_progress=page_progress)
+                            pages=kept, page_progress=page_progress, progress=report)
             src = placed_tmp
         elif scale_idx == FIXED and scale_pct and scale_pct != 100:
             placed_fd, placed_tmp = tempfile.mkstemp(suffix="_pdfpct.pdf")
             os.close(placed_fd)
             _scale_pages(src, placed_tmp, scale_pct / 100.0,
-                         pages=kept, page_progress=page_progress)
+                         pages=kept, page_progress=page_progress, progress=report)
             src = placed_tmp
 
-        shutil.copyfile(src, dest_path)
+        fd, staged_tmp = tempfile.mkstemp(
+            prefix=".copyshop-print-", suffix=".pdf",
+            dir=os.path.dirname(os.path.abspath(dest_path)))
+        os.close(fd)
+        shutil.copyfile(src, staged_tmp)
+        _check_progress(report)
+        _begin_handoff(report)
+        os.replace(staged_tmp, dest_path)
+        staged_tmp = None
         return skipped
     finally:
-        unlink(sub_tmp, prep_tmp, norm_tmp, placed_tmp)
+        unlink(sub_tmp, prep_tmp, norm_tmp, placed_tmp, staged_tmp)
 
 
-def write_raster_pdf(rendered, dest_path, dpi, *, pages=(), page_progress=None):
+def write_raster_pdf(rendered, dest_path, dpi, *, pages=(), page_progress=None,
+                     report=None):
     """Wrap already-rasterised print pages into a PDF of the right sheet size.
 
     "Als Bitmap" for Print to PDF. A raster may occupy only part of the
@@ -888,22 +970,50 @@ def write_raster_pdf(rendered, dest_path, dpi, *, pages=(), page_progress=None):
     """
     if not rendered:
         raise RuntimeError(tr("Keine Seiten konnten gerendert werden."))
+    import os
+    import tempfile
     from reportlab.pdfgen import canvas
     from reportlab.lib.utils import ImageReader
     points_per_pixel = 72.0 / float(dpi or 72)
-    pdf = canvas.Canvas(dest_path)
-    for i, (image, _orient, width, height) in enumerate(rendered):
-        stage = "Seite wird in die PDF-Datei geschrieben…"
-        page_update(page_progress, "output", pages, i, stage, steps=0)
-        pdf.setPageSize((width * points_per_pixel, height * points_per_pixel))
-        pdf.drawImage(ImageReader(image),
-                      (width - image.width) * points_per_pixel / 2,
-                      (height - image.height) * points_per_pixel / 2,
-                      width=image.width * points_per_pixel,
-                      height=image.height * points_per_pixel)
-        pdf.showPage()
-        page_update(page_progress, "output", pages, i, stage, 1)
-    pdf.save()
+    fd, staged = tempfile.mkstemp(
+        prefix=".copyshop-print-", suffix=".pdf",
+        dir=os.path.dirname(os.path.abspath(dest_path)))
+    os.close(fd)
+    published = False
+    try:
+        pdf = canvas.Canvas(staged)
+        written = 0
+        for i, (image, _orient, width, height) in enumerate(rendered):
+            _check_progress(report)
+            stage = "Seite wird in die PDF-Datei geschrieben…"
+            page_update(page_progress, "output", pages, i, stage, steps=0)
+            loaded = isinstance(image, (str, os.PathLike))
+            if loaded:
+                with Image.open(image) as src:
+                    image = src.copy()
+            try:
+                pdf.setPageSize((width * points_per_pixel, height * points_per_pixel))
+                pdf.drawImage(ImageReader(image),
+                              (width - image.width) * points_per_pixel / 2,
+                              (height - image.height) * points_per_pixel / 2,
+                              width=image.width * points_per_pixel,
+                              height=image.height * points_per_pixel)
+                pdf.showPage()
+                written += 1
+                page_update(page_progress, "output", pages, i, stage, 1)
+            finally:
+                if loaded:
+                    image.close()
+        if not written:
+            raise RuntimeError(tr("Keine Seiten konnten gerendert werden."))
+        pdf.save()
+        _check_progress(report)
+        _begin_handoff(report)
+        os.replace(staged, dest_path)
+        published = True
+    finally:
+        if not published:
+            unlink(staged)
 
 
 def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
@@ -944,10 +1054,13 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
     norm_tmp = None
     scaled_tmps = []
     try:
+        _check_progress(report)
         report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
-        skipped = write_subset_pdf(pdf_path, model, pages, sub_tmp, page_progress=page_progress)
-        kept = [p for p in pages if p + 1 not in skipped]
-        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms)
+        skipped = write_subset_pdf(
+            pdf_path, model, pages, sub_tmp, page_progress=page_progress,
+            progress=report)
+        kept = [p for p in pages if (p + 1) not in skipped]
+        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms, progress=report)
         print_src = prep_tmp
 
         fixed_sheet = sheet and (scale_idx == FIXED or orient_idx != 0)
@@ -959,7 +1072,7 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
             _place_on_sheet(print_src, placed_tmp, pw_pt, ph_pt,
                             scale_idx, scale_pct, auto_orient=(orient_idx == 0),
                             physical=True, margin_pt=margin_pt,
-                            pages=kept, page_progress=page_progress)
+                            pages=kept, page_progress=page_progress, progress=report)
             print_src = placed_tmp
         elif orient_idx == 0 or (scale_idx == FIXED and scale_pct != 100):
             fd, orientation_tmp = tempfile.mkstemp(suffix="_print_orientation.pdf")
@@ -968,7 +1081,7 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
             factor = scale_pct / 100.0 if scale_idx == FIXED and not sheet else 1.0
             _scale_pages(print_src, orientation_tmp, factor,
                          orient_to=oriented if orient_idx == 0 else None,
-                         pages=kept, page_progress=page_progress)
+                         pages=kept, page_progress=page_progress, progress=report)
             print_src = orientation_tmp
 
         gs_bin = ghostscript_binary()
@@ -1004,7 +1117,7 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
             gs_cmd += [f"-sOutputFile={norm_tmp}", print_src]
             # 240s: a whole-document colour re-conversion, not a query — the
             # slowest thing this file waits on.
-            r = _normalize_pdf(gs_cmd, kept, page_progress)
+            r = _normalize_pdf(gs_cmd, kept, page_progress, progress=report)
             if r.returncode == 0 and os.path.getsize(norm_tmp) > 100:
                 print_src = norm_tmp
             else:
@@ -1104,7 +1217,8 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
 
         # 60s: handing the finished file to the spooler, not doing the work —
         # `lp` returns as soon as CUPS has accepted the job.
-        result = _run_capturing(cmd, timeout=60)
+        _begin_handoff(report)
+        result = _run_reported(cmd, 60, report)
         if result.returncode != 0:
             raise RuntimeError(
                 result.stderr.strip() or result.stdout.strip()

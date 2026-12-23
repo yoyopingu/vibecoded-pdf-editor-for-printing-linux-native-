@@ -74,3 +74,48 @@ def test_the_qt_print_path_actually_runs():
     return "the Qt/bitmap path runs end to end and spools both pages"
 
 
+def test_bitmap_mono_uses_bounded_file_handoff_and_writes_gray_pdf():
+    from PIL import Image
+    from tools.printing.dialog import _stage_raster_item
+    from tools.printing.spool import prerender_for_qt, write_raster_pdf, FIXED
+    from tools.viewer.model import PageModel
+    from tools.ghostscript import unlink
+
+    src = os.path.join(_TMP, "bitmap_mono_stream.pdf")
+    c = canvas.Canvas(src, pagesize=A4)
+    for colour in ((1, 0, 0), (0, 0, 1)):
+        c.setFillColorRGB(*colour)
+        c.rect(0, 0, A4[0], A4[1], fill=1, stroke=0)
+        c.showPage()
+    c.save()
+
+    work = []
+    files = []
+    try:
+        rendered, skipped = prerender_for_qt(
+            src, PageModel(2), [0, 1], "mono", FIXED, 1, "A4", 72, 0,
+            null_progress(), on_page=lambda item: files.append(
+                _stage_raster_item(item, work)))
+        assert not skipped
+        assert rendered == [], "renderer retained the whole job instead of streaming"
+        assert len(files) == 2
+        for path, _orient, _w, _h in files:
+            assert isinstance(path, str)
+            with Image.open(path) as image:
+                assert image.mode == "L"
+
+        out = os.path.join(_TMP, "bitmap_mono_stream_out.pdf")
+        write_raster_pdf(files, out, 72, pages=[0, 1], report=null_progress())
+        with pdfium.PdfDocument(out) as doc:
+            page = doc[0]
+            try:
+                bitmap = page.render(scale=0.25)
+                image = bitmap.to_pil().convert("RGB")
+                bitmap.close()
+            finally:
+                page.close()
+        assert all(r == g == b for r, g, b in image.getdata())
+    finally:
+        unlink(*work)
+
+

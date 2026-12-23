@@ -19,7 +19,10 @@ millimetres are for the people reading them.
 
 import logging
 
-from PyQt6.QtCore import QSettings
+try:
+    from PyQt6.QtCore import QSettings
+except ImportError:
+    QSettings = None
 
 MM_TO_PT = 72.0 / 25.4
 
@@ -59,12 +62,15 @@ _HIDDEN_KEY = "paper/hidden"     # names of built-ins the shop does not run
 
 
 def _settings():
-    return QSettings(_ORG, _APP)
+    return QSettings(_ORG, _APP) if QSettings is not None else None
 
 
 def _read_list(key):
+    settings = _settings()
+    if settings is None:
+        return []
     try:
-        raw = _settings().value(key, [])
+        raw = settings.value(key, [])
     except Exception:
         logging.debug("could not read %s", key, exc_info=True)
         return []
@@ -76,8 +82,11 @@ def _read_list(key):
 
 
 def _write_list(key, values):
+    settings = _settings()
+    if settings is None:
+        return
     try:
-        _settings().setValue(key, list(values))
+        settings.setValue(key, list(values))
     except Exception:
         logging.debug("could not store %s", key, exc_info=True)
 

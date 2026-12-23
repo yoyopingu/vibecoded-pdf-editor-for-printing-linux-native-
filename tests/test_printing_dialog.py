@@ -6,7 +6,7 @@ from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
 from tools.jobs import null_progress
 from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _settle, _spin
+from tests.support import FX, _TMP, _app, _open, _page_labels, _settle, _spin, _wait_for
 from tests.printing_support import _print_dialog, _lp_options, _stub_queue
 
 
@@ -195,6 +195,8 @@ def test_enter_prints_instead_of_turning_the_preview_page():
         try:
             dlg.show(); dlg.activateWindow(); dlg.raise_(); _app.processEvents()
             assert dlg.isActiveWindow(), "fixture never got window focus"
+            assert _wait_for(lambda: dlg.print_btn.isEnabled()), \
+                "print did not become ready after page geometry loaded"
 
             # The arrows must no longer be able to answer for Enter.
             defaults = [b.text().strip() for b in dlg.findChildren(QPushButton)

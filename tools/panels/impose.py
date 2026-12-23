@@ -22,8 +22,8 @@ from tools.app_state import AppState
 from tools.i18n import tr
 from tools.jobs import submit
 from tools.panels._shared import PaperFormatSelector, _visible_size, PreviewPane, PreviewPageBar, MM_TO_PT
-from tools.panels._imposition import (_slot_placement, _flatten_annots,
-                                      form_factory, full_scale_problem)
+from tools.panels._imposition import (
+    full_scale_problem, _booklet_sides, _largest_page, _build_impose)
 from tools.render.caches import cached_screen_page
 from tools.render.document_cache import _stat_key
 from tools.render.placeholder import paint_page_number
@@ -316,23 +316,6 @@ class ImposePanel(BasePanel):
         self.open_result(out_path, "Ausgeschossen")
 
 
-def _booklet_sides(n_pages):
-    """Saddle-stitch imposition order for `n_pages` source pages.
-
-    Returns one list per printed sheet side — [left, right] as 0-based source
-    page indexes, None for a blank — ordered front, back, front, back … so the
-    result prints duplex and folds into a booklet. Padded to a multiple of four
-    because a folded sheet always carries four pages."""
-    n = n_pages
-    while n % 4:
-        n += 1
-    sides = []
-    for k in range(1, n // 4 + 1):
-        sides.append([n - 2 * k + 1, 2 * k - 2])     # front of sheet k
-        sides.append([2 * k - 1,     n - 2 * k])     # its back
-    return [[(i if i < n_pages else None) for i in side] for side in sides]
-
-
 def _booklet_page_sizes(sources):
     """Read only page-tree geometry, without parsing or rasterising content.
 
@@ -348,66 +331,3 @@ def _booklet_page_sizes(sources):
             w, h = _visible_size(docs[path].pages[page])
             sizes.append((h, w) if rotation % 180 else (w, h))
         return sizes
-
-
-def _largest_page(doc):
-    """The biggest page in the document *as displayed* (visible box, /Rotate
-    applied) — what "Wie Quellseite × 2" sizes the sheet from, and what has to
-    fit its half when normalising is off.
-
-    Deliberately the largest single page, not max(width) × max(height) over all
-    of them: a document mixing portrait and landscape A4 made those two maxima
-    841×841, so every sheet came out square.
-
-    The fixed paper sizes this used to also answer with are gone — those are
-    the sheet now, and the sheet is chosen with the same PaperFormatSelector
-    the other tools use, which offers the full paper list and a custom size."""
-    return max((_visible_size(p) for p in doc.pages),
-               key=lambda wh: wh[0] * wh[1], default=(595.28, 841.89))
-
-
-def _build_impose(src, out, sheets, sheet_w, sheet_h, fit, report, summary):
-    """Render an imposition on a worker thread (via BasePanel.run_async).
-
-    `sheets` is a list of sheets, each a list of (source_page_index_or_None,
-    slot_rect); `summary(placed, sheets)` builds the finished-message.
-    Uses the same Form-XObject engine as _build_nup instead of pypdf's
-    merge_transformed_page, which
-
-      * ignored /Rotate, so a page turned in the page manager was imposed
-        unturned,
-      * measured pages by their raw MediaBox, so a print PDF's bleed decided the
-        sheet size (an A4 booklet came out 432 × 303 mm instead of A3) and the
-        content sat off-centre,
-      * re-encoded every content stream on the GUI thread, freezing the window.
-    """
-    from pikepdf import Pdf, Page, Stream, Name
-    src_doc = Pdf.open(src)
-    _flatten_annots(src_doc)
-    out_doc = Pdf.new()
-
-    # See form_factory's docstring for what it pins down about the Form
-    # XObject it builds (visible box vs. TrimBox, our own rotation matrix).
-    _form_for = form_factory(src_doc)
-
-    placed = 0
-    for sheet_i, slots in enumerate(sheets):
-        report(f"{tr('Blatt')} {sheet_i + 1} / {len(sheets)} …")
-        sheet = Page(out_doc.add_blank_page(page_size=(sheet_w, sheet_h)))
-        names = {}
-        for page_i, rect in slots:
-            if page_i is None or page_i >= len(src_doc.pages):
-                continue          # a blank slot: leave the paper empty
-            fx, box, rot = _form_for(page_i)
-            s, tx, ty = _slot_placement(box, rot, rect,
-                                        fixed_scale=None if fit else 1.0)
-            if page_i not in names:
-                names[page_i] = sheet.add_resource(fx, Name.XObject, prefix="Imp")
-            sheet.contents_add(Stream(out_doc,
-                f"q {s:.6f} 0 0 {s:.6f} {tx:.6f} {ty:.6f} cm {names[page_i]} Do Q\n"
-                .encode("latin-1")))
-            placed += 1
-        sheet.contents_coalesce()
-    report(tr("Schreibe Datei …"))
-    out_doc.save(out)
-    return out, summary(placed, len(sheets))

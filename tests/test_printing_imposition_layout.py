@@ -1,6 +1,8 @@
 """Independent expectations for imposition ordering and geometry."""
 from tools.printing.handling import (
-    nup_order, poster_grid, preview_sheets, rotation_to_fit, sheet_size)
+    nup_order, poster_grid, preview_sheets, rotation_to_fit, sheet_size,
+    poster_sheet_sizes, _tile_id, cut_mark_geometry)
+from tools.pagebox import MM_TO_PT
 
 
 def test_vertical_six_up_fills_columns_in_the_requested_direction():
@@ -45,12 +47,16 @@ def test_poster_counts_real_source_sizes_and_every_selected_page():
                zip(layouts[1].slots[0].rect, (-200, 0, 274, 411)))
 
 
-def test_sheet_geometry_honours_orientation_without_inventing_media():
+def test_sheet_geometry_is_deterministic_and_never_invents_media():
     sizes = [(400, 200), (300, 600)]
-    assert sheet_size((200, 300), 0, sizes, 'nup') == (300, 200)
+    assert sheet_size((200, 300), 0, sizes, 'nup') == (200, 300)
+    assert sheet_size((200, 300), 0, list(reversed(sizes)), 'nup') == (200, 300)
+    assert sheet_size((200, 300), 0, sizes, 'nup', physical=True) == (200, 300)
     assert sheet_size((200, 300), 1, sizes, 'nup') == (200, 300)
-    assert sheet_size(None, 1, sizes, 'nup') == (400, 200)
-    assert sheet_size(None, 1, sizes, 'booklet') == (600, 600)
+    assert poster_sheet_sizes((200, 300), 0, sizes) == [(300, 200), (200, 300)]
+    assert sheet_size(None, 1, sizes, 'nup') is None
+    assert sheet_size(None, 1, sizes, 'booklet') is None
+    assert preview_sheets(sizes, None, 1, 'nup', {}) == []
 
 
 def test_poster_counts_actual_overlap_coverage_without_changing_scale():
@@ -62,3 +68,19 @@ def test_poster_counts_actual_overlap_coverage_without_changing_scale():
     # A fraction of a point beyond the sheet is real content, not rounding.
     assert poster_grid(100.5, 100, 100, 100, 100) == (2, 1, 1)
     assert poster_grid(100.001, 100, 100, 100, 100) == (1, 1, 1)
+
+
+def test_poster_ids_stay_unique_beyond_twenty_six_rows():
+    ids = [_tile_id(row, 0) for row in range(30)]
+    assert len(set(ids)) == len(ids)
+    assert ids[25:28] == ["Z1", "AA1", "AB1"]
+
+
+def test_tiny_stock_cut_marks_shorten_instead_of_crossing():
+    w = h = 10 * MM_TO_PT
+    marks = cut_mark_geometry(w, h)
+    left, right, bottom_left, bottom_right = marks
+    assert left[0] + left[4] <= right[0] - right[4] + 1e-6
+    assert left[1] + left[5] <= bottom_left[1] - bottom_left[5] + 1e-6
+    assert right[0] - right[4] >= left[0] + left[4] - 1e-6
+    assert bottom_right[1] - bottom_right[5] >= left[1] + left[5] - 1e-6

@@ -45,6 +45,17 @@ class PrintContentError(RuntimeError):
     """The selected print content could not be prepared for output."""
 
 
+def _check_progress(progress):
+    if progress is None:
+        return
+    check = getattr(progress, "check", None)
+    if check is not None:
+        check()
+    elif getattr(progress, "cancelled", False):
+        from tools.jobs import Cancelled
+        raise Cancelled()
+
+
 # PDF annotation flags, 1-based bits in /F. See ISO 32000 Table 165.
 _INVISIBLE = 1 << 0
 _HIDDEN    = 1 << 1
@@ -159,13 +170,14 @@ def _blank_page_content(pdf, page):
     page["/Contents"] = pdf.make_stream(b"")
 
 
-def _filter_print_content(src, dest, mode):
+def _filter_print_content(src, dest, mode, progress=None):
     """Bake the chosen non-widget annotations and leave forms for PDFium."""
     import pikepdf
     with pikepdf.open(src) as pdf:
         form_pages = []
         has_marks = False
         for page in pdf.pages:
+            _check_progress(progress)
             kept = [a for a in _iter_annots(page) if annotation_prints(a, mode)]
             widgets = [a for a in kept if _subtype(a) == _WIDGET]
             marks = [a for a in kept if _subtype(a) != _WIDGET]
@@ -198,11 +210,12 @@ def _filter_print_content(src, dest, mode):
         for page, widgets in form_pages:
             page["/Annots"] = widgets
         has_widgets = _ensure_form_for_print(pdf)
+        _check_progress(progress)
         pdf.save(dest)
     return has_widgets
 
 
-def _bake_appearances(src, dest, printing=True):
+def _bake_appearances(src, dest, printing=True, progress=None):
     """Flatten widgets into page content via pdfium.
 
     Requires a form environment, so `src` must already have an /AcroForm
@@ -220,6 +233,7 @@ def _bake_appearances(src, dest, printing=True):
             if not doc.formenv:
                 raise RuntimeError("no form environment")
             for i in range(len(doc)):
+                _check_progress(progress)
                 page = doc[i]
                 try:
                     page.flatten(flag)
@@ -227,8 +241,8 @@ def _bake_appearances(src, dest, printing=True):
                     try:
                         page.close()
                     except Exception:
-                        logging.debug("print content: page close failed",
-                                      exc_info=True)
+                        logging.debug("print content: page close failed", exc_info=True)
+            _check_progress(progress)
             doc.save(dest)
         finally:
             try:
@@ -238,7 +252,7 @@ def _bake_appearances(src, dest, printing=True):
                               exc_info=True)
 
 
-def prepare_print_pdf(src, dest, mode=DOCUMENT):
+def prepare_print_pdf(src, dest, mode=DOCUMENT, progress=None):
     """A copy of `src` that prints the way Acrobat would in `mode`.
 
     The chosen stamps and markups become page artwork before any placement.
@@ -250,20 +264,26 @@ def prepare_print_pdf(src, dest, mode=DOCUMENT):
     fd, filtered = tempfile.mkstemp(suffix="_print_filter.pdf")
     os.close(fd)
     try:
+        _check_progress(progress)
         try:
-            has_widgets = _filter_print_content(src, filtered, mode)
+            has_widgets = _filter_print_content(src, filtered, mode, progress)
         except PrintContentError:
             raise
         except Exception as exc:
+            if getattr(progress, "cancelled", False):
+                raise
             raise PrintContentError(tr(
                 "Der ausgewählte Seiteninhalt konnte nicht für den Druck "
                 "vorbereitet werden.")) from exc
         if has_widgets:
             try:
-                _bake_appearances(filtered, dest)
+                _bake_appearances(filtered, dest, progress=progress)
                 return dest
             except Exception:
+                if getattr(progress, "cancelled", False):
+                    raise
                 logging.exception("print content: could not bake form appearances")
+        _check_progress(progress)
         if filtered != dest:
             shutil.copyfile(filtered, dest)
         return dest
@@ -271,7 +291,7 @@ def prepare_print_pdf(src, dest, mode=DOCUMENT):
         unlink(filtered)
 
 
-def prepare_print_page(src, page_index, dest, mode=DOCUMENT):
+def prepare_print_page(src, page_index, dest, mode=DOCUMENT, progress=None):
     """prepare_print_pdf for a single page — the print preview's input."""
     import pikepdf
     fd, one = tempfile.mkstemp(suffix="_print_page.pdf")
@@ -283,6 +303,6 @@ def prepare_print_page(src, page_index, dest, mode=DOCUMENT):
             out = pikepdf.new()
             out.pages.append(pdf.pages[page_index])
             out.save(one)
-        return prepare_print_pdf(one, dest, mode)
+        return prepare_print_pdf(one, dest, mode, progress)
     finally:
         unlink(one)

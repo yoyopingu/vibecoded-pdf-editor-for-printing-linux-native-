@@ -14,13 +14,12 @@ from tools.viewer.navigation import DocumentNavigation, physical_dpi
 from tools.viewer.rulers import RulerBar, RulerCorner
 
 
-MM_TO_PT = 2.8346456693
-
 # The visible-page geometry lives in tools.pagebox so the print path and the
 # viewer can use it without importing a panel. These names stay here: every
 # tool already imports them from this module.
 from tools.pagebox import (  # noqa: E402
-    _display_matrix, _inherited_rotate, _mat_mul, _visible_box, _visible_size,
+    MM_TO_PT, _display_matrix, _inherited_rotate, _mat_mul, _visible_box,
+    _visible_size,
 )
 
 

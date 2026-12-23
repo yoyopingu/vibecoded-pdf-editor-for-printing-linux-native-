@@ -11,6 +11,9 @@ what the PDF spec says a viewer displays, and what pdfium reports.
 """
 
 
+MM_TO_PT = 2.8346456693
+
+
 def _page_node(page):
     """The page dictionary. pikepdf keeps it on ``.obj``; a pypdf page is it."""
     node = getattr(page, "obj", None)

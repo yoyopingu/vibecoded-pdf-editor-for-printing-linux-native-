@@ -39,6 +39,9 @@ from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 from PIL import Image
 
+if not hasattr(Image.Image, "get_flattened_data"):
+    Image.Image.get_flattened_data = Image.Image.getdata
+
 from tools.jobs import null_progress, cancel_owner
 from tools.app_state import AppState
 from tools.render.document_cache import PDFIUM_LOCK

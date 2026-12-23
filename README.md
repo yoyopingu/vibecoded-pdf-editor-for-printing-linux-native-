@@ -315,6 +315,10 @@ When paper is left to the printer, the app preserves the displayed page
 orientation and lets the printer handle the unknown stock. Choosing a paper
 size makes automatic rotation independent of printer-side rotation filters.
 Print to PDF continues to produce portrait or landscape sheets per source page.
+Poster keeps that per-source choice for imposed PDF output; N-Up uses one
+canonical portrait geometry per job, and physical Automatic Poster turns each
+source to fit portrait stock. Poster, N-Up and booklet require an explicitly
+resolvable paper size rather than guessing from the source pages.
 
 ### Prepare a print sheet
 

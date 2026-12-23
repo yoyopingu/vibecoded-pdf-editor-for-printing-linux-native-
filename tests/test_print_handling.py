@@ -474,3 +474,88 @@ def test_booklet_preview_shows_the_outer_spread():
     finally:
         dlg.close(); tab.deleteLater(); _app.processEvents()
     return "preview Broschüre caption and Bogen nav"
+
+
+def test_poster_labels_identify_each_source_page_and_share_text_sanitising():
+    from tools.printing.handling import build_poster_pdf, pdf_label_text
+    from tools.printing.spool import paper_size_pt
+
+    src = _poster_src("poster_unique_labels.pdf", n=2, mark="blob")
+    out = os.path.join(_TMP, "poster_unique_labels_out.pdf")
+    build_poster_pdf(src, None, paper_size_pt("A4"), 200, 0, False, True, out,
+                     page_labels=["first.pdf  p.1", "second.pdf  p.2"])
+    with PdfReader(out) as reader:
+        texts = [" ".join((page.extract_text() or "").split())
+                 for page in reader.pages]
+    assert "first.pdf p.1 A1" in texts[0], texts[0]
+    assert "second.pdf p.2 A1" in texts[4], texts[4]
+    assert texts[0] != texts[4]
+    assert pdf_label_text("müller-🖨.pdf") == "müller-?.pdf"
+
+
+def test_imposition_rejects_unknown_paper_instead_of_using_source_size():
+    from tools.printing.handling import (
+        build_poster_pdf, build_nup_pdf, build_booklet_pdf)
+
+    src = _poster_src("imposition_requires_paper.pdf")
+    calls = (
+        lambda dest: build_poster_pdf(src, None, None, 200, 0, False, False, dest),
+        lambda dest: build_nup_pdf(src, None, None, 4, "h", False, False, dest),
+        lambda dest: build_booklet_pdf(src, None, None, "left", "both", 1, 0,
+                                       False, dest),
+    )
+    for i, call in enumerate(calls):
+        try:
+            call(os.path.join(_TMP, f"imposition_no_paper_{i}.pdf"))
+        except ValueError as exc:
+            assert "known paper size" in str(exc)
+        else:
+            raise AssertionError("imposition accepted an unknown paper size")
+
+
+def test_imposition_reports_sheet_progress_and_stops_on_cancellation():
+    from tools.jobs import Cancelled
+    from tools.printing.handling import build_poster_pdf, build_nup_pdf
+    from tools.printing.progress import PageProgress
+    from tools.printing.spool import paper_size_pt
+
+    class Reporter:
+        def __init__(self, fail_after):
+            self.fail_after = fail_after
+            self.checks = 0
+            self.cancelled = False
+            self.events = []
+
+        def __call__(self, message):
+            self.events.append(message)
+
+        def check(self):
+            self.checks += 1
+            if self.checks > self.fail_after:
+                self.cancelled = True
+                raise Cancelled()
+
+    src = _poster_src("poster_cancel.pdf", n=2, mark="blob")
+    reporter = Reporter(5)
+    try:
+        build_poster_pdf(src, None, paper_size_pt("A4"), 200, 0,
+                         False, False, os.path.join(_TMP, "poster_cancel_out.pdf"),
+                         progress=reporter)
+    except Cancelled:
+        pass
+    else:
+        raise AssertionError("poster ignored cancellation")
+    assert any(isinstance(event, PageProgress) and event.sheet
+               for event in reporter.events)
+
+    src = _nup_marked("nup_cancel.pdf", n=8)
+    reporter = Reporter(4)
+    try:
+        build_nup_pdf(src, None, paper_size_pt("A4"), 4, "h", False, False,
+                      os.path.join(_TMP, "nup_cancel_out.pdf"), progress=reporter)
+    except Cancelled:
+        pass
+    else:
+        raise AssertionError("n-up ignored cancellation")
+    assert any(isinstance(event, PageProgress) and event.sheet
+               for event in reporter.events)
