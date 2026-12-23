@@ -122,6 +122,35 @@ def test_poster_overlap_keeps_the_bottom_right_source_corner():
         "overlap lost the bottom-right corner"
 
 
+def test_physical_poster_fit_keeps_all_four_source_edges():
+    from tools.printing.handling import build_poster_pdf
+    from tools.printing.spool import FIT, _place_on_sheet
+
+    src = os.path.join(_TMP, "poster_printable_edges.pdf")
+    c = canvas.Canvas(src, pagesize=(200, 300))
+    c.setFillColorRGB(0, 0, 0)
+    c.rect(0, 0, 200, 4, fill=1, stroke=0)
+    c.rect(0, 296, 200, 4, fill=1, stroke=0)
+    c.rect(0, 0, 4, 300, fill=1, stroke=0)
+    c.rect(196, 0, 4, 300, fill=1, stroke=0)
+    c.showPage()
+    c.save()
+    tiled = os.path.join(_TMP, "poster_printable_edges_tiled.pdf")
+    fitted = os.path.join(_TMP, "poster_printable_edges_fitted.pdf")
+    assert build_poster_pdf(src, None, (200, 300), 100, 0,
+                            False, False, tiled) == 1
+    _place_on_sheet(tiled, fitted, 200, 300, FIT, 100,
+                    physical=True, margin_pt=10)
+
+    assert _poster_dark(tiled, 0, (0, 100, 5, 100), scale=2) > 100
+    for band in ((0, 0, 5, 300), (195, 0, 5, 300),
+                 (0, 0, 200, 5), (0, 295, 200, 5)):
+        assert _poster_dark(fitted, 0, band, scale=2) == 0, band
+    for patch in ((80, 15, 40, 4), (80, 281, 40, 4),
+                  (10, 140, 4, 40), (186, 140, 4, 40)):
+        assert _poster_dark(fitted, 0, patch, scale=2) > 100, patch
+
+
 def test_poster_cut_marks_and_labels_land_on_the_tile():
     """Cut marks are strokes on the sheet (inward, so they survive the
     cut). Labels are the filename plus the A1-style tile id."""
@@ -151,24 +180,22 @@ def test_poster_cut_marks_and_labels_land_on_the_tile():
     return "cut marks at the corner; label job.pdf A1"
 
 
-def test_poster_print_path_tiles_then_spools_at_100_percent():
-    """_do_print must build the poster PDF and send it as Feste Größe at
-    100 %, so CUPS cannot fit a tile that is already the sheet. The
-    wiring is in the method body; creating a PrintDialog in the printing
-    module to prove it trips the heap fault."""
+def test_poster_print_path_fits_physical_tiles_and_keeps_pdf_fixed():
+    """Physical Poster gets one printable-area fit; PDF needs no hardware fit."""
     import inspect
     from tools.printing.dialog import PrintDialog
     src = inspect.getsource(PrintDialog._do_print)
     assert "build_poster_pdf" in src
     assert 'handling == "poster"' in src
-    assert "print_scale = 1" in src
+    assert 'handling == "poster" and not save_pdf' in src
+    assert "print_scale = (0 if" in src
     assert "print_pct = 100" in src
     assert "not as_bitmap" in src
     assert "build_nup_pdf" in src
     assert "build_booklet_pdf" in src
     assert 'handling in ("poster", "nup", "booklet")' in src
     assert "duplex_check.setChecked" not in src
-    return "poster jobs tile first, then spool at fixed 100 %"
+    return "physical poster tiles fit once; PDF and other imposed jobs stay fixed"
 
 
 def test_poster_preview_shows_a_tile_of_the_imposed_pdf():
@@ -188,6 +215,7 @@ def test_poster_preview_shows_a_tile_of_the_imposed_pdf():
             dlg.paper_combo.addItem("A4", "A4")
             idx = dlg.paper_combo.findData("A4")
         dlg.paper_combo.setCurrentIndex(idx)
+        dlg._set_orient_idx(1)
         dlg._handling_bar.setCurrentIndex(1)
         _spin(15)
         assert dlg.handling == "poster"
@@ -474,3 +502,88 @@ def test_booklet_preview_shows_the_outer_spread():
     finally:
         dlg.close(); tab.deleteLater(); _app.processEvents()
     return "preview Broschüre caption and Bogen nav"
+
+
+def test_poster_labels_identify_each_source_page_and_share_text_sanitising():
+    from tools.printing.handling import build_poster_pdf, pdf_label_text
+    from tools.printing.spool import paper_size_pt
+
+    src = _poster_src("poster_unique_labels.pdf", n=2, mark="blob")
+    out = os.path.join(_TMP, "poster_unique_labels_out.pdf")
+    build_poster_pdf(src, None, paper_size_pt("A4"), 200, 0, False, True, out,
+                     page_labels=["first.pdf  p.1", "second.pdf  p.2"])
+    with PdfReader(out) as reader:
+        texts = [" ".join((page.extract_text() or "").split())
+                 for page in reader.pages]
+    assert "first.pdf p.1 A1" in texts[0], texts[0]
+    assert "second.pdf p.2 A1" in texts[4], texts[4]
+    assert texts[0] != texts[4]
+    assert pdf_label_text("müller-🖨.pdf") == "müller-?.pdf"
+
+
+def test_imposition_rejects_unknown_paper_instead_of_using_source_size():
+    from tools.printing.handling import (
+        build_poster_pdf, build_nup_pdf, build_booklet_pdf)
+
+    src = _poster_src("imposition_requires_paper.pdf")
+    calls = (
+        lambda dest: build_poster_pdf(src, None, None, 200, 0, False, False, dest),
+        lambda dest: build_nup_pdf(src, None, None, 4, "h", False, False, dest),
+        lambda dest: build_booklet_pdf(src, None, None, "left", "both", 1, 0,
+                                       False, dest),
+    )
+    for i, call in enumerate(calls):
+        try:
+            call(os.path.join(_TMP, f"imposition_no_paper_{i}.pdf"))
+        except ValueError as exc:
+            assert "known paper size" in str(exc)
+        else:
+            raise AssertionError("imposition accepted an unknown paper size")
+
+
+def test_imposition_reports_sheet_progress_and_stops_on_cancellation():
+    from tools.jobs import Cancelled
+    from tools.printing.handling import build_poster_pdf, build_nup_pdf
+    from tools.printing.progress import PageProgress
+    from tools.printing.spool import paper_size_pt
+
+    class Reporter:
+        def __init__(self, fail_after):
+            self.fail_after = fail_after
+            self.checks = 0
+            self.cancelled = False
+            self.events = []
+
+        def __call__(self, message):
+            self.events.append(message)
+
+        def check(self):
+            self.checks += 1
+            if self.checks > self.fail_after:
+                self.cancelled = True
+                raise Cancelled()
+
+    src = _poster_src("poster_cancel.pdf", n=2, mark="blob")
+    reporter = Reporter(5)
+    try:
+        build_poster_pdf(src, None, paper_size_pt("A4"), 200, 0,
+                         False, False, os.path.join(_TMP, "poster_cancel_out.pdf"),
+                         progress=reporter)
+    except Cancelled:
+        pass
+    else:
+        raise AssertionError("poster ignored cancellation")
+    assert any(isinstance(event, PageProgress) and event.sheet
+               for event in reporter.events)
+
+    src = _nup_marked("nup_cancel.pdf", n=8)
+    reporter = Reporter(4)
+    try:
+        build_nup_pdf(src, None, paper_size_pt("A4"), 4, "h", False, False,
+                      os.path.join(_TMP, "nup_cancel_out.pdf"), progress=reporter)
+    except Cancelled:
+        pass
+    else:
+        raise AssertionError("n-up ignored cancellation")
+    assert any(isinstance(event, PageProgress) and event.sheet
+               for event in reporter.events)

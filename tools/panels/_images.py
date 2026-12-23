@@ -138,6 +138,10 @@ def to_cmyk(src, dst, icc_path, report=None):
         images = [o for o in pdf.objects
                   if isinstance(o, pikepdf.Stream) and _eligible(o)]
         transforms = {}
+        try:
+            black_point_compensation = ImageCms.Flags.BLACKPOINTCOMPENSATION
+        except AttributeError:
+            black_point_compensation = ImageCms.FLAGS["BLACKPOINTCOMPENSATION"]
         for n, obj in enumerate(images, 1):
             if report is not None:
                 report.check()
@@ -152,7 +156,7 @@ def to_cmyk(src, dst, icc_path, report=None):
                     transform = transforms[key] = ImageCms.buildTransform(
                         source, target, "RGB", "CMYK",
                         renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC,
-                        flags=ImageCms.Flags.BLACKPOINTCOMPENSATION)
+                        flags=black_point_compensation)
                 pil = pikepdf.PdfImage(obj).as_pil_image()
                 if pil.mode != "RGB":
                     pil = pil.convert("RGB")

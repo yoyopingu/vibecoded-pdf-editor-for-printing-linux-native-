@@ -10,7 +10,7 @@ import io
 import os
 import tempfile
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel
-from PyQt6.QtCore import Qt, pyqtSignal, QRectF, QTimer
+from PyQt6.QtCore import Qt, pyqtSignal, QRectF, QTimer, QLineF
 from PyQt6.QtGui import QPixmap, QColor, QPainter, QPen, QFont, QTransform
 from tools.i18n import tr
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
@@ -19,8 +19,10 @@ from tools.render.document_cache import open_document as _open_pdf
 from tools.ghostscript import unlink
 from tools.printing.content import DOCUMENT, prepare_print_page
 from tools.render.placeholder import paint_page_number, source_page_index
-from tools.printing.handling import preview_sheets, size_orientation
-from tools.pagebox import displayed_size
+from tools.printing.handling import (
+    preview_sheets, size_orientation, poster_steps, cut_mark_geometry,
+    poster_label_prefix, poster_tag)
+from tools.pagebox import displayed_size, MM_TO_PT
 
 
 class _PrintPreview(QWidget):
@@ -30,14 +32,21 @@ class _PrintPreview(QWidget):
     # auto-queued across threads; the previous QTimer.singleShot(0, …) was
     # created ON the render thread, which has no event loop, so it never fired
     # and the preview stayed blank forever.
-    _geometry_ready = pyqtSignal(int, object)
+    _geometry_ready = pyqtSignal(int, object, object)
     _sheet_render_ready = pyqtSignal(int, int, object)
+    _sheet_render_failed = pyqtSignal(int, int, str)
+    availability_changed = pyqtSignal(bool)
 
     def __init__(self, pdf_path, model, parent=None):
         super().__init__(parent)
         self._geometry_ready.connect(self._on_geometry_done)
         self._sheet_render_ready.connect(self._on_sheet_render_done)
+        self._sheet_render_failed.connect(self._on_sheet_render_failed)
         self._sizes = {}
+        self._geometry_pending = False
+        self._geometry_errors = {}
+        self._render_errors = {}
+        self._available = None
         self._images = {}
         self._layout_cache = None
         self._pdf_path  = pdf_path
@@ -134,6 +143,28 @@ class _PrintPreview(QWidget):
 
     # ── Public API called by PrintDialog ──────────────────────────────────────
 
+    def _paper_size(self):
+        from tools.printing.spool import paper_size_pt
+        return paper_size_pt(self._paper_key)
+
+    def ready_for_print(self):
+        """Whether every selected page has real, usable preview geometry."""
+        if self._geometry_pending:
+            return False
+        if self._handling != "size" and self._paper_size() is None:
+            return False
+        for pos in self._pages:
+            if pos not in self._sizes or pos in self._geometry_errors \
+                    or pos in self._render_errors:
+                return False
+        return True
+
+    def _update_availability(self):
+        ready = self.ready_for_print()
+        if ready != self._available:
+            self._available = ready
+            self.availability_changed.emit(ready)
+
     def update_settings(self, scale_idx, paper_key, orient_idx, margin_mm,
                         scale_pct=100, comments_forms=DOCUMENT,
                         handling="size", handling_opts=None, physical=False):
@@ -163,6 +194,7 @@ class _PrintPreview(QWidget):
             self._layout_cache = None
         if content_changed:
             self._images.clear()
+            self._render_errors.clear()
             # Comments & Forms changes what is *on* the page, so the bitmap
             # has to be made again. Paper and scale only change how that
             # bitmap is placed on the sheet.
@@ -172,6 +204,7 @@ class _PrintPreview(QWidget):
             if self._current >= n:
                 self._current = max(0, n - 1)
             self._render_page()
+        self._update_availability()
 
     def set_margin_mm(self, mm):
         self.update_settings(self._scale_idx, self._paper_key,
@@ -192,6 +225,7 @@ class _PrintPreview(QWidget):
         self._layout_cache = None
         self._current = 0
         self._render_page()
+        self._update_availability()
 
     def _prev_page(self):
         if self._current > 0:
@@ -222,14 +256,20 @@ class _PrintPreview(QWidget):
         e.accept()
 
     def _sheets(self):
-        from tools.printing.spool import paper_size_pt
         # Receiving a source bitmap must not rebuild every tile in a large
         # poster job. Only geometry, selection and layout settings change it.
         if self._layout_cache is None:
-            sizes = [self._sizes.get(pos, (595.0, 842.0)) for pos in self._pages]
-            self._layout_cache = preview_sheets(sizes, paper_size_pt(self._paper_key),
-                                               self._orient_idx, self._handling,
-                                               self._handling_opts)
+            if self._handling != "size" and self._paper_size() is None:
+                self._layout_cache = []
+            elif any(pos not in self._sizes or pos in self._geometry_errors
+                     for pos in self._pages):
+                self._layout_cache = []
+            else:
+                sizes = [self._sizes[pos] for pos in self._pages]
+                self._layout_cache = preview_sheets(
+                    sizes, self._paper_size(), self._orient_idx,
+                    self._handling, self._handling_opts,
+                    physical=self._physical)
         return self._layout_cache
 
     def _poster_tiles(self):
@@ -276,48 +316,84 @@ class _PrintPreview(QWidget):
         # in all slots was fast but misrepresented every multiple/booklet job.
         if self._render_job is not None:
             self._render_job.cancel()
+        self._geometry_pending = False
         self._render_token += 1
         token = self._render_token
         self._current = min(self._current, max(0, self._nav_count() - 1))
         self._update_nav_label()
+        self._update_availability()
         if not self._pages:
             self._pixmap = None
             self._redraw()
             return
+        if self._handling != "size" and self._paper_size() is None:
+            self._pixmap = None
+            self._redraw()
+            self._update_availability()
+            return
+
         sources = {}
         for pos in self._pages:
-            uid = self._model.order[pos]
-            path, orig = self._model.page_source(uid, self._pdf_path)
-            sources[pos] = (path, orig, self._model.get_rotation(uid))
-        import weakref
-        from tools.jobs import submit
-        self_ref = weakref.ref(self)
+            try:
+                uid = self._model.order[pos]
+                path, orig = self._model.page_source(uid, self._pdf_path)
+                sources[pos] = (path, orig, self._model.get_rotation(uid))
+            except Exception as exc:
+                self._geometry_errors[pos] = str(exc)
+                logging.exception("print preview: could not resolve page %s", pos + 1)
 
-        if any(pos not in self._sizes for pos in self._pages):
+        missing_geometry = [pos for pos in self._pages
+                            if pos not in self._sizes
+                            and pos not in self._geometry_errors]
+        if missing_geometry:
+            import weakref
+            from tools.jobs import submit
+            self_ref = weakref.ref(self)
+
             # Geometry does not require rasterisation. Read each file once on
             # the worker so tile counts and blank booklet faces are ready first.
             def geometry(job):
                 from pypdf import PdfReader
                 sizes = {}
+                errors = {}
                 readers = {}
                 try:
-                    for pos, (path, orig, rot) in sources.items():
+                    for pos in missing_geometry:
                         if job.cancelled:
                             return
-                        if path not in readers:
-                            readers[path] = PdfReader(path, strict=False)
-                        sizes[pos] = displayed_size(readers[path].pages[orig], rot)
+                        path, orig, rot = sources[pos]
+                        try:
+                            if path not in readers:
+                                readers[path] = PdfReader(path, strict=False)
+                            sizes[pos] = displayed_size(
+                                readers[path].pages[orig], rot)
+                        except Exception as exc:
+                            errors[pos] = str(exc)
+                            logging.exception(
+                                "print preview: geometry failed for page %s", pos + 1)
                     obj = self_ref()
                     if obj is not None and not job.cancelled:
-                        obj._geometry_ready.emit(token, sizes)
-                except Exception:
-                    logging.exception("print preview: geometry failed")
+                        obj._geometry_ready.emit(token, sizes, errors)
                 finally:
                     for reader in readers.values():
-                        reader.close()
-            self._render_job = submit(geometry, owner=self, name="print-preview-geometry")
+                        try:
+                            reader.close()
+                        except Exception:
+                            pass
+
+            self._geometry_pending = True
+            self._render_job = submit(
+                geometry, owner=self, name="print-preview-geometry")
             self._pixmap = None
             self._redraw()
+            self._update_availability()
+            return
+
+        if any(pos in self._geometry_errors or pos in self._render_errors
+               for pos in self._pages):
+            self._pixmap = None
+            self._redraw()
+            self._update_availability()
             return
 
         if self._handling == "size":
@@ -325,6 +401,10 @@ class _PrintPreview(QWidget):
             first = visible[0]
         else:
             sheets = self._sheets()
+            if not sheets:
+                self._pixmap = None
+                self._redraw()
+                return
             visible = list(dict.fromkeys(self._pages[slot.page]
                            for slot in sheets[self._current].slots))
             first = self._pages[0]
@@ -338,6 +418,13 @@ class _PrintPreview(QWidget):
         self._redraw()
         missing = [pos for pos in visible if pos not in self._images]
         comments_forms = self._comments_forms
+        if not missing:
+            self._update_availability()
+            return
+
+        import weakref
+        from tools.jobs import submit
+        self_ref = weakref.ref(self)
 
         def render(job):
             for pos in missing:
@@ -348,7 +435,8 @@ class _PrintPreview(QWidget):
                 try:
                     fd, prepared = tempfile.mkstemp(suffix="_preview.pdf")
                     os.close(fd)
-                    prepare_print_page(src_path, orig, prepared, comments_forms)
+                    prepare_print_page(src_path, orig, prepared, comments_forms,
+                                       progress=job)
                     if job.cancelled:
                         return
                     with _pdfium_lock:
@@ -371,28 +459,54 @@ class _PrintPreview(QWidget):
                     obj = self_ref()
                     if obj is not None and not job.cancelled:
                         obj._sheet_render_ready.emit(token, pos, buf.getvalue())
-                except Exception:
+                except Exception as exc:
                     logging.exception("print preview: source render failed")
+                    obj = self_ref()
+                    if obj is not None and not job.cancelled:
+                        obj._sheet_render_failed.emit(token, pos, str(exc))
                 finally:
                     unlink(prepared)
-        self._render_job = submit(render, owner=self, name="print-preview-render")
 
-    def _on_geometry_done(self, token, sizes):
+        self._render_job = submit(render, owner=self, name="print-preview-render")
+        self._update_availability()
+
+    def _on_geometry_done(self, token, sizes, errors):
         if token != self._render_token:
             return
+        self._geometry_pending = False
         self._sizes.update(sizes)
+        for pos in sizes:
+            self._geometry_errors.pop(pos, None)
+        self._geometry_errors.update(errors)
+        for pos in errors:
+            self._sizes.pop(pos, None)
+            self._images.pop(pos, None)
         self._layout_cache = None
         self._render_page()
+        self._update_availability()
 
     def _on_sheet_render_done(self, token, pos, data):
         if token != self._render_token:
             return
         pm = QPixmap()
         pm.loadFromData(data)
+        if pm.isNull():
+            self._on_sheet_render_failed(token, pos, tr("Bilddaten konnten nicht gelesen werden."))
+            return
         self._images[pos] = pm
+        self._render_errors.pop(pos, None)
         if self._handling == "size" and pos == self._pages[self._current]:
             self._pixmap = pm
         self._redraw()
+        self._update_availability()
+
+    def _on_sheet_render_failed(self, token, pos, message):
+        if token != self._render_token:
+            return
+        self._render_errors[pos] = message
+        self._images.pop(pos, None)
+        self._redraw()
+        self._update_availability()
 
     def _size_orientation(self):
         from tools.printing.spool import paper_size_pt
@@ -412,10 +526,52 @@ class _PrintPreview(QWidget):
         size, _ = self._size_orientation()
         return tuple(v * 25.4 / 72.0 for v in size) if size else None
 
+    def _show_message(self, text):
+        cw = self._canvas.width()
+        ch = self._canvas.height()
+        pm = QPixmap(cw, ch)
+        pm.fill(QColor(_TV['sidebar_bg']))
+        p = QPainter(pm)
+        try:
+            p.setPen(QColor(_TV['text']))
+            p.drawText(QRectF(12, 12, max(1, cw - 24), max(1, ch - 24)),
+                       Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                       text)
+        finally:
+            p.end()
+        self._canvas.setPixmap(pm)
+        self._info_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        self._info_lbl.setText(text)
+
     def _redraw(self):
         cw = self._canvas.width()
         ch = self._canvas.height()
         if cw < 20 or ch < 20:
+            return
+
+        if self._handling != "size" and self._paper_size() is None:
+            self._show_message(tr(
+                "Für diese Anordnung wird ein bekanntes Papierformat benötigt. "
+                "Bitte eine Papiergröße wählen."))
+            return
+        geometry_errors = [pos for pos in self._pages
+                           if pos in self._geometry_errors]
+        render_errors = [pos for pos in self._pages if pos in self._render_errors]
+        if geometry_errors or render_errors:
+            pos = (geometry_errors + render_errors)[0]
+            message = (self._geometry_errors.get(pos)
+                       or self._render_errors.get(pos) or "")
+            self._show_message(tr(
+                "Seite {page} kann nicht in der Vorschau dargestellt werden. "
+                "Der Druck ist bis zur Klärung gesperrt. {error}").format(
+                    page=pos + 1, error=message))
+            return
+        if self._geometry_pending or any(pos not in self._sizes
+                                        for pos in self._pages):
+            self._show_message(tr("Seiteninformationen werden geladen…"))
+            return
+        if self._handling != "size" and not self._sheets():
+            self._show_message(tr("Für die ausgewählte Anordnung gibt es keine Blätter."))
             return
 
         page_w_mm = self._page_w_pt * 25.4 / 72.0
@@ -515,7 +671,7 @@ class _PrintPreview(QWidget):
         content_rect = QRectF(cx, cy, cw_px, ch_px)
 
         if self._handling != "size":
-            self._draw_handling(p, QRectF(ox, oy, pw, ph))
+            self._draw_handling(p, QRectF(ox, oy, pw, ph), pr)
         else:
             # Draw page image into content_rect (clipped to printable_area if overflows)
             if pixmap and not pixmap.isNull():
@@ -549,14 +705,12 @@ class _PrintPreview(QWidget):
                 p.fillRect(content_rect, QColor(243, 245, 248))
                 paint_page_number(p, content_rect, self._placeholder_index)
 
-            # Margin indicator — dashed line showing the printable-area boundary.
-            # There is no printable area to bound without a sheet: the margin comes
-            # from the queue's hardware margin for a paper size, and no size was
-            # named.
-            if on_a_sheet and not full_bleed:
-                pen = QPen(QColor(180, 100, 100, 200), 1, Qt.PenStyle.DashLine)
-                p.setPen(pen)
-                p.drawRect(pr.toRect())
+        # Margin indicator — dashed line showing the printable-area boundary.
+        # Physical Poster tiles are fitted inside it before they are spooled.
+        if on_a_sheet and not full_bleed:
+            pen = QPen(QColor(180, 100, 100, 200), 1, Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.drawRect(pr.toRect())
 
         # Paper border, or — with no paper — the edge of the page itself, so
         # the pixmap does not float unbounded on the canvas.
@@ -582,8 +736,24 @@ class _PrintPreview(QWidget):
             info = tr("Poster · {pct} % · Kachel {a}/{b}").format(
                 pct=pct, a=self._current + 1, b=tiles)
             ov = opts.get("overlap_mm") or 0
-            if ov:
-                info += tr(" · Überlappung {ov} mm").format(ov=ov)
+            layouts = self._sheets()
+            if ov and layouts:
+                pw, ph = layouts[self._current].size
+                dx, dy = poster_steps(pw, ph, ov)
+                fit = 1.0
+                if self._physical and self._margin_mm >= 0.5:
+                    fit = min(
+                        max(1.0, paper_w_mm - 2 * self._margin_mm) / paper_w_mm,
+                        max(1.0, paper_h_mm - 2 * self._margin_mm) / paper_h_mm)
+                ox = (pw - dx) / MM_TO_PT * fit
+                oy = (ph - dy) / MM_TO_PT * fit
+                if abs(ox - oy) < 0.05:
+                    info += tr(" · Überlappung {ov} mm").format(
+                        ov=f"{ox:.2f}".rstrip("0").rstrip("."))
+                else:
+                    info += tr(" · Überlappung {ox} × {oy} mm").format(
+                        ox=f"{ox:.2f}".rstrip("0").rstrip("."),
+                        oy=f"{oy:.2f}".rstrip("0").rstrip("."))
         elif h == "nup":
             n = opts.get("count") or 4
             order = opts.get("order") or "h"
@@ -617,17 +787,29 @@ class _PrintPreview(QWidget):
                     f'{info}  ·  <span style="color:{_TV["acc"]};'
                     f'font-weight:700">{warn}</span>')
                 return
+        if h != "size" and self._physical and self._margin_mm >= 0.5:
+            info += tr(" · Druckbereich {margin:g} mm").format(
+                margin=self._margin_mm)
         self._info_lbl.setTextFormat(Qt.TextFormat.PlainText)
         self._info_lbl.setText(info)
 
-    def _draw_handling(self, p, sheet):
+    def _draw_handling(self, p, sheet, clip=None):
         layouts = self._sheets()
         if not layouts:
             return
         layout = layouts[self._current]
+        if self._handling == "poster" and self._physical and clip is not None:
+            fit = min(clip.width() / max(sheet.width(), 1e-6),
+                      clip.height() / max(sheet.height(), 1e-6))
+            fitted_w = sheet.width() * fit
+            fitted_h = sheet.height() * fit
+            sheet = QRectF(clip.x() + (clip.width() - fitted_w) / 2,
+                           clip.y() + (clip.height() - fitted_h) / 2,
+                           fitted_w, fitted_h)
+            clip = sheet
         scale = sheet.width() / layout.size[0]
         p.save()
-        p.setClipRect(sheet)
+        p.setClipRect(clip if clip is not None else sheet)
         for slot in layout.slots:
             x, y, w, h = slot.rect
             rect = QRectF(sheet.x() + x * scale, sheet.y() + y * scale,
@@ -644,27 +826,32 @@ class _PrintPreview(QWidget):
                 p.drawPixmap(rect, image, QRectF(image.rect()))
             if slot.border:
                 x, y, w, h = slot.border
-                p.setPen(QPen(QColor(197, 206, 216), 1))
+                pen = QPen(QColor(0, 0, 0), 0.4 * scale)
+                pen.setCosmetic(False)
+                p.setPen(pen)
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRect(QRectF(sheet.x() + x * scale, sheet.y() + y * scale,
                                  w * scale, h * scale))
         if self._handling == "poster":
             if self._handling_opts.get("cut_marks"):
-                # Same 6 pt inset and 10 pt inward ticks as the output PDF.
-                p.setPen(QPen(QColor(0, 0, 0), max(.5, .5 * scale)))
-                for x, y, dx, dy in ((6, 6, 10, 10),
-                        (layout.size[0] - 6, 6, -10, 10),
-                        (6, layout.size[1] - 6, 10, -10),
-                        (layout.size[0] - 6, layout.size[1] - 6, -10, -10)):
-                    x, y = sheet.x() + x * scale, sheet.y() + y * scale
-                    p.drawLine(int(x), int(y), int(x + dx * scale), int(y))
-                    p.drawLine(int(x), int(y), int(x), int(y + dy * scale))
-            if self._handling_opts.get("labels"):
+                pen = QPen(QColor(0, 0, 0), 0.5 * scale)
+                pen.setCosmetic(False)
+                p.setPen(pen)
+                for x, y, dx, dy, lx, ly in cut_mark_geometry(*layout.size):
+                    x0 = sheet.x() + x * scale
+                    y0 = sheet.y() + y * scale
+                    if lx:
+                        p.drawLine(QLineF(x0, y0, x0 + dx * lx * scale, y0))
+                    if ly:
+                        p.drawLine(QLineF(x0, y0, x0, y0 + dy * ly * scale))
+            if self._handling_opts.get("labels") and layout.slots:
                 p.setPen(QColor(0, 0, 0))
                 font = QFont()
                 font.setPixelSize(max(1, round(7 * scale)))
                 p.setFont(font)
-                tag = os.path.basename(self._pdf_path) + "  " + layout.tile
+                pos = self._pages[layout.slots[0].page]
+                prefix = poster_label_prefix(self._model, pos, self._pdf_path)
+                tag = poster_tag(prefix, layout.tile)
                 p.drawText(int(sheet.x() + 8 * scale),
                            int(sheet.y() + 14 * scale), tag)
         p.restore()

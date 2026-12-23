@@ -68,6 +68,35 @@ def test_nup_source_modes():
     assert sheets(3) == 2, "duplex cut-and-stack 5p 2x2 should be 2 sides"
 
 
+def test_nup_single_page_sequential_uses_one_slot():
+    assert _nup_sheet_pages(1, 4, 0, 0) == [0, None, None, None]
+    assert _nup_sheet_pages(1, 4, 1, 0) == [0, 0, 0, 0]
+    _open(FX["single"])
+    p = _nup_panel()
+    try:
+        p.cols.setValue(2); p.rows.setValue(2)
+        p.src_combo.setCurrentIndex(0)
+        out = os.path.join(_TMP, "single-sequential.pdf")
+        p.save_pdf = lambda *a, **k: out
+        p.open_result = lambda *a: None
+        _sync_async(p)
+        p._run_action()
+        with PdfReader(out) as reader:
+            assert len(reader.pages) == 1
+            assert reader.pages[0].extract_text().split() == ["ONLY"]
+        p._grid_image = lambda *a: None
+        shown = []
+        with patch("tools.panels.crop_resize.paint_page_number",
+                   side_effect=lambda _p, _r, page: shown.append(page + 1)):
+            p._render_preview(400, 400, 1.0)
+        assert shown == [1]
+        assert p._page_bar.property("page_total") == 1
+    finally:
+        p.close()
+        p.deleteLater()
+        _app.processEvents()
+
+
 def test_nup_switches_source_modes_on_a_long_document():
     """A mode change must affect both the visible slots and the exported PDF."""
     source = os.path.join(_TMP, "long-nup-source.pdf")

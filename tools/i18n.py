@@ -6,7 +6,10 @@ Usage:
     from tools.i18n import tr, get_language, load_language, set_language
     label = tr("Speichern")   # → "Save" in English mode
 """
-from PyQt6.QtCore import QSettings
+try:
+    from PyQt6.QtCore import QSettings
+except ImportError:
+    QSettings = None
 
 _CURRENT_LANG: str = "de"
 
@@ -14,6 +17,8 @@ _CURRENT_LANG: str = "de"
 def load_language() -> None:
     """Read persisted language from QSettings. Call once at startup."""
     global _CURRENT_LANG
+    if QSettings is None:
+        return
     lang = QSettings("CopyShop", "PDFSuite").value("locale/language", "de")
     _CURRENT_LANG = lang if lang in ("de", "en") else "de"
 
@@ -25,6 +30,8 @@ def get_language() -> str:
 def set_language(lang: str) -> None:
     """Save the next launch's language without mixing languages in this session."""
     lang = lang if lang in ("de", "en") else "de"
+    if QSettings is None:
+        return
     s = QSettings("CopyShop", "PDFSuite")
     s.setValue("locale/language", lang)
     s.sync()
@@ -466,6 +473,7 @@ _EN: dict[str, str] = {
     "Seitenrahmen": "Page border",
     "Automatisch drehen": "Auto-rotate",
     "Bogen": "Sheets",
+    "Seite(n)": "page(s)",
     "Bindung": "Binding",
     "Beide Seiten": "Both sides",
     "Nur Vorderseite": "Front side only",
@@ -478,6 +486,8 @@ _EN: dict[str, str] = {
     "Bogen {p0} / {p1}": "Sheet {p0} / {p1}",
     "Poster · {pct} % · Kachel {a}/{b}": "Poster · {pct} % · Tile {a}/{b}",
     " · Überlappung {ov} mm": " · Overlap {ov} mm",
+    " · Überlappung {ox} × {oy} mm": " · Overlap {ox} × {oy} mm",
+    " · Druckbereich {margin:g} mm": " · Printable area {margin:g} mm",
     "{n} Seiten / Bogen · {order}": "{n} pages / sheet · {order}",
     "Broschüre · Bindung {bind}": "Booklet · Binding {bind}",
     "Alle Seiten  (1 – {n})": "All pages  (1 – {n})",
@@ -578,6 +588,8 @@ _EN: dict[str, str] = {
     "PDF wird geschrieben…": "Writing the PDF…",
     "PDF gespeichert ({pages} Seite(n)): {path}":
         "PDF saved ({pages} page(s)): {path}",
+    "PDF gespeichert ({pages} Bogen): {path}":
+        "PDF saved ({pages} sheets): {path}",
     "Fertig — PDF gespeichert.": "Done — PDF saved.",
     "Dieser Drucker unterstützt kein Duplex-Drucken.":
         "This printer does not support duplex printing.",
@@ -611,6 +623,35 @@ _EN: dict[str, str] = {
     "Broschüre: {n} Bogen…": "Booklet: {n} sheet(s)…",
     "Druckauftrag wird vorbereitet…": "Preparing print job…",
     "Druckauftrag abgebrochen.": "Print job cancelled.",
+    "Poster, Mehrere und Broschüre benötigen ein bekanntes "
+    "Papierformat. Bitte eine Papiergröße wählen und »Papier dem "
+    "Drucker überlassen« deaktivieren.":
+        "Poster, Multiple and Booklet require a known paper size. "
+        "Choose a paper size and disable ‘Leave paper to the printer’.",
+    "Die Vorschau ist noch nicht bereit. Bitte warten, bis alle "
+    "Seiteninformationen geladen sind, oder den angezeigten Fehler "
+    "beheben.":
+        "The preview is not ready. Wait until all page information has "
+        "loaded, or fix the displayed error.",
+    "Der Druckauftrag wird bereits übergeben und kann nicht "
+    "mehr abgebrochen werden.":
+        "The print job is already being handed off and can no longer be cancelled.",
+    "Druckfehler: Die Übergabe an den Drucker "
+    "ist nicht bestätigt. Bitte die Druckerwarteschlange "
+    "prüfen, bevor der Auftrag erneut gesendet wird.\n":
+        "Print error: handoff to the printer is unconfirmed. "
+        "Check the print queue before sending the job again.\n",
+    "Für diese Anordnung wird ein bekanntes Papierformat benötigt. "
+    "Bitte eine Papiergröße wählen.":
+        "This layout requires a known paper size. Choose a paper size.",
+    "Seite {page} kann nicht in der Vorschau dargestellt werden. "
+    "Der Druck ist bis zur Klärung gesperrt. {error}":
+        "Page {page} cannot be shown in the preview. "
+        "Printing is blocked until this is resolved. {error}",
+    "Seiteninformationen werden geladen…": "Loading page information…",
+    "Für die ausgewählte Anordnung gibt es keine Blätter.":
+        "The selected layout has no sheets.",
+    "Bilddaten konnten nicht gelesen werden.": "Image data could not be read.",
     "Fortschritt der aktuellen Seite": "Current page progress",
     "Fortschritt des Druckauftrags": "Print job progress",
     "Druckauftrag: %p%": "Print job: %p%",
@@ -641,6 +682,13 @@ _EN: dict[str, str] = {
     "Re-centre: keine Seiten.": "Re-centre: no pages.",
     "Druckauftrag gesendet: {pages} Seite(n) × {copies} Kopie(n) = {total} Blatt.":
         "Print job sent: {pages} page(s) × {copies} copy/copies = {total} sheet(s).",
+    "Druckauftrag gesendet: {pages} {unit} × {copies} Kopie(n) "
+    "= {total} Blatt.":
+        "Print job sent: {pages} {unit} × {copies} copy/copies = {total} sheet(s).",
+    "Druckauftrag gesendet: {impressions} Druckseiten auf {total} "
+    "Blatt ({pages} {unit} × {copies} Kopie(n), beidseitig).":
+        "Print job sent: {impressions} printed sides on {total} physical "
+        "sheet(s) ({pages} {unit} × {copies} copy/copies, duplex).",
     "  (Übersprungen: S. {skipped})": "  (Skipped: p. {skipped})",
     "  (Nicht lesbar, nicht gedruckt: S. {dropped})":
         "  (Unreadable — not printed: p. {dropped})",

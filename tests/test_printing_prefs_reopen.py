@@ -72,6 +72,26 @@ def test_the_dialog_reopens_on_what_was_used_last():
             assert dlg2.booklet_bind.currentData() == "right", "forgot bind"
             assert dlg2.by_page_size_check.isChecked() is True
             assert dlg2._job_paper() == "", "by-page-size still sends no media"
+
+            dlg2.by_page_size_check.setChecked(False)
+            dlg2._set_orient_idx(2)
+            dlg2.paper_combo.setCurrentIndex(
+                dlg2.paper_combo.findData(dlg2.PAPER_CUSTOM))
+            dlg2.paper_w_mm.setValue(200)
+            dlg2.paper_h_mm.setValue(150)
+            prefs.remember("office", dlg2._current_settings())
+            dlg2._set_orient_idx(1)
+            dlg2.paper_w_mm.setValue(320)
+            dlg2.paper_h_mm.setValue(450)
+            dlg2.paper_combo.setCurrentIndex(dlg2.paper_combo.findData("A3"))
+            dlg2._restore_saved("office")
+            assert dlg2.paper_combo.currentData() == dlg2.PAPER_CUSTOM
+            assert (dlg2.paper_w_mm.value(), dlg2.paper_h_mm.value()) == (200, 150)
+            assert dlg2.selected_paper() == "Custom.200x150mm"
+            assert dlg2.orient_idx == 2
+            assert dlg2.paper_w_mm.isVisibleTo(dlg2)
+            assert dlg2.paper_h_mm.isVisibleTo(dlg2)
+
             assert dlg2.copies_spin.value() == 1, "copies are a job, not a habit"
             assert dlg2.reverse_check.isChecked() is False, "reverse is a job"
             assert prefs.last_printer() == "office"

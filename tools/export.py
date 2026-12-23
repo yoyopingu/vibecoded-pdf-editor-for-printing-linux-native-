@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from html import escape
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
@@ -181,6 +182,24 @@ def _images(src, targets, fmt, dpi, stage, report, count, quality, compression):
         images.close()
 
 
+def _svg_points(path):
+    tree = ElementTree.parse(path)
+    root = tree.getroot()
+    changed = False
+    for attribute in ("width", "height"):
+        value = root.get(attribute)
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        root.set(attribute, f"{number:g}pt")
+        changed = True
+    if changed:
+        ElementTree.register_namespace("", "http://www.w3.org/2000/svg")
+        ElementTree.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+        tree.write(path, encoding="utf-8", xml_declaration=True)
+
+
 def _convert(src, targets, fmt, dpi, stage, report, count, quality, compression):
     if fmt.backend == 'image':
         _images(src, targets, fmt, dpi, stage, report, count, quality, compression)
@@ -193,6 +212,8 @@ def _convert(src, targets, fmt, dpi, stage, report, count, quality, compression)
             if fmt.per_page:
                 command += ['-f', str(i + 1), '-l', str(i + 1)]
             _run(report, command + [src, target])
+            if fmt.key == 'svg':
+                _svg_points(target)
     elif fmt.backend == 'text':
         _run(report, [_program('pdftotext'), '-layout', '-enc', 'UTF-8', src, targets[0]])
     elif fmt.backend in ('html', 'xml'):
@@ -252,6 +273,7 @@ def _epub(src, target, stage, report):
             report(tr('Seite {i} / {total}…').format(i=i, total=len(reader.pages)))
             svg = os.path.join(stage, f'page-{i}.svg')
             _run(report, [program, '-svg', '-origpagesizes', '-f', str(i), '-l', str(i), src, svg])
+            _svg_points(svg)
             # The page as it is displayed: the CropBox clipped to the
             # MediaBox, and the file's own /Rotate — which may sit on a
             # /Pages node and is then not in page.rotation at all.

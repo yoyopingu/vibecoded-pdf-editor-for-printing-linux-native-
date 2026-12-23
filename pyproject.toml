@@ -19,8 +19,12 @@ dependencies = [
     "pypdf>=4.0",
     "pikepdf>=8.0",
     "pypdfium2>=4.0",
+<<<<<<< HEAD
     "PyMuPDF>=1.24.12,<2",
     "Pillow>=10.0",
+=======
+    "Pillow>=11.3",
+>>>>>>> experimantal_task
     "img2pdf>=0.5",
     "reportlab>=4.0",
     "pdf2image>=1.16",

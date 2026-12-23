@@ -332,7 +332,7 @@ def test_merging_keeps_what_makes_the_file_pdfx():
     if not gs_bin:
         return "SKIP (no ghostscript)"
     from tools.panels._icc import fallback_cmyk_icc
-    from tools.panels.pdfx import _pdfx_defs
+    from tools.panels.pdfx import _pdfx_defs, _safer_permit_flag
 
     icc = fallback_cmyk_icc()
     if not icc:
@@ -343,11 +343,13 @@ def test_merging_keeps_what_makes_the_file_pdfx():
         f.write(_pdfx_defs(icc, "FOGRA39", "Coated FOGRA39", "PDF/X-4"))
 
     def build(dest, first, last):
+        permit = _safer_permit_flag(icc)
         return [gs_bin, "-dPDFX=4", "-dBATCH", "-dNOPAUSE", "-dNOOUTERSAVE",
                 "-dQUIET", "-sDEVICE=pdfwrite", "-dPDFSETTINGS=/prepress",
                 "-sProcessColorModel=DeviceCMYK", "-sColorConversionStrategy=CMYK",
                 "-dEmbedAllFonts=true", "-dSubsetFonts=true",
                 "-dCompatibilityLevel=1.6", f"-sOutputFile={dest}",
+                *([permit] if permit else []),
                 *page_range_flags(first, last), defs, src]
 
     def state_of(path):

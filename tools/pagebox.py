@@ -38,6 +38,9 @@ def register_content_source(path, original, index):
         _content_sources[path] = (original, index, revision)
 
 
+MM_TO_PT = 2.8346456693
+
+
 def _page_node(page):
     """The page dictionary. pikepdf keeps it on ``.obj``; a pypdf page is it."""
     node = getattr(page, "obj", None)

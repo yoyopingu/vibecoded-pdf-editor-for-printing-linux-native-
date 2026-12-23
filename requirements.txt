@@ -12,8 +12,12 @@ PyQt6>=6.6          # the entire UI; QtCore, QtGui, QtWidgets, QtNetwork, QtPrin
 pypdf>=4.0          # page-level read/write: order, rotation, merge, split, save
 pikepdf>=8.0        # lower-level PDF surgery (linearise, layers, colour profiles)
 pypdfium2>=4.0      # page rasterising for the viewer, thumbnails and previews
+<<<<<<< HEAD
 PyMuPDF>=1.24.12,<2 # text extraction and replacement in an isolated process
 Pillow>=10.0        # image handling behind the renderers and converters
+=======
+Pillow>=11.3        # image handling behind the renderers and converters
+>>>>>>> experimantal_task
 img2pdf>=0.5        # image -> PDF without re-encoding
 reportlab>=4.0      # generated content: page numbers, cut marks, imposition
 pdf2image>=1.16     # PDF -> images for the OCR fallback (needs poppler)

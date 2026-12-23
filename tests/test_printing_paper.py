@@ -6,7 +6,7 @@ from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
 from tools.jobs import null_progress
 from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
+from tests.support import FX, _TMP, _app, _open, _page_labels, _spin, _wait_for
 from tests.printing_support import _print_dialog, _lp_options, _stub_queue
 
 
@@ -198,3 +198,71 @@ def test_a_printer_that_cannot_say_what_is_loaded_changes_nothing():
         f"a size was invented from an empty answer: {opts}"
     assert "media-source=tray-2" in opts, "the tray choice was lost too"
     return "unknown stays unknown, and the tray is still asked for"
+
+
+def test_queue_only_paper_size_keeps_its_measured_dimensions():
+    from PyQt6.QtPrintSupport import QPrinterInfo
+    from PyQt6.QtCore import QSizeF
+    from tools.printing.spool import paper_size_pt
+
+    class VendorPage:
+        def id(self):
+            return -1
+
+        def name(self):
+            return "VendorStock"
+
+        def size(self, _unit):
+            return QSizeF(182, 257)
+
+    class Info:
+        def isNull(self):
+            return False
+
+        def supportedPageSizes(self):
+            return [VendorPage()]
+
+    tab, dlg = _print_dialog(1, "vendor_paper.pdf")
+    real = QPrinterInfo.printerInfo
+    QPrinterInfo.printerInfo = staticmethod(lambda _name: Info())
+    try:
+        dlg.printer_combo.blockSignals(True)
+        dlg.printer_combo.clear()
+        dlg.printer_combo.addItem("office", "office")
+        dlg.printer_combo.blockSignals(False)
+        dlg._on_printer_changed()
+        key = "Custom.182x257mm"
+        assert dlg.paper_combo.findData(key) >= 0
+        assert paper_size_pt(key) is not None
+        w, h = paper_size_pt(key)
+        assert abs(w * 25.4 / 72 - 182) < 0.2
+        assert abs(h * 25.4 / 72 - 257) < 0.2
+    finally:
+        QPrinterInfo.printerInfo = real
+        dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
+
+
+def test_imposed_modes_require_explicit_resolvable_paper():
+    from tools.printing.dialog import PDF_PRINTER
+
+    tab, dlg = _print_dialog(1, "imposed_requires_paper_dialog.pdf")
+    try:
+        assert _wait_for(lambda: dlg.printer_combo.findData(PDF_PRINTER) >= 0)
+        dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData(PDF_PRINTER))
+        dlg._handling_bar.setCurrentIndex(1)
+        assert dlg.by_page_size_check.isVisibleTo(dlg), \
+            "the imposed-paper blocker must remain visible outside Size mode"
+        dlg._ask_print_pdf_path = lambda: (_ for _ in ()).throw(
+            AssertionError("save dialog opened without paper"))
+        dlg._do_print()
+        assert "Papierformat" in dlg.status_lbl.text()
+        assert dlg._print_job is None
+
+        paper = dlg.paper_combo.findData("A4")
+        dlg.paper_combo.setCurrentIndex(paper)
+        dlg.by_page_size_check.setChecked(True)
+        dlg._do_print()
+        assert "Papierformat" in dlg.status_lbl.text()
+        assert dlg._print_job is None
+    finally:
+        dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()

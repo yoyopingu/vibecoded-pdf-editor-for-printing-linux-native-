@@ -31,9 +31,9 @@ def _nup_sheet_pages(n_pages, n_slot, mode, sheet, cols=None):
     of a sequential sheet list, or cutting an uneven job scrambles its order.
     Double-sided mode pairs consecutive source pages on each physical piece;
     its back slots mirror each row for long-edge duplex on portrait stock.
-    The older modes retain their single-page repeat convenience.
+    Repeat mode fills every slot; sequential mode leaves unused slots blank.
     """
-    if mode == 1 or (n_pages == 1 and mode == 0):
+    if mode == 1:
         return [sheet] * n_slot
     sheets = _nup_sheet_count(n_pages, n_slot, mode)
     if mode == 3:
@@ -282,7 +282,8 @@ def write_nup(src, out, pages, representative, settings, report):
 
 
 def _build_nup(src, out, src_pages, params, n_slot, report, crop_marks=False,
-               fixed_scale=None, border=False, layout=None, sources=None):
+               fixed_scale=None, border=False, layout=None, sources=None,
+               sheet_progress=None):
     """Build the N-Up PDF on a worker thread (via BasePanel.run_async).
 
     Each source page becomes a Form XObject that is scaled to fit its slot,
@@ -296,7 +297,8 @@ def _build_nup(src, out, src_pages, params, n_slot, report, crop_marks=False,
     boundary."""
     with pikepdf.open(src) as src_doc, pikepdf.new() as out_doc:
         summary = _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
-                                    crop_marks, fixed_scale, border, layout, sources)
+                                    crop_marks, fixed_scale, border, layout, sources,
+                                    sheet_progress)
         report(tr("Schreibe Datei …"))
         report.check()
         out_doc.save(out)
@@ -304,7 +306,8 @@ def _build_nup(src, out, src_pages, params, n_slot, report, crop_marks=False,
 
 
 def _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
-                      crop_marks, fixed_scale, border, layout, sources):
+                      crop_marks, fixed_scale, border, layout, sources,
+                      sheet_progress=None):
     (out_w, out_h, mt, mb, ml, mr, gh, gv, slot_w, slot_h, cols, rows) = params
     report.check()
     _flatten_annots(src_doc)
@@ -321,6 +324,8 @@ def _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
     for sheet_i in range(n_sheets):
         report.check()
         report(f"{tr('Blatt')} {sheet_i+1} / {n_sheets} …")
+        if sheet_progress is not None:
+            sheet_progress(sheet_i, n_sheets, 0)
         sheet = out_doc.add_blank_page(page_size=(out_w, out_h))
         if layout is not None:
             sheet.obj["/CropBox"] = sheet.mediabox
@@ -370,5 +375,7 @@ def _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
         if marks:
             sheet.contents_add(out_doc.make_stream(_crop_mark_stream(marks)))
         sheet.contents_coalesce()
+        if sheet_progress is not None:
+            sheet_progress(sheet_i, n_sheets, 1)
     return tr('Fertig. {p0} Seiten auf {p1} Blatt ({p2}×{p3}).').format(
         p0=placed, p1=n_sheets, p2=cols, p3=rows)

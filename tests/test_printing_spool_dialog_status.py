@@ -50,3 +50,29 @@ def test_finish_names_pages_an_imposed_job_could_not_read():
     finally:
         dlg.close(); tab.deleteLater(); _app.processEvents()
 
+
+def test_finish_distinguishes_imposed_sides_from_physical_duplex_sheets():
+    tab, dlg = _print_dialog()
+    try:
+        dlg._progress = None
+        dlg._after_print_close = lambda: None
+        dlg._is_pdf_printer = lambda: False
+        dlg.handling = "nup"
+        dlg.duplex_check.setChecked(True)
+        dlg._finish(list(range(4)), 2, [])
+        text = dlg.status_lbl.text()
+        assert "8" in text, text
+        assert "4" in text, text
+        assert "Bogen" in text and "beidseitig" in text, text
+
+        dlg._collate_grouped.setChecked(True)
+        dlg._finish(list(range(3)), 2, [])
+        text = dlg.status_lbl.text()
+        assert "6" in text and "auf 3 Blatt" in text, text
+
+        dlg._finish(list(range(4)), 3, [])
+        text = dlg.status_lbl.text()
+        assert "12" in text and "auf 8 Blatt" in text, text
+    finally:
+        dlg.close(); tab.deleteLater(); _app.processEvents()
+

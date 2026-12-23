@@ -73,6 +73,22 @@ def test_the_preview_draws_no_sheet_when_no_paper_was_chosen():
     return "no sheet, no bleed marks; a chosen sheet still shows them"
 
 
+def test_imposed_preview_shows_the_physical_printable_area():
+    from tools.printing.preview import _PrintPreview
+    tab = _print_tab(2, "imposed_margin_preview.pdf")
+    pv = _PrintPreview(tab.pdf_path, tab.model, None)
+    pv.resize(300, 420)
+    try:
+        pv.update_settings(0, "A4", 1, 3.0, 100, handling="nup",
+                           handling_opts={"count": 4}, physical=True)
+        _spin(60, 0.0)
+        assert len(pv._sizes) == 2
+        assert _dashes(pv._canvas.pixmap()) > 0
+        assert "Druckbereich" in pv._info_lbl.text()
+    finally:
+        pv.deleteLater(); tab.deleteLater(); _app.processEvents()
+
+
 def test_the_preview_uses_the_size_that_was_actually_chosen():
     """It kept its own nine-entry copy of the paper table, with the same A4
     answer for anything missing from it — so choosing SRA3 previewed an A4
