@@ -34,13 +34,16 @@ from collections import OrderedDict
 from tools.render.document_cache import _stat_key
 
 
-_REVISION_CACHE: "dict" = {}
+_REVISION_CACHE: OrderedDict = OrderedDict()
 _REVISION_TTL = 0.1  # seconds
+_REVISION_LIMIT = 1024
+_REVISION_LOCK = threading.Lock()
 
 
 def invalidate_revision(path):
     """Force re-stat of `path` on next revision check."""
-    _REVISION_CACHE.pop(path, None)
+    with _REVISION_LOCK:
+        _REVISION_CACHE.pop(path, None)
 
 
 def _image_bytes(image):
@@ -62,15 +65,22 @@ def _revision(path):
 
     Cached with a short TTL to avoid repeated stat() calls during rapid access.
     """
-    now = time.monotonic()
-    cached = _REVISION_CACHE.get(path)
-    if cached is not None:
-        rev, ts = cached
-        if now - ts < _REVISION_TTL:
-            return rev
-    rev = _stat_key(path)
-    _REVISION_CACHE[path] = (rev, now)
-    return rev
+    # Serialize invalidation with stat and insertion, so an in-flight stat
+    # cannot repopulate the cache with an old revision after a save.
+    with _REVISION_LOCK:
+        now = time.monotonic()
+        cached = _REVISION_CACHE.get(path)
+        if cached is not None:
+            rev, ts = cached
+            if now - ts < _REVISION_TTL:
+                _REVISION_CACHE.move_to_end(path)
+                return rev
+        rev = _stat_key(path)
+        _REVISION_CACHE[path] = (rev, now)
+        _REVISION_CACHE.move_to_end(path)
+        if len(_REVISION_CACHE) > _REVISION_LIMIT:
+            _REVISION_CACHE.popitem(last=False)
+        return rev
 
 
 _active_path: str = ""

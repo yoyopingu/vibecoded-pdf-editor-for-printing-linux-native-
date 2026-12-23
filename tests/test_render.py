@@ -8,6 +8,29 @@ from tools.render.caches import _ThumbnailCache
 from tests.support import FX, _TMP, _app, _open_single_view, _settle, _spin
 
 
+def test_revision_cache_is_bounded_and_invalidation_forces_stat():
+    from tools.render import caches
+
+    original_stat = caches._stat_key
+    original_limit = caches._REVISION_LIMIT
+    calls = []
+    try:
+        caches._REVISION_CACHE.clear()
+        caches._REVISION_LIMIT = 2
+        caches._stat_key = lambda path: calls.append(path) or len(calls)
+        assert caches._revision("a") == 1
+        assert caches._revision("b") == 2
+        assert caches._revision("a") == 1
+        caches._revision("c")
+        assert list(caches._REVISION_CACHE) == ["a", "c"]
+        caches.invalidate_revision("a")
+        assert caches._revision("a") == 4
+    finally:
+        caches._stat_key = original_stat
+        caches._REVISION_LIMIT = original_limit
+        caches._REVISION_CACHE.clear()
+
+
 def _cache_fixture(tmp, name, n_pages, label):
     p = os.path.join(tmp, name)
     c = canvas.Canvas(p, pagesize=A4)
