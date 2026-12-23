@@ -482,9 +482,11 @@ _EN: dict[str, str] = {
     "Rechts": "Right",
     "Blätter": "Sheets",
     "bis": "to",
-    "Kachel {p0} / {p1}": "Tile {p0} / {p1}",
     "Bogen {p0} / {p1}": "Sheet {p0} / {p1}",
-    "Poster · {pct} % · Kachel {a}/{b}": "Poster · {pct} % · Tile {a}/{b}",
+    "Poster · {pct} % · {n} Blatt ({cols} × {rows})":
+        "Poster · {pct} % · Sheets: {n} ({cols} × {rows})",
+    " · Automatisch gedrehte Seiten: {n}": " · Pages auto-rotated: {n}",
+    " · Keine Drehung erforderlich": " · No rotation needed",
     " · Überlappung {ov} mm": " · Overlap {ov} mm",
     " · Überlappung {ox} × {oy} mm": " · Overlap {ox} × {oy} mm",
     " · Druckbereich {margin:g} mm": " · Printable area {margin:g} mm",

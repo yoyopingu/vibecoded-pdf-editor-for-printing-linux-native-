@@ -40,11 +40,12 @@ def test_poster_counts_real_source_sizes_and_every_selected_page():
     layouts = preview_sheets([(200, 300), (300, 200)], (200, 300), 1, 'poster',
                              {'tile_pct': 137, 'overlap_mm': 0})
     # Portrait source: 2 x 2. Landscape source: 3 x 1.
-    assert len(layouts) == 7
-    assert [sheet.slots[0].page for sheet in layouts] == [0] * 4 + [1] * 3
-    assert [sheet.tile for sheet in layouts] == ['A1', 'A2', 'B1', 'B2', 'A1', 'A2', 'A3']
-    assert all(abs(a - b) < 1e-6 for a, b in
-               zip(layouts[1].slots[0].rect, (-200, 0, 274, 411)))
+    assert [(layout.columns, layout.rows, layout.count) for layout in layouts] == [
+        (2, 2, 4), (3, 1, 3)]
+    assert layouts[0].size == (400, 600)
+    assert layouts[1].size == (600, 300)
+    assert layouts[0].step == (200, 300)
+    assert all(abs(a - b) < 1e-6 for a, b in zip(layouts[0].artwork, (274, 411)))
 
 
 def test_sheet_geometry_is_deterministic_and_never_invents_media():
@@ -68,9 +69,9 @@ def test_poster_auto_orientation_minimises_tiles_per_source():
         layouts = preview_sheets(
             sizes, (200, 300), 0, 'poster',
             {'tile_pct': 100, 'overlap_mm': 0}, physical=physical)
-        assert len(layouts) == 6
-        assert [sheet.size for sheet in layouts] == [expected[0]] * 2 + [expected[1]] * 4
-        assert all(not sheet.slots[0].rotate for sheet in layouts)
+        assert [layout.paper for layout in layouts] == expected
+        assert [layout.count for layout in layouts] == [2, 2, 2]
+        assert [layout.artwork for layout in layouts] == sizes
 
     assert poster_sheet_sizes((200, 300), 0, [(400, 200)], tile_pct=137) == [(200, 300)]
     assert poster_sheet_sizes((200, 300), 0, [(400, 200)], tile_pct=200) == [(300, 200)]
@@ -109,17 +110,16 @@ def test_tiny_stock_cut_marks_shorten_instead_of_crossing():
     assert bottom_right[1] - bottom_right[5] >= left[1] + left[5] - 1e-6
 
 
-def test_poster_can_index_large_tile_runs_and_cross_source_pages():
+def test_poster_keeps_one_overview_per_source_even_with_millions_of_tiles():
     sizes = [(2000, 3000), (200, 300)]
     stock = (30, 40)
     opts = {"tile_pct": 400, "overlap_mm": 50}
     layouts = preview_sheets(sizes, stock, 1, "poster", opts)
     cols, rows, _ = poster_grid(*sizes[0], *stock, 400, 50)
-    assert cols * rows > 1_000_000
-    assert layouts[cols * rows - 1].slots[0].page == 0
-    assert layouts[cols * rows].slots[0].page == 1
-    assert layouts[cols * rows].tile == layouts[0].tile
-    assert layouts[-1].slots[0].page == 1
+    assert len(layouts) == 2
+    assert layouts[0].count == cols * rows > 1_000_000
+    assert layouts[0].artwork == (8000, 12000)
+    assert layouts[1].artwork == (800, 1200)
 
 
 def test_small_custom_stock_keeps_nup_slots_positive():

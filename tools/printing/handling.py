@@ -9,8 +9,6 @@ No Qt. The spooler prints this file. The dialog composites source rasters
 using the same sheet geometry and ordering — rasterising the imposed PDF
 inside the printing-module test process trips a heap fault.
 """
-from bisect import bisect_right
-from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 import math
@@ -186,25 +184,23 @@ def build_poster_pdf(src, pages, paper_pts, tile_pct, overlap_mm, cut_marks,
             pw, ph = paper_w, paper_h
             if page_paper_pts is not None and order_i < len(page_paper_pts):
                 pw, ph = map(float, page_paper_pts[order_i])
-            cols, rows, scale = poster_grid(
-                vw, vh, pw, ph, tile_pct, overlap_mm)
-            step_w, step_h = poster_steps(pw, ph, overlap_mm)
+            layout = poster_layout((vw, vh), (pw, ph), tile_pct, overlap_mm)
             if page_labels is not None and order_i < len(page_labels):
                 prefix = page_labels[order_i]
             else:
                 prefix = f"{name}  p.{src_i + 1}"
-            plan.append((fx, box, rot, vw, vh, cols, rows, scale,
-                         step_w, step_h, prefix, pw, ph))
+            plan.append((fx, box, rot, layout, prefix))
 
-        total = sum(item[5] * item[6] for item in plan)
+        total = sum(layout.count for _, _, _, layout, _ in plan)
         output_pages = range(total)
         tiled = 0
-        for fx, box, rot, vw, vh, cols, rows, scale, step_w, step_h, prefix, pw, ph in plan:
-            paper_w, paper_h = pw, ph
-            scaled_w, scaled_h = vw * scale, vh * scale
+        for fx, box, rot, layout, prefix in plan:
+            paper_w, paper_h = layout.paper
+            scaled_w, scaled_h = layout.artwork
+            step_w, step_h = layout.step
             mark_ops = _inward_cut_marks(paper_w, paper_h) if want_marks else None
-            for row in range(rows):          # row 0 = top of the page
-                for col in range(cols):
+            for row in range(layout.rows):    # row 0 = top of the page
+                for col in range(layout.columns):
                     report.check()
                     page_update(report, "layout", output_pages, tiled,
                                 "Druckbögen werden aufgebaut…", sheet=True)
@@ -216,7 +212,7 @@ def build_poster_pdf(src, pages, paper_pts, tile_pct, overlap_mm, cut_marks,
                     ty = paper_h - scaled_h + row * step_h
                     rect = (tx, ty, tx + scaled_w, ty + scaled_h)
                     s, cmx, cmy = _slot_placement(
-                        box, rot, rect, fixed_scale=scale)
+                        box, rot, rect, fixed_scale=layout.scale)
                     # Clip to the sheet so a neighbour's overlap does not
                     # paint off the tile — printers clip MediaBox, tests
                     # render it.
@@ -359,46 +355,40 @@ class PreviewSlot:
 class PreviewSheet:
     size: tuple
     slots: tuple
-    tile: str = ""
 
 
-class _PosterSheets(Sequence):
-    """Index the tile runs by source page. A large poster on tiny stock can
-    contain millions of tiles, while the preview draws one at a time."""
+@dataclass(frozen=True)
+class PosterLayout:
+    paper: tuple
+    artwork: tuple
+    scale: float
+    columns: int
+    rows: int
+    step: tuple
 
-    def __init__(self, sizes, paper_sizes, tile_pct, overlap):
-        self._starts = []
-        self._pages = []
-        self._count = 0
-        for (w, h), (pw, ph) in zip(sizes, paper_sizes):
-            cols, rows, scale = poster_grid(w, h, pw, ph, tile_pct, overlap)
-            dx, dy = poster_steps(pw, ph, overlap)
-            self._starts.append(self._count)
-            self._pages.append(((pw, ph), cols, dx, dy, w * scale, h * scale))
-            self._count += cols * rows
+    @property
+    def size(self):
+        """Bounds of the assembled sheets, including unused stock at the edges."""
+        return (max(self.artwork[0], self.paper[0] + (self.columns - 1) * self.step[0]),
+                max(self.artwork[1], self.paper[1] + (self.rows - 1) * self.step[1]))
 
-    def __len__(self):
-        return self._count
+    @property
+    def count(self):
+        return self.columns * self.rows
 
-    def __getitem__(self, index):
-        if isinstance(index, slice):
-            return [self[i] for i in range(*index.indices(len(self)))]
-        if index < 0:
-            index += len(self)
-        if not 0 <= index < len(self):
-            raise IndexError(index)
-        page = bisect_right(self._starts, index) - 1
-        paper, cols, dx, dy, width, height = self._pages[page]
-        row, col = divmod(index - self._starts[page], cols)
-        slot = PreviewSlot(page, (-col * dx, -row * dy, width, height))
-        return PreviewSheet(paper, (slot,), _tile_id(row, col))
+
+def poster_layout(size, paper, tile_pct, overlap_mm):
+    columns, rows, scale = poster_grid(*size, *paper, tile_pct, overlap_mm)
+    width, height = size
+    return PosterLayout(paper, (width * scale, height * scale), scale,
+                        columns, rows, poster_steps(*paper, overlap_mm))
 
 
 def preview_sheets(sizes, paper_pts, orient_idx, mode, opts, *, physical=False):
     """Compose source rasters with the same geometry/order as vector output.
 
-    No imposed PDF is rasterised: only the source pages on the visible sheet
-    are needed. Page indexes refer to the already ordered print selection.
+    Multiple and Booklet return one layout per output side. Poster returns
+    a grid per selected source page. Both use artwork from the source PDFs.
     """
     if not sizes or not paper_pts:
         return []
@@ -409,7 +399,8 @@ def preview_sheets(sizes, paper_pts, orient_idx, mode, opts, *, physical=False):
         paper_sizes = poster_sheet_sizes(
             paper_pts, orient_idx, sizes, physical=physical,
             tile_pct=tile_pct, overlap_mm=overlap)
-        return _PosterSheets(sizes, paper_sizes, tile_pct, overlap)
+        return [poster_layout(size, paper, tile_pct, overlap)
+                for size, paper in zip(sizes, paper_sizes)]
     sw, sh = sheet_size(paper_pts, orient_idx, sizes, mode, physical=physical)
     if mode == "nup":
         cols, rows = nup_grid(opts.get("count", 4))

@@ -432,6 +432,10 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
 - N-up reuses `_build_nup`. `border` defaults to false so the sidebar tool
   does not grow hairlines the operator did not ask for; the dialog passes
   its own checkbox.
+- Multiple's Auto-rotate turns a source page only when the turn improves
+  its fit in the slot. The preview reports the result for the visible sheet.
+- Poster preview navigation follows source pages. Draw each full page with
+  its sheet grid and overlap, and report the current page's sheet count.
 - Poster tile counts must cover the full scaled source image. The first tile
   covers a full sheet; later tiles add sheet minus overlap, so overlap can
   add rows/columns (200% A4 on A4 is 2×2 without overlap, 3×3 with a small

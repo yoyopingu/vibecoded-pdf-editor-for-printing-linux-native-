@@ -1,18 +1,17 @@
 """Compare composed preview pixels with the vector sheets that will print."""
 import os
 import pypdfium2 as pdfium
-from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 from PyQt6.QtCore import QRectF
-from PyQt6.QtGui import QPainter, QPixmap
+from PyQt6.QtGui import QColor, QPainter, QPixmap
 from tests.support import _TMP, _app, _wait_for
 from tools.jobs import cancel_owner
 from tools.render.document_cache import PDFIUM_LOCK
 from tools.printing.preview import _PrintPreview
 from tools.printing.handling import (
-    build_nup_pdf, build_booklet_pdf, build_poster_pdf, poster_sheet_sizes)
-from tools.pagebox import displayed_size, MM_TO_PT
-from tools.printing.spool import FIT, _place_on_sheet, write_subset_pdf
+    build_nup_pdf, build_booklet_pdf, build_poster_pdf)
+from tools.printing.spool import write_subset_pdf
+from tools.theme import _TV
 from tools.viewer.model import PageModel
 
 
@@ -33,7 +32,7 @@ def _source():
     return path
 
 
-def _compare(pv, output, clip=None):
+def _compare(pv, output):
     layouts = pv._sheets()
     with PDFIUM_LOCK:
         with pdfium.PdfDocument(output) as doc:
@@ -48,7 +47,7 @@ def _compare(pv, output, clip=None):
         pm.fill()
         painter = QPainter(pm)
         try:
-            pv._draw_handling(painter, QRectF(0, 0, w, h), clip)
+            pv._draw_handling(painter, QRectF(0, 0, w, h))
         finally:
             painter.end()
         preview = pm.toImage()
@@ -70,7 +69,7 @@ def _compare(pv, output, clip=None):
                     pv._handling, i, (x, y), got, want)
 
 
-def test_preview_matches_printed_sheets_for_all_imposition_modes():
+def test_nup_and_booklet_previews_match_printed_sheets():
     src = _source()
     model = PageModel(8)
     model.move(0, 8)
@@ -88,8 +87,6 @@ def test_preview_matches_printed_sheets_for_all_imposition_modes():
             ('booklet', list(range(5)), {'side': 'both', 'booklet_rotate': True}),
             ('booklet', list(range(8)), {'side': 'back', 'bind': 'right',
                                        'sheet_from': 2, 'sheet_to': 2, 'booklet_rotate': False}),
-            ('poster', [0, 1], {'tile_pct': 137, 'overlap_mm': 0}),
-            ('poster', [0, 1], {'tile_pct': 200, 'overlap_mm': 10}),
         ]
         for mode, pages, opts in scenarios:
             pv.set_pages(pages)
@@ -102,55 +99,60 @@ def test_preview_matches_printed_sheets_for_all_imposition_modes():
             if mode == 'nup':
                 build_nup_pdf(subset, None, paper, opts['count'], opts['order'],
                               opts.get('border', False), opts['nup_rotate'], out)
-            elif mode == 'booklet':
+            else:
                 build_booklet_pdf(subset, None, paper, opts.get('bind', 'left'),
                                   opts.get('side', 'both'), opts.get('sheet_from', 1),
                                   opts.get('sheet_to', 0), opts['booklet_rotate'], out)
-            else:
-                build_poster_pdf(subset, None, paper, opts['tile_pct'],
-                                 opts['overlap_mm'], False, False, out)
             _compare(pv, out)
             assert len(pv._images) <= 16
 
-        pages = [0, 1]
-        opts = {'tile_pct': 137, 'overlap_mm': 0}
-        subset = os.path.join(_TMP, 'imposition_subset.pdf')
-        write_subset_pdf(src, model, pages, subset)
-        with PdfReader(subset) as reader:
-            sizes = [displayed_size(page) for page in reader.pages]
-        for physical in (False, True):
-            pv.set_pages(pages)
-            pv.update_settings(0, 'Custom.200x300', 0, 0, handling='poster',
-                               handling_opts=opts, physical=physical)
+    finally:
+        cancel_owner(pv)
+        pv.close()
+        pv.deleteLater()
+        _app.processEvents()
+
+
+def test_poster_overview_shows_opposite_corners_and_matches_tile_count():
+    src = _source()
+    pv = _PrintPreview(src, PageModel(8))
+    pv.show()
+    try:
+        pv.set_pages([0, 1])
+        for overlap in (0, 3):
+            opts = {"tile_pct": 200, "overlap_mm": overlap}
+            pv.update_settings(0, "Custom.180x260", 1, 0,
+                               handling="poster", handling_opts=opts)
             pv._current = 0
             pv._render_page()
-            page_paper = poster_sheet_sizes(
-                paper, 0, sizes, physical=physical,
-                tile_pct=opts['tile_pct'], overlap_mm=opts['overlap_mm'])
-            out = os.path.join(_TMP, f'imposition_poster_auto_{physical}.pdf')
-            build_poster_pdf(subset, None, paper, opts['tile_pct'],
-                             opts['overlap_mm'], False, False, out,
-                             page_paper_pts=page_paper)
-            _compare(pv, out)
+            assert _wait_for(lambda: pv._pixmap is not None)
+            assert pv._nav_count() == 2
+            layout = pv._sheets()[0]
+            assert layout.count == (9 if overlap else 4)
+            out = os.path.join(_TMP, "overview_tiles.pdf")
+            assert build_poster_pdf(src, [0], layout.paper, 200, overlap, False, False, out) == layout.count
 
-        pages = [0]
-        opts = {'tile_pct': 200, 'overlap_mm': 0}
-        margin = 8.0
-        write_subset_pdf(src, model, pages, subset)
-        pv.set_pages(pages)
-        pv.update_settings(0, 'Custom.200x300', 1, margin / MM_TO_PT,
-                           handling='poster', handling_opts=opts, physical=True)
-        pv._current = 0
-        pv._render_page()
-        tiled = os.path.join(_TMP, 'imposition_poster_margin_tiled.pdf')
-        fitted = os.path.join(_TMP, 'imposition_poster_margin_fitted.pdf')
-        build_poster_pdf(subset, None, paper, opts['tile_pct'],
-                         opts['overlap_mm'], False, False, tiled)
-        _place_on_sheet(tiled, fitted, paper[0], paper[1], FIT, 100,
-                        physical=False, margin_pt=margin)
-        clip = QRectF(margin, margin, paper[0] - 2 * margin,
-                      paper[1] - 2 * margin)
-        _compare(pv, fitted, clip)
+            pv._redraw_poster(420, 420)
+            preview = pv._canvas.pixmap().toImage()
+            w, h = layout.size
+            scale = min(406 / w, 406 / h)
+            x, y = (420 - w * scale) / 2, (420 - h * scale) / 2
+            aw, ah = layout.artwork
+            top_left = preview.pixelColor(round(x + .1 * aw * scale), round(y + .1 * ah * scale))
+            bottom_right = preview.pixelColor(round(x + .9 * aw * scale), round(y + .9 * ah * scale))
+            assert top_left == QColor("black")
+            assert bottom_right == QColor("red")
+            grid_x = round(x + layout.step[0] * scale)
+            assert any(preview.pixelColor(gx, round(y + 15)) == QColor(_TV["acc"])
+                       for gx in range(grid_x - 1, grid_x + 2))
+            if overlap:
+                # The last row and column leave deliberately unused stock.
+                outside_art = preview.pixelColor(round(x + (aw + w) * scale / 2),
+                                                 round(y + (ah + h) * scale / 2))
+                assert outside_art == QColor(230, 234, 241)
+            pv._next_page()
+            assert _wait_for(lambda: set(pv._images) == {1})
+            assert pv._page_lbl.text().startswith("Seite 2")
     finally:
         cancel_owner(pv)
         pv.close()
@@ -208,14 +210,12 @@ def test_poster_caption_reports_effective_clamped_overlap():
             submit.call_args.kwargs["on_done"](({0: (100, 100)}, {}))
             pv.update_settings(0, "Custom.10x10mm", 1, 0, handling="poster",
                                handling_opts={"tile_pct": 100, "overlap_mm": 50})
-            pv._set_caption(True, False, 100, 100, 10, 10)
             caption = pv._info_lbl.text()
             assert "9 mm" in caption, caption
             assert "50 mm" not in caption, caption
             pv.update_settings(0, "Custom.10x10mm", 1, 1, handling="poster",
                                handling_opts={"tile_pct": 100, "overlap_mm": 50},
                                physical=True)
-            pv._set_caption(True, False, 100, 100, 10, 10)
             caption = pv._info_lbl.text()
             assert "7.2 mm" in caption, caption
             assert "9 mm" not in caption, caption

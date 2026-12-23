@@ -212,14 +212,26 @@ def test_nup_auto_rotate_changes_real_output():
         dlg._set_orient_idx(1)
         dlg._handling_bar.setCurrentIndex(2)
         dlg.nup_count.setCurrentIndex(dlg.nup_count.findData(4))
+        # In a landscape grid this wide source already fits in its original
+        # orientation. The same checkbox reports that no turn was needed.
+        dlg._set_orient_idx(2)
+        dlg.nup_rotate.setChecked(True)
+        assert _wait_for(lambda: dlg._preview.ready_for_print())
+        assert not dlg._preview._sheets()[0].slots[0].rotate
+        assert "Keine Drehung erforderlich" in dlg._preview._info_lbl.text()
+        dlg._set_orient_idx(1)
+        dlg.nup_rotate.setChecked(False)
         images = {}
         areas = {}
         for enabled in (False, True):
             dlg._set_printing(False)
-            dlg.nup_rotate.setChecked(enabled)
+            if dlg.nup_rotate.isChecked() != enabled:
+                dlg.nup_rotate.click()
+            assert dlg.nup_rotate.isChecked() is enabled
             assert _wait_for(lambda: dlg._preview.ready_for_print())
             slot = dlg._preview._sheets()[0].slots[0]
             assert slot.rotate is enabled
+            assert ("Automatisch gedrehte Seiten: 1" in dlg._preview._info_lbl.text()) is enabled
             areas[enabled] = slot.rect[2] * slot.rect[3]
             out = os.path.join(_TMP, f'nup_auto_rotate_{enabled}.pdf')
             dlg._ask_print_pdf_path = lambda out=out: out

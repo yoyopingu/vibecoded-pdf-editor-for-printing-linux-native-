@@ -10,7 +10,7 @@ from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
-from tests.support import _TMP, _app, _spin
+from tests.support import _TMP, _app, _spin, _wait_for
 
 
 def _poster_src(name, n=1, mark="center"):
@@ -198,39 +198,38 @@ def test_poster_print_path_fits_physical_tiles_and_keeps_pdf_fixed():
     return "physical poster tiles fit once; PDF and other imposed jobs stay fixed"
 
 
-def test_poster_preview_shows_a_tile_of_the_imposed_pdf():
-    """Switching to Poster walks nine tiles at 200% with default overlap.
-    The preview still composites the page pixmap (the printing
-    module cannot host a second pdfium raster of the tiled PDF); the
-    spooled file is the real poster from build_poster_pdf."""
+def test_poster_preview_navigates_pdf_pages_and_counts_the_current_grid():
     from tools.viewer.tab import PdfTab
-    from tools.printing.dialog import PrintDialog
+    from tools.printing.dialog import PDF_PRINTER, PrintDialog
 
-    src = _poster_src("poster_dlg.pdf", n=1, mark="blob")
+    src = _poster_src("poster_dlg.pdf", n=2, mark="blob")
     tab = PdfTab(src)
     dlg = PrintDialog(tab.pdf_path, tab.model, tab)
     try:
-        idx = dlg.paper_combo.findData("A4")
-        if idx < 0:
-            dlg.paper_combo.addItem("A4", "A4")
-            idx = dlg.paper_combo.findData("A4")
-        dlg.paper_combo.setCurrentIndex(idx)
+        dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData(PDF_PRINTER))
+        dlg.paper_combo.setCurrentIndex(dlg.paper_combo.findData("A4"))
+        dlg.by_page_size_check.setChecked(False)
         dlg._set_orient_idx(1)
         dlg._handling_bar.setCurrentIndex(1)
-        _spin(15)
-        assert dlg.handling == "poster"
+        dlg.poster_pct.setValue(200)
+        dlg.poster_overlap.setValue(3)
+        pv = dlg._preview
+        assert _wait_for(lambda: pv._pixmap is not None)
         assert dlg._handling_panes["poster"].isVisibleTo(dlg)
-        cap = dlg._preview._info_lbl.text()
-        assert "Poster" in cap and "200" in cap, cap
-        nav = dlg._preview._page_lbl.text()
-        assert "1" in nav and "9" in nav, nav
-        assert dlg._preview._nav_count() == 9
-        dlg._preview._next_page()
-        _spin(10)
-        assert "2" in dlg._preview._page_lbl.text()
+        assert "9 Blatt (3 × 3)" in pv._info_lbl.text()
+        assert pv._page_lbl.text() == "Seite 1 / 2"
+        assert pv._nav_count() == 2
+        pv._next_page()
+        assert _wait_for(lambda: set(pv._images) == {1})
+        assert pv._page_lbl.text() == "Seite 2 / 2"
+        assert "9 Blatt (3 × 3)" in pv._info_lbl.text()
+        assert not pv._next_btn.isEnabled()
+        dlg.poster_overlap.setValue(0)
+        assert "4 Blatt (2 × 2)" in pv._info_lbl.text()
     finally:
-        dlg.close(); tab.deleteLater(); _app.processEvents()
-    return "preview walks 9 tiles at 200% A4 with overlap"
+        dlg.close()
+        tab.deleteLater()
+        _app.processEvents()
 
 
 def _nup_marked(name, n=4):

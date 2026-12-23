@@ -14,7 +14,7 @@ import weakref
 from PyQt6 import sip
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel
 from PyQt6.QtCore import Qt, pyqtSignal, QRectF, QTimer, QLineF
-from PyQt6.QtGui import QPixmap, QColor, QPainter, QPen, QFont, QTransform
+from PyQt6.QtGui import QPixmap, QColor, QPainter, QPen, QTransform
 from tools.i18n import tr
 from tools.jobs import Cancelled, submit
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
@@ -24,8 +24,7 @@ from tools.ghostscript import unlink
 from tools.printing.content import DOCUMENT, prepare_print_page
 from tools.render.placeholder import paint_page_number, source_page_index
 from tools.printing.handling import (
-    preview_sheets, size_orientation, poster_steps, cut_mark_geometry,
-    poster_label_prefix, poster_tag)
+    preview_sheets, size_orientation, cut_mark_geometry, _tile_id)
 from tools.pagebox import displayed_size, MM_TO_PT
 
 
@@ -50,10 +49,10 @@ class _PrintPreview(QWidget):
         # Subset of page positions (into model.order) the preview walks through.
         # Mirrors the dialog's page selection (all / current / range).
         self._pages     = list(range(len(model.order)))
-        self._current   = 0        # source page in Size; output sheet in other modes
+        self._current   = 0        # source page in Size and Poster; output sheet otherwise
         self._render_token = 0     # bumped each render; stale deliveries dropped
         self._render_job = None
-        self._pixmap    = None      # Size-mode source; imposed modes use _images
+        self._pixmap    = None      # source for Size and Poster
         self._placeholder_index = None
         self._page_w_pt = 595.0     # PDF page dimensions in points
         self._page_h_pt = 842.0
@@ -117,6 +116,7 @@ class _PrintPreview(QWidget):
         self._prev_btn.clicked.connect(self._prev_page)
         self._page_lbl = QLabel(tr("Seite 1 / 1"))
         self._page_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._page_lbl.setWordWrap(True)
         self._page_lbl.setMinimumWidth(88)
         self._page_lbl.setStyleSheet(
             f"font-size:11px;color:{_TV['dim']};background:transparent;")
@@ -238,10 +238,9 @@ class _PrintPreview(QWidget):
         """The wheel flips pages, the way the arrows do.
 
         The preview is the part of the dialog the operator watches while a
-        job is set up, so scrolling it should walk the sheets — source
-        pages in Size, output sheets in the imposed modes — instead of
-        leaving the gesture dead. At the ends the arrows are disabled and
-        the wheel simply does nothing there.
+        job is set up. Scrolling follows source pages in Size and Poster
+        and output sheets in Multiple and Booklet. At the ends the arrows
+        are disabled and the wheel does nothing.
         """
         dy = e.angleDelta().y()
         if dy == 0:
@@ -253,8 +252,8 @@ class _PrintPreview(QWidget):
         e.accept()
 
     def _sheets(self):
-        # Receiving a source bitmap must not rebuild every tile in a large
-        # poster job. Only geometry, selection and layout settings change it.
+        # A bitmap delivery reuses the layout. Poster stores just one grid
+        # per selected page, even when the grid contains many tiles.
         if self._layout_cache is None:
             if self._handling != "size" and self._paper_size() is None:
                 self._layout_cache = []
@@ -268,9 +267,6 @@ class _PrintPreview(QWidget):
                     self._handling, self._handling_opts,
                     physical=self._physical)
         return self._layout_cache
-
-    def _poster_tiles(self):
-        return len(self._sheets())
 
     def _nav_count(self):
         if self._handling == "size":
@@ -288,10 +284,7 @@ class _PrintPreview(QWidget):
             self._current = count - 1
         i = self._current + 1
         h = self._handling
-        if h == "poster":
-            self._page_lbl.setText(
-                tr("Kachel {p0} / {p1}").format(p0=i, p1=count))
-        elif h in ("nup", "booklet"):
+        if h in ("nup", "booklet"):
             self._page_lbl.setText(
                 tr("Bogen {p0} / {p1}").format(p0=i, p1=count))
         else:
@@ -398,7 +391,7 @@ class _PrintPreview(QWidget):
             self._update_availability()
             return
 
-        if self._handling == "size":
+        if self._handling in ("size", "poster"):
             visible = [self._pages[self._current]]
             first = visible[0]
         else:
@@ -505,7 +498,7 @@ class _PrintPreview(QWidget):
             return
         self._images[pos] = pm
         self._render_errors.pop(pos, None)
-        if self._handling == "size" and pos == self._pages[self._current]:
+        if self._handling in ("size", "poster") and pos == self._pages[self._current]:
             self._pixmap = pm
         self._redraw()
         self._update_availability()
@@ -582,6 +575,10 @@ class _PrintPreview(QWidget):
             return
         if self._handling != "size" and not self._sheets():
             self._show_message(tr("Für die ausgewählte Anordnung gibt es keine Blätter."))
+            return
+
+        if self._handling == "poster":
+            self._redraw_poster(cw, ch)
             return
 
         page_w_mm = self._page_w_pt * 25.4 / 72.0
@@ -716,7 +713,6 @@ class _PrintPreview(QWidget):
                 paint_page_number(p, content_rect, self._placeholder_index)
 
         # Margin indicator — dashed line showing the printable-area boundary.
-        # Physical Poster tiles are fitted inside it before they are spooled.
         if on_a_sheet and not full_bleed:
             pen = QPen(QColor(180, 100, 100, 200), 1, Qt.PenStyle.DashLine)
             p.setPen(pen)
@@ -736,35 +732,110 @@ class _PrintPreview(QWidget):
         self._set_caption(on_a_sheet, will_clip, page_w_mm, page_h_mm,
                           paper_w_mm, paper_h_mm)
 
+    def _redraw_poster(self, width, height):
+        layout = self._sheets()[self._current]
+        full_w, full_h = layout.size
+        scale = min((width - 14) / full_w, (height - 14) / full_h)
+        w, h = full_w * scale, full_h * scale
+        x, y = (width - w) / 2, (height - h) / 2
+        bounds = QRectF(x, y, w, h)
+        art_w, art_h = layout.artwork
+        artwork = QRectF(x, y, art_w * scale, art_h * scale)
+
+        canvas = QPixmap(width, height)
+        canvas.fill(QColor(_TV["sidebar_bg"]))
+        painter = QPainter(canvas)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.fillRect(bounds.translated(3, 4), QColor(0, 0, 0, 55))
+            # The unused parts of the last row/column show the full stock.
+            painter.fillRect(bounds, QColor(230, 234, 241))
+            if self._pixmap is None:
+                painter.fillRect(artwork, QColor(243, 245, 248))
+                paint_page_number(painter, artwork, self._placeholder_index)
+            else:
+                painter.drawPixmap(artwork, self._pixmap, QRectF(self._pixmap.rect()))
+            self._draw_poster_grid(painter, bounds, layout, scale)
+        finally:
+            painter.end()
+        self._canvas.setPixmap(canvas)
+        self._set_poster_caption(layout)
+
+    def _draw_poster_grid(self, painter, bounds, layout, scale):
+        paper_w, paper_h = (v * scale for v in layout.paper)
+        dx, dy = (v * scale for v in layout.step)
+        x, y = bounds.x(), bounds.y()
+        colour = QColor(_TV["acc"])
+        overlap = QColor(colour)
+        overlap.setAlpha(70)
+        painter.setClipRect(bounds)
+        # Even extreme custom stock can generate millions of tiles. Lines
+        # closer than two pixels merge on screen, so show the count below.
+        lines = []
+        if dx >= 2:
+            for col in range(1, layout.columns):
+                start, end = x + col * dx, x + (col - 1) * dx + paper_w
+                painter.fillRect(QRectF(start, y, end - start, bounds.height()), overlap)
+                lines.append(QLineF(start, y, start, bounds.bottom()))
+        if dy >= 2:
+            for row in range(1, layout.rows):
+                start, end = y + row * dy, y + (row - 1) * dy + paper_h
+                painter.fillRect(QRectF(x, start, bounds.width(), end - start), overlap)
+                lines.append(QLineF(x, start, bounds.right(), start))
+        if lines:
+            # A light outline keeps the grid legible over dark artwork too.
+            painter.setPen(QPen(QColor("white"), 3))
+            painter.drawLines(lines)
+            painter.setPen(QPen(colour, 1))
+            painter.drawLines(lines)
+        painter.setPen(QPen(QColor(92, 102, 120), 1))
+        painter.drawRect(bounds.adjusted(0, 0, -0.5, -0.5))
+
+        opts = self._handling_opts
+        marks = opts.get("cut_marks") and min(dx, dy) >= 48
+        labels = opts.get("labels") and dx >= 38 and dy >= 25
+        if not (marks or labels):
+            return
+        painter.setPen(QPen(QColor(48, 57, 72), 1))
+        for row in range(layout.rows):
+            for col in range(layout.columns):
+                left, top = x + col * dx, y + row * dy
+                if marks:
+                    for mx, my, sx, sy, lx, ly in cut_mark_geometry(*layout.paper):
+                        mark_x, mark_y = left + mx * scale, top + my * scale
+                        painter.drawLine(QLineF(mark_x, mark_y, mark_x + sx * lx * scale, mark_y))
+                        painter.drawLine(QLineF(mark_x, mark_y, mark_x, mark_y + sy * ly * scale))
+                if labels:
+                    tag = _tile_id(row, col)
+                    label = QRectF(left + 4, top + 4, painter.fontMetrics().horizontalAdvance(tag) + 8, 17)
+                    painter.fillRect(label, QColor(255, 255, 255, 225))
+                    painter.drawText(label, Qt.AlignmentFlag.AlignCenter, tag)
+
+    def _set_poster_caption(self, layout):
+        info = tr("Poster · {pct} % · {n} Blatt ({cols} × {rows})").format(
+            pct=self._handling_opts.get("tile_pct", 200), n=layout.count,
+            cols=layout.columns, rows=layout.rows)
+        if self._handling_opts.get("overlap_mm"):
+            pw, ph = (v / MM_TO_PT for v in layout.paper)
+            dx, dy = (v / MM_TO_PT for v in layout.step)
+            fit = 1.0
+            if self._physical and self._margin_mm >= 0.5:
+                fit = min(max(1.0, axis - 2 * self._margin_mm) / axis for axis in (pw, ph))
+            ox, oy = (pw - dx) * fit, (ph - dy) * fit
+            if abs(ox - oy) < 0.05:
+                info += tr(" · Überlappung {ov} mm").format(ov=f"{ox:.2f}".rstrip("0").rstrip("."))
+            else:
+                info += tr(" · Überlappung {ox} × {oy} mm").format(
+                    ox=f"{ox:.2f}".rstrip("0").rstrip("."),
+                    oy=f"{oy:.2f}".rstrip("0").rstrip("."))
+        self._info_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        self._info_lbl.setText(info)
+
     def _set_caption(self, on_a_sheet, will_clip, page_w_mm, page_h_mm,
                      paper_w_mm, paper_h_mm):
         h = self._handling
         opts = self._handling_opts
-        if h == "poster":
-            pct = opts.get("tile_pct", 200)
-            tiles = self._poster_tiles()
-            info = tr("Poster · {pct} % · Kachel {a}/{b}").format(
-                pct=pct, a=self._current + 1, b=tiles)
-            ov = opts.get("overlap_mm") or 0
-            layouts = self._sheets()
-            if ov and layouts:
-                pw, ph = layouts[self._current].size
-                dx, dy = poster_steps(pw, ph, ov)
-                fit = 1.0
-                if self._physical and self._margin_mm >= 0.5:
-                    fit = min(
-                        max(1.0, paper_w_mm - 2 * self._margin_mm) / paper_w_mm,
-                        max(1.0, paper_h_mm - 2 * self._margin_mm) / paper_h_mm)
-                ox = (pw - dx) / MM_TO_PT * fit
-                oy = (ph - dy) / MM_TO_PT * fit
-                if abs(ox - oy) < 0.05:
-                    info += tr(" · Überlappung {ov} mm").format(
-                        ov=f"{ox:.2f}".rstrip("0").rstrip("."))
-                else:
-                    info += tr(" · Überlappung {ox} × {oy} mm").format(
-                        ox=f"{ox:.2f}".rstrip("0").rstrip("."),
-                        oy=f"{oy:.2f}".rstrip("0").rstrip("."))
-        elif h == "nup":
+        if h == "nup":
             n = opts.get("count") or 4
             order = opts.get("order") or "h"
             order_lbl = {
@@ -773,6 +844,12 @@ class _PrintPreview(QWidget):
             }.get(order, order)
             info = tr("{n} Seiten / Bogen · {order}").format(
                 n=n, order=order_lbl)
+            if opts.get("nup_rotate", True):
+                rotated = sum(slot.rotate for slot in self._sheets()[self._current].slots)
+                if rotated:
+                    info += tr(" · Automatisch gedrehte Seiten: {n}").format(n=rotated)
+                else:
+                    info += tr(" · Keine Drehung erforderlich")
         elif h == "booklet":
             bind = tr("Links") if opts.get("bind") == "left" else tr("Rechts")
             info = tr("Broschüre · Bindung {bind}").format(bind=bind)
@@ -808,15 +885,6 @@ class _PrintPreview(QWidget):
         if not layouts:
             return
         layout = layouts[self._current]
-        if self._handling == "poster" and self._physical and clip is not None:
-            fit = min(clip.width() / max(sheet.width(), 1e-6),
-                      clip.height() / max(sheet.height(), 1e-6))
-            fitted_w = sheet.width() * fit
-            fitted_h = sheet.height() * fit
-            sheet = QRectF(clip.x() + (clip.width() - fitted_w) / 2,
-                           clip.y() + (clip.height() - fitted_h) / 2,
-                           fitted_w, fitted_h)
-            clip = sheet
         scale = sheet.width() / layout.size[0]
         p.save()
         p.setClipRect(clip if clip is not None else sheet)
@@ -842,28 +910,6 @@ class _PrintPreview(QWidget):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRect(QRectF(sheet.x() + x * scale, sheet.y() + y * scale,
                                  w * scale, h * scale))
-        if self._handling == "poster":
-            if self._handling_opts.get("cut_marks"):
-                pen = QPen(QColor(0, 0, 0), 0.5 * scale)
-                pen.setCosmetic(False)
-                p.setPen(pen)
-                for x, y, dx, dy, lx, ly in cut_mark_geometry(*layout.size):
-                    x0 = sheet.x() + x * scale
-                    y0 = sheet.y() + y * scale
-                    if lx:
-                        p.drawLine(QLineF(x0, y0, x0 + dx * lx * scale, y0))
-                    if ly:
-                        p.drawLine(QLineF(x0, y0, x0, y0 + dy * ly * scale))
-            if self._handling_opts.get("labels") and layout.slots:
-                p.setPen(QColor(0, 0, 0))
-                font = QFont()
-                font.setPixelSize(max(1, round(7 * scale)))
-                p.setFont(font)
-                pos = self._pages[layout.slots[0].page]
-                prefix = poster_label_prefix(self._model, pos, self._pdf_path)
-                tag = poster_tag(prefix, layout.tile)
-                p.drawText(int(sheet.x() + 8 * scale),
-                           int(sheet.y() + 14 * scale), tag)
         p.restore()
 
     def _ink_outside(self, content_w_mm, content_h_mm, printable_w, printable_h, pm=None):
