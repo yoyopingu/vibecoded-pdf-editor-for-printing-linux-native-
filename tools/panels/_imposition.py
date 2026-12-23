@@ -136,7 +136,22 @@ def _flatten_annots(doc):
     import tempfile
     import pikepdf
     from tools.ghostscript import unlink
+    from tools.i18n import tr
     from tools.printing.content import _bake_appearances, _ensure_form_for_print
+
+    def unflattened(pdf):
+        # Links without an appearance and popup containers have no page
+        # artwork. Invisible, hidden and NoView annotations are not part of
+        # the screen view either. Other annotations would be lost in the form.
+        for page in pdf.pages:
+            for annot in page.obj.get("/Annots", []):
+                subtype = str(annot.get("/Subtype", ""))
+                flags = int(annot.get("/F", 0))
+                no_artwork = (subtype == "/Popup" or
+                              (subtype == "/Link" and "/AP" not in annot))
+                if not no_artwork and not flags & (1 | 2 | 32):
+                    return True
+        return False
 
     fd, src = tempfile.mkstemp(suffix="_imp_src.pdf"); os.close(fd)
     fd, dst = tempfile.mkstemp(suffix="_imp_dst.pdf"); os.close(fd)
@@ -147,8 +162,9 @@ def _flatten_annots(doc):
             try:
                 _bake_appearances(src, dst, printing=False)
                 with pikepdf.open(dst) as baked:
-                    n = min(len(doc.pages), len(baked.pages))
-                    for i in range(n):
+                    if len(doc.pages) != len(baked.pages) or unflattened(baked):
+                        raise RuntimeError("incomplete annotation flattening")
+                    for i in range(len(doc.pages)):
                         doc.pages[i] = baked.pages[i]
                 return
             except Exception:
@@ -159,8 +175,12 @@ def _flatten_annots(doc):
             if acro is not None and "/NeedAppearances" in acro:
                 del acro["/NeedAppearances"]
             doc.flatten_annotations("all")
-        except Exception:
-            pass          # older qpdf: better an un-flattened page than no output
+            if unflattened(doc):
+                raise RuntimeError("annotations have no usable appearance")
+        except Exception as exc:
+            raise RuntimeError(tr(
+                "Ausgewählte Stempel oder Markierungen konnten nicht "
+                "für den Druck übernommen werden.")) from exc
     finally:
         unlink(src, dst)
 

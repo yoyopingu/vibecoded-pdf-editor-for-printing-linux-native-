@@ -465,6 +465,72 @@ def test_booklet_annotation_content_survives():
         f"the stamp on page 32 is missing from the sheet (black {black:.3f})"
 
 
+def test_imposition_refuses_unflattened_visible_annotations():
+    import pikepdf
+    from tools.panels._imposition import _build_impose
+
+    src = os.path.join(_TMP, "imposition_unflattened_stamp.pdf")
+    out = os.path.join(_TMP, "imposition_unflattened_output.pdf")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(300, 300))
+        appearance = pdf.make_stream(b"0 0 0 rg 0 0 50 50 re f")
+        appearance.Type = pikepdf.Name.XObject
+        appearance.Subtype = pikepdf.Name.Form
+        appearance.BBox = pikepdf.Array([0, 0, 50, 50])
+        page.obj.Annots = pikepdf.Array([pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Stamp,
+            Rect=[10, 10, 60, 60], AP=pikepdf.Dictionary(N=appearance)))])
+        pdf.save(src)
+    params = (600, 300, 0, 0, 0, 0, 0, 0, 300, 300, 2, 1)
+    actions = (
+        lambda: _build_impose(src, out, [[(0, (0, 0, 300, 300))]],
+                              600, 300, True, null_progress(), lambda *_: "done"),
+        lambda: _build_nup(src, out, [0], params, 2, null_progress()),
+    )
+    for action in actions:
+        with open(out, "wb") as file:
+            file.write(b"existing output")
+        # Simulate a library that leaves the annotation in place despite
+        # returning normally; drawing the page as a form would otherwise lose it.
+        with patch.object(pikepdf.Pdf, "flatten_annotations", return_value=None):
+            try:
+                action()
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("imposition silently dropped the stamp")
+        with open(out, "rb") as file:
+            assert file.read() == b"existing output"
+
+
+def test_imposition_rejects_truncated_flattened_forms():
+    import pikepdf
+    from tools.panels._imposition import _flatten_annots
+    from tools.printing import content
+
+    with pikepdf.new() as pdf:
+        pdf.add_blank_page(page_size=(300, 300))
+        page = pdf.add_blank_page(page_size=(300, 300))
+        page.obj.Annots = pikepdf.Array([pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Widget,
+            FT=pikepdf.Name.Tx, T=pikepdf.String("name"), Rect=[10, 10, 60, 30]))])
+
+        def truncated(_source, dest, **_kwargs):
+            with pikepdf.new() as partial:
+                partial.add_blank_page(page_size=(300, 300))
+                partial.save(dest)
+
+        with patch.object(content, "_bake_appearances", side_effect=truncated), \
+             patch.object(pikepdf.Pdf, "flatten_annotations", return_value=None):
+            try:
+                _flatten_annots(pdf)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("a truncated flattened document was accepted")
+        assert len(pdf.pages) == 2 and "/Annots" in pdf.pages[1].obj
+
+
 def test_tools_see_the_page_manager():
     """Tools must process the document "Seiten verwalten" is showing. The page
     order, rotations and inserted pages live in an in-memory PageModel until the
