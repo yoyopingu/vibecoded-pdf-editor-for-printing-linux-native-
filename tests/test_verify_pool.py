@@ -306,3 +306,35 @@ def test_verify_range_keys_by_original_index_not_by_position():
     assert set(bad) == {20}, sorted(bad)
     assert BLACKOUT_LIMIT > 0
     return "keyed by page number, not by position in the list"
+
+
+def test_verify_range_closes_source_once_if_candidate_cannot_open():
+    import tools.pageverify as pageverify
+
+    class Document:
+        def __init__(self):
+            self.closed = 0
+
+        def close(self):
+            self.closed += 1
+            if self.closed > 1:
+                raise RuntimeError("closed twice")
+
+    source = Document()
+    def open_document(path):
+        if path == "source":
+            return source
+        raise ValueError("candidate failed")
+
+    original = pageverify._open_pdf
+    pageverify._open_pdf = open_document
+    try:
+        try:
+            verify_range("source", "candidate", [0])
+        except ValueError as exc:
+            assert str(exc) == "candidate failed"
+        else:
+            assert False, "opening failure was swallowed"
+        assert source.closed == 1
+    finally:
+        pageverify._open_pdf = original

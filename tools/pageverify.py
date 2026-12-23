@@ -70,16 +70,10 @@ def verify_range(src, cand, indices, scale=VERIFY_SCALE, on_page=None):
     bad = {}
     src_doc = cand_doc = None
     try:
-        try:
-            src_doc = _open_pdf(src)
-            cand_doc = _open_pdf(cand)
-        except Exception:
-            # Opened one and then the other failed: close what opened, or the
-            # document handle leaks for the life of the process.
-            for d in (src_doc, cand_doc):
-                if d is not None:
-                    d.close()
-            raise
+        # The finally also covers a failure opening the second document. Close
+        # the first only there: closing it twice can mask the original failure.
+        src_doc = _open_pdf(src)
+        cand_doc = _open_pdf(cand)
         for i in indices:
             if on_page is not None:
                 on_page(i)
