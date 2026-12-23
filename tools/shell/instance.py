@@ -33,8 +33,8 @@ def _forward_to_running_instance(paths) -> bool:
     token = os.environ.get("XDG_ACTIVATION_TOKEN", "")
     if token:
         lines.insert(0, _IPC_TOKEN_PREFIX + token)
-    # Always terminated by a newline so the receiver can tell "no files, just
-    # raise the window" from a half-delivered message.
+    # The final newline distinguishes an empty request from a truncated one;
+    # the receiver waits for disconnect before interpreting the complete list.
     sock.write(("\n".join(lines) + "\n").encode("utf-8"))
     # Make sure the bytes have actually left this process before the socket is
     # dropped: this call is immediately followed by the launcher exiting, and an
@@ -86,18 +86,17 @@ def _listen_for_open_requests(win):
         if conn is None: return
         _open_connections.add(conn)
         buf  = bytearray()
-        done = []
-
         def _read():
-            # The sender terminates its list with a newline; without buffering
-            # until then, a list split across packets would be parsed as two
-            # messages and the path straddling the split would be lost.
-            if done:
-                return
             buf.extend(bytes(conn.readAll()))
+
+        def _finish():
+            # A packet can end at any newline, including after the token or
+            # an early path. Only disconnect marks the end of the whole list.
+            _read()
+            _open_connections.discard(conn)
+            conn.deleteLater()
             if not buf.endswith(b"\n"):
-                return
-            done.append(True)
+                return            # incomplete request
             data = bytes(buf).decode("utf-8", "replace"); buf.clear()
             token = ""
             paths = []
@@ -109,17 +108,6 @@ def _listen_for_open_requests(win):
             # open_paths does the raising, so the window is activated exactly
             # once and with the token that came in with the files.
             win.open_paths(paths, token)
-            conn.disconnectFromServer()
-
-        def _finish():
-            # Drain whatever arrived together with the close. A launcher that
-            # writes and exits immediately can be gone before this side is even
-            # scheduled — and if the event loop was busy at that moment (opening
-            # the file the app was started with, say), the message was silently
-            # dropped and that launch did nothing at all.
-            _read()
-            _open_connections.discard(conn)
-            conn.deleteLater()
 
         conn.readyRead.connect(_read)
         # Let Qt reap the socket on its own event loop — deleting it while the
@@ -127,7 +115,7 @@ def _listen_for_open_requests(win):
         conn.disconnected.connect(_finish)
         if conn.bytesAvailable():
             _read()      # data that arrived before readyRead was connected
-        elif conn.state() == QLocalSocket.LocalSocketState.UnconnectedState:
+        if conn.state() == QLocalSocket.LocalSocketState.UnconnectedState:
             _finish()    # already closed before we got here
 
     # A crashed instance leaves the socket file behind; removeServer clears it.

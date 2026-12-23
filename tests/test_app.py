@@ -439,6 +439,36 @@ def test_a_forwarded_file_survives_a_garbage_collection():
     return "accepted socket survived a collection"
 
 
+def test_forwarded_request_waits_for_all_newline_terminated_chunks():
+    from PyQt6.QtNetwork import QLocalSocket
+
+    class Window:
+        def __init__(self): self.got = []
+        def open_paths(self, paths, token=""): self.got.append((paths, token))
+
+    key = f"copyshop_chunks_{os.getpid()}"
+    original, INSTANCE._IPC_KEY = INSTANCE._IPC_KEY, key
+    win = Window()
+    server = INSTANCE._listen_for_open_requests(win)
+    try:
+        sock = QLocalSocket()
+        sock.connectToServer(key)
+        assert sock.waitForConnected(2000)
+        sock.write((INSTANCE._IPC_TOKEN_PREFIX + "token\n").encode())
+        sock.flush()
+        assert _wait_for(lambda: bool(server.findChildren(QLocalSocket)))
+        _app.processEvents()
+        assert not win.got
+        sock.write((FX["single"] + "\n" + FX["normal"] + "\n").encode())
+        sock.flush()
+        sock.disconnectFromServer()
+        assert _wait_for(lambda: bool(win.got))
+        assert win.got == [([FX["single"], FX["normal"]], "token")]
+    finally:
+        server.close()
+        INSTANCE._IPC_KEY = original
+
+
 def test_every_performance_setting_changes_something():
     """A control that does nothing is worse than no control.
 
