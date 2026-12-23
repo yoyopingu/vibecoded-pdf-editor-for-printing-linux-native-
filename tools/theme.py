@@ -67,6 +67,8 @@ PALETTE = {
             "sel_bg":     "#1a4a80",
             "splitter":   "#1e3a5a",
             "placeholder": "#2a3a5a",
+            # The neutral grey lines of the tool column.
+            "divider":    "#3a4256",
         },
     },
     "light": {
@@ -105,6 +107,7 @@ PALETTE = {
             "sel_bg":     "#b0ccec",
             "splitter":   "#b8cce0",
             "placeholder": "#ccd8e8",
+            "divider":    "#c6cad1",
         },
     },
 }

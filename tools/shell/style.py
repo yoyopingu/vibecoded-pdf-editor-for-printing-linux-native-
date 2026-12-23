@@ -22,6 +22,7 @@ def _build_style(dark: bool) -> str:
     # The nav column takes the viewer palette, like the page manager and the
     # tool options columns it sits beside.
     v = viewer_colours("dark" if dark else "light")
+    _DIVIDER = v["divider"]
     _BG    = c["BG"];           _PANEL   = c["PANEL"];      _TEXT  = c["TEXT"]
     _DIM   = c["DIM"];          _HOVER   = c["HOVER"];      _LINE  = c["LINE"]
     _IB    = c["INPUT_BG"];     _IBD     = c["INPUT_BORDER"]
@@ -60,10 +61,6 @@ QLabel#sectionLabel {{
     text-transform: uppercase;
 }}
 QLabel#currentFileLabel {{ color: {_TEXT}; font-size: 12px; }}
-QWidget#currentFileBar {{
-    background: {_PANEL}; border-bottom: 1px solid {_LINE};
-    min-height: 44px;
-}}
 
 /* ── Title bar ──────────────────────────────────────────── */
 QWidget#titleBar {{
@@ -100,7 +97,7 @@ QPushButton#titleBarBtn:last-child:hover {{ background: {_CLOSE}; color: {_ON_AC
 /* ── Sidebar ────────────────────────────────────────────── */
 QWidget#sidebar {{
     background: {v["panel_bg"]};
-    border-right: 1px solid {v["border"]};
+    border-right: 1px solid {_DIVIDER};
 }}
 QWidget#sidebarLogo {{ background: {_SB_LOGO}; }}
 QWidget#appFooter {{
@@ -119,17 +116,13 @@ QLabel#appVersion {{
 
 /* ── Nav buttons ────────────────────────────────────────── */
 QScrollArea#navScroll, QWidget#navList {{ background: {v["panel_bg"]}; }}
-QLabel#navSection {{
-    color: {v["dim"]}; font-size: 10px; font-weight: 600;
-    letter-spacing: 1px; padding: 9px 8px 2px 8px;
-}}
 QPushButton#navBtn {{
     background: transparent; color: {v["text"]};
-    border: 1px solid transparent; border-radius: 5px;
-    padding: 3px 8px; text-align: left; min-height: 20px;
+    border: none; border-bottom: 1px solid {_DIVIDER};
+    border-radius: 0; padding: 0 16px; text-align: left;
+    font-size: 14px; min-height: 46px;
 }}
-QPushButton#navBtn:hover {{ background: {v["hover"]}; }}
-QPushButton#navBtn:focus {{ border-color: {v["acc"]}; }}
+QPushButton#navBtn:hover, QPushButton#navBtn:focus {{ background: {v["hover"]}; }}
 QPushButton#backBtn {{
     background: transparent; color: {v["text"]};
     border: 1px solid transparent; border-radius: 5px;

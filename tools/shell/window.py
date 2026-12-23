@@ -26,34 +26,22 @@ from tools.shell.style import apply_theme_globally, app_icon
 from tools.shell.titlebar import NavBtn, TitleBar
 
 
-# The list in the order a job runs through the shop: arrange the pages, fix
-# what is on them, check them for press, hand the file out.
-TOOL_GROUPS = [
-    ("SEITEN", [
-        ("Broschüre / Ausschießen",   ImposePanel),
-        ("Seitenzahlen",              PageNumbersPanel),
-    ]),
-    ("INHALT", [
-        ("OCR — Texterkennung",       OcrPanel),
-        ("Formulare / Reduzieren",    FormsPanel),
-    ]),
-    ("DRUCKVORSTUFE", [
-        ("Druckvorstufenprüfung",     PreflightPanel),
-        ("Farbprofil / CMYK",         ColourProfilePanel),
-        ("Graustufen",                GrayscalePanel),
-    ]),
-    ("AUSGABE", [
-        ("Datei exportieren",         ExportFilePanel),
-        ("Komprimieren",              CompressPanel),
-    ]),
-    ("PLUGINS", [
-        ("Plugin-Manager",            PluginManagerPanel),
-    ]),
+# Listed in the order a job runs through the shop: arrange the pages, fix what
+# is on them, check them for press, hand the file out. Crop/Scale comes first
+# here but is opened from the toolbar, not from the list.
+TOOLS = [
+    ("Zuschneiden / Skalieren",   CropResizePanel),
+    ("Broschüre / Ausschießen",   ImposePanel),
+    ("Seitenzahlen",              PageNumbersPanel),
+    ("OCR — Texterkennung",       OcrPanel),
+    ("Formulare / Reduzieren",    FormsPanel),
+    ("Druckvorstufenprüfung",     PreflightPanel),
+    ("Farbprofil / CMYK",         ColourProfilePanel),
+    ("Graustufen",                GrayscalePanel),
+    ("Datei exportieren",         ExportFilePanel),
+    ("Komprimieren",              CompressPanel),
+    ("Plugin-Manager",            PluginManagerPanel),
 ]
-
-# Every built-in tool. Crop/Scale is opened from the toolbar, not from the list.
-TOOLS = [("Zuschneiden / Skalieren", CropResizePanel)]
-TOOLS += [tool for _heading, group in TOOL_GROUPS for tool in group]
 
 
 class MainWindow(QMainWindow):
@@ -191,8 +179,10 @@ class MainWindow(QMainWindow):
         # when switching between the two views.
         sidebar.setFixedWidth(246)
         sb = QVBoxLayout(sidebar)
-        sb.setContentsMargins(0, 0, 0, 0)
+        # One pixel on the right, or the children paint over the dividing line.
+        sb.setContentsMargins(0, 0, 1, 0)
         sb.setSpacing(0)
+        sidebar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         # Scrolls so that plugins cannot push entries off a short window.
         nav_scroll = QScrollArea()
         nav_scroll.setObjectName("navScroll")
@@ -202,8 +192,8 @@ class MainWindow(QMainWindow):
         nav_list = QWidget()
         nav_list.setObjectName("navList")
         nav = QVBoxLayout(nav_list)
-        nav.setContentsMargins(8, 6, 8, 8)
-        nav.setSpacing(1)
+        nav.setContentsMargins(0, 0, 0, 0)
+        nav.setSpacing(0)
         nav_scroll.setWidget(nav_list)
         sb.addWidget(nav_scroll, 1)
 
@@ -248,21 +238,16 @@ class MainWindow(QMainWindow):
         # Tools
         self._place_tool(CropResizePanel)
         self._layout_index = 1
-        plugins = discover_plugins()
-        for heading, group in TOOL_GROUPS:
-            entries = [(tr(label), cls) for label, cls in group]
-            if heading == "PLUGINS":
-                entries += [(label.strip(), cls) for label, cls in plugins]
-            title = QLabel(tr(heading)); title.setObjectName("navSection")
-            nav.addWidget(title)
-            for label, PanelClass in entries:
-                idx = len(self._by_nav)
-                btn = NavBtn(label)
-                btn.clicked.connect(lambda c, x=idx: self._switch(x))
-                nav.addWidget(btn); self._btns.append((idx, btn))
-                panel = self._place_tool(PanelClass)
-                panel.show_back_button()
-                panel.back_requested.connect(lambda: self._switch(0))
+        entries = [(tr(label), cls) for label, cls in TOOLS[1:]]
+        entries += [(label.strip(), cls) for label, cls in discover_plugins()]
+        for label, PanelClass in entries:
+            idx = len(self._by_nav)
+            btn = NavBtn(label)
+            btn.clicked.connect(lambda c, x=idx: self._switch(x))
+            nav.addWidget(btn); self._btns.append((idx, btn))
+            panel = self._place_tool(PanelClass)
+            panel.show_back_button()
+            panel.back_requested.connect(lambda: self._switch(0))
         nav.addStretch()
 
         # ── App brand at the bottom ────────────────────────────────────────────

@@ -227,52 +227,6 @@ def _describe_os_error(exc):
     return tr('Die Datei konnte nicht geschrieben werden:\n{p0}').format(p0=reason)
 
 
-class CurrentFileBar(QWidget):
-    """Which PDF the tool will work on. Read-only, at the top of every tool.
-
-    It used to carry an "Andere Datei..." button that called
-    AppState.open_pdf() directly. That was a second way into the application
-    that bypassed the first: it swapped the file under the tool without opening
-    a tab, so the page manager's model still described the document that was
-    there before — and every tool reads its pages through that model. Files are
-    opened in the viewer, which is the only place that builds the model to go
-    with them.
-    """
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("currentFileBar")
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 6)
-        layout.setSpacing(8)
-
-        icon = QLabel(tr("PDF:"))
-        icon.setObjectName("dimLabel")
-        icon.setFixedWidth(30)
-        layout.addWidget(icon)
-
-        self.file_label = QLabel(tr("Keine Datei geöffnet — öffne zuerst eine PDF im Page Viewer"))
-        self.file_label.setObjectName("currentFileLabel")
-        self.file_label.setWordWrap(False)
-        # Don't let the (long) filename/placeholder dictate the width of the bar —
-        # otherwise it forces narrow tool sidebars far wider than they should be.
-        self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        layout.addWidget(self.file_label, 1)
-
-        # Update wenn sich die aktuelle PDF ändert
-        AppState.get().pdf_changed.connect(self._update)
-        self._update(AppState.get().current_pdf)
-
-    def _update(self, path: str):
-        if path and os.path.isfile(path):
-            self.file_label.setText(os.path.basename(path))
-            self.file_label.setObjectName("currentFileLabel")
-        else:
-            self.file_label.setText(tr("Keine Datei geöffnet — öffne zuerst eine PDF im Page Viewer"))
-            self.file_label.setObjectName("dimLabel")
-        self.file_label.setStyleSheet("")  # let QSS handle colour
-        self.file_label.style().unpolish(self.file_label)
-        self.file_label.style().polish(self.file_label)
-
 class FileDropList(QListWidget):
     def __init__(self, extensions=("*.pdf",), parent=None):
         super().__init__(parent)
@@ -399,7 +353,7 @@ class BasePanel(QWidget):
         t = _TV
         bg = t["panel_bg"]
         splitter = getattr(self, "_tool_splitter", None)
-        edge = f"border-right:1px solid {t['border']};" if splitter is None else ""
+        edge = f"border-right:1px solid {t['divider']};" if splitter is None else ""
         self._tool_left_w.setStyleSheet(
             f"QWidget#toolLeftPanel{{background:{bg};}}")
         self._tool_scroll.setStyleSheet(
@@ -443,7 +397,7 @@ class BasePanel(QWidget):
         building their own layout. Enter runs the visible tool from the
         options or preview, while arrow keys still navigate the preview.
 
-        Sets self.file_bar / self.log / self.run_btn. Kept vertically compact
+        Sets self.log / self.run_btn. Kept vertically compact
         so the whole column fits without scrolling on typical screens.
         """
         # Read by build_action_row, which runs before this function returns.
@@ -487,10 +441,6 @@ class BasePanel(QWidget):
             lay.addWidget(make_label(tr(self.SUBTITLE), dim=True))
         if not beside_viewer:
             lay.addWidget(make_separator())
-
-        self.file_bar = CurrentFileBar()
-        lay.addWidget(self.file_bar)
-        lay.addWidget(make_separator())
 
         self.build_ui(lay)
 

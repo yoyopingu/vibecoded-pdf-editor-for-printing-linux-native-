@@ -246,8 +246,6 @@ _EN: dict[str, str] = {
     # ── Sidebar ───────────────────────────────────────────────────────────────
     "Seiten-Viewer": "Page Viewer",
     "PLUGINS": "PLUGINS",
-    "INHALT": "CONTENT",
-    "DRUCKVORSTUFE": "PREPRESS",
     "Zurück zu den Werkzeugen": "Back to tools",
     "PDF/X (druckfertig, CMYK)": "PDF/X (press-ready, CMYK)",
 
@@ -317,10 +315,7 @@ _EN: dict[str, str] = {
     "Mehrere Seiten auf groessere Boegen anordnen.":
         "Arrange multiple pages on larger sheets.",
 
-    # ── BasePanel / CurrentFileBar ────────────────────────────────────────────
-    "PDF:": "PDF:",
-    "Keine Datei geöffnet — öffne zuerst eine PDF im Page Viewer":
-        "No file open — open a PDF in the Page Viewer first",
+    # ── BasePanel ────────────────────────────────────────────
     "Log...": "Log...",
     "  Ausführen": "  Run",
 

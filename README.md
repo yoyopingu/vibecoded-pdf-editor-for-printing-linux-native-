@@ -48,19 +48,19 @@ Written in Python with PyQt6. The interface ships in German and English
 **Tools** (left sidebar; an open tool takes the list's place, ← brings it back.
 Crop/Scale is **Layout** in the toolbar.)
 
-| Group | Tool | What it does |
-| --- | --- | --- |
-| | Zuschneiden / Skalieren | set stock, bleed, finished size and cut marks, with optional N-Up |
-| Seiten | Broschüre / Ausschießen | booklet imposition with correct sheet order |
-| | Seitenzahlen | page numbers |
-| Inhalt | OCR — Texterkennung | make scanned PDFs searchable |
-| | Formulare / Reduzieren | fill and flatten AcroForms |
-| Druckvorstufe | Druckvorstufenprüfung | preflight: bleed, fonts, image resolution, colour, layers |
-| | Farbprofil / CMYK | colour profile conversion |
-| | Graustufen | greyscale conversion that refuses to damage a page |
-| Ausgabe | Datei exportieren | save a copy as PDF, press-ready PDF/X-4 (or X-3), image, vector, Office, or text |
-| | Komprimieren | Ghostscript-based size reduction, output validated |
-| Plugins | Plugin-Manager | install your own tool panels |
+| Tool | What it does |
+| --- | --- |
+| Zuschneiden / Skalieren | set stock, bleed, finished size and cut marks, with optional N-Up |
+| Broschüre / Ausschießen | booklet imposition with correct sheet order |
+| Seitenzahlen | page numbers |
+| OCR — Texterkennung | make scanned PDFs searchable |
+| Formulare / Reduzieren | fill and flatten AcroForms |
+| Druckvorstufenprüfung | preflight: bleed, fonts, image resolution, colour, layers |
+| Farbprofil / CMYK | colour profile conversion |
+| Graustufen | greyscale conversion that refuses to damage a page |
+| Datei exportieren | save a copy as PDF, press-ready PDF/X-4 (or X-3), image, vector, Office, or text |
+| Komprimieren | Ghostscript-based size reduction, output validated |
+| Plugin-Manager | install your own tool panels |
 
 ---
 
