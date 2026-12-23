@@ -122,6 +122,33 @@ def test_page_numbers_land_on_the_page_that_is_shown():
         f"on a rotated page the number landed {_dark_side(img)}, not at the bottom")
 
 
+def test_page_numbers_preserve_destination_if_write_fails():
+    from unittest.mock import patch
+    from pypdf import PdfWriter
+
+    _open(FX["normal"])
+    panel = PageNumbersPanel()
+    out = os.path.join(_TMP, "page_numbers_existing.pdf")
+    panel.save_pdf = lambda *_args: out
+    panel.open_result = lambda *_args: None
+    with open(out, "wb") as file:
+        file.write(b"existing output")
+
+    def fail(_writer, stream):
+        stream.write(b"partial output")
+        raise OSError("disk write failed")
+
+    with patch.object(PdfWriter, "write", fail):
+        try:
+            panel._run_action()
+        except OSError:
+            pass
+        else:
+            raise AssertionError("write failure was swallowed")
+    with open(out, "rb") as file:
+        assert file.read() == b"existing output"
+
+
 def test_page_numbers_preview_updates_the_open_page_without_exporting():
     """Option edits stamp the visible page and clearing the tool removes it."""
     vp, single = _open_single_view(FX["normal"])

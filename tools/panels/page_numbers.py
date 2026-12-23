@@ -100,6 +100,8 @@ class PageNumbersPanel(BasePanel):
             field.valueChanged.connect(self._settings_changed)
 
     def _run_action(self):
+        import os
+        import tempfile
         src = self.require_pdf()
         out = self.save_pdf("PDF mit Seitenzahlen speichern als")
         if not out: raise ValueError(tr("Kein Ausgabepfad."))
@@ -139,7 +141,12 @@ class PageNumbersPanel(BasePanel):
             placed = _mat_inv(_display_matrix(box, _inherited_rotate(page)))
             page.merge_transformed_page(
                 PR(packet).pages[0], placed, expand=False)
-        with open(out, "wb") as f: writer.write(f)
+        # A failed write must not truncate an existing destination.
+        with tempfile.TemporaryDirectory(prefix=".copyshop-numbers-",
+                                         dir=os.path.dirname(os.path.abspath(out))) as stage:
+            candidate = os.path.join(stage, "result.pdf")
+            with open(candidate, "wb") as f: writer.write(f)
+            os.replace(candidate, out)
         self._result_path = out
         self.open_result(out, tr("Mit Seitenzahlen"))
-        return tr('Seitenzahlen auf {p0} Seiten hinzugefuegt').format(p0=n - skip)
+        return tr('Seitenzahlen auf {p0} Seiten hinzugefuegt').format(p0=max(0, n - skip))
