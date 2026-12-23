@@ -531,6 +531,31 @@ def test_imposition_rejects_truncated_flattened_forms():
         assert len(pdf.pages) == 2 and "/Annots" in pdf.pages[1].obj
 
 
+def test_booklet_failed_save_preserves_existing_destination():
+    import pikepdf
+    from tools.panels._imposition import _build_impose
+
+    out = os.path.join(_TMP, "booklet_existing_output.pdf")
+    with open(out, "wb") as file:
+        file.write(b"existing output")
+
+    def failed_save(_pdf, path, *_args, **_kwargs):
+        with open(path, "wb") as file:
+            file.write(b"partial output")
+        raise OSError("save failed")
+
+    with patch.object(pikepdf.Pdf, "save", failed_save):
+        try:
+            _build_impose(FX["normal"], out, [[(0, (0, 0, 300, 300))]],
+                          600, 300, True, null_progress(), lambda *_: "done")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("failed save was accepted")
+    with open(out, "rb") as file:
+        assert file.read() == b"existing output"
+
+
 def test_tools_see_the_page_manager():
     """Tools must process the document "Seiten verwalten" is showing. The page
     order, rotations and inserted pages live in an in-memory PageModel until the

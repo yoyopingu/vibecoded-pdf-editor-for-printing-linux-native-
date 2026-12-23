@@ -221,6 +221,26 @@ def _largest_page(doc):
 def _build_impose(src, out, sheets, sheet_w, sheet_h, fit, report, summary, *,
                   sheet_progress=None):
     """Render saddle-stitch sheets with the shared Form-XObject engine."""
+    import os
+    import tempfile
+
+    # A failed save or cancellation must leave an existing destination intact.
+    # Keep staging on the destination filesystem for the final atomic rename.
+    with tempfile.TemporaryDirectory(prefix=".copyshop-booklet-",
+                                     dir=os.path.dirname(os.path.abspath(out))) as stage:
+        candidate = os.path.join(stage, "result.pdf")
+        _, message = _build_impose_staged(
+            src, candidate, sheets, sheet_w, sheet_h, fit, report, summary,
+            sheet_progress=sheet_progress)
+        check = getattr(report, "check", None)
+        if check is not None:
+            check()
+        os.replace(candidate, out)
+    return out, message
+
+
+def _build_impose_staged(src, out, sheets, sheet_w, sheet_h, fit, report, summary, *,
+                         sheet_progress=None):
     from pikepdf import Pdf, Page, Stream, Name
     from tools.i18n import tr
     src_doc = Pdf.open(src)
