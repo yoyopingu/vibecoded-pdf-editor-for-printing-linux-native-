@@ -457,7 +457,6 @@ _EN: dict[str, str] = {
     "Poster": "Poster",
     "Mehrere": "Multiple",
     "Broschüre": "Booklet",
-    "Papier dem Drucker überlassen": "Let the printer choose the paper",
     "Fach: Standard": "Tray: Default",
     "Beidseitig": "Two-sided",
     "Kachel-Skalierung": "Tile scale",
@@ -627,10 +626,9 @@ _EN: dict[str, str] = {
     "Druckauftrag wird vorbereitet…": "Preparing print job…",
     "Druckauftrag abgebrochen.": "Print job cancelled.",
     "Poster, Mehrere und Broschüre benötigen ein bekanntes "
-    "Papierformat. Bitte eine Papiergröße wählen und »Papier dem "
-    "Drucker überlassen« deaktivieren.":
+    "Papierformat. Bitte eine Papiergröße wählen.":
         "Poster, Multiple and Booklet require a known paper size. "
-        "Choose a paper size and disable ‘Leave paper to the printer’.",
+        "Choose a paper size.",
     "Die Vorschau ist noch nicht bereit. Bitte warten, bis alle "
     "Seiteninformationen geladen sind, oder den angezeigten Fehler "
     "beheben.":

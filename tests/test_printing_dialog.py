@@ -263,7 +263,7 @@ def test_scale_pct_is_not_remembered_with_the_rest():
                                   "comments_forms": "form_fields_only",
                                   "handling": "poster", "tile_pct": 180,
                                   "nup_count": 9, "booklet_bind": "right",
-                                  "by_page_size": True, "copies": 9,
+                                  "copies": 9,
                                   "reverse": True})
         saved = prefs.for_printer("office")
         assert "scale_pct" not in saved, saved
@@ -273,7 +273,6 @@ def test_scale_pct_is_not_remembered_with_the_rest():
         assert saved.get("tile_pct") == 180, saved
         assert saved.get("nup_count") == 9, saved
         assert saved.get("booklet_bind") == "right", saved
-        assert saved.get("by_page_size") is True, saved
         assert "copies" not in saved and "reverse" not in saved, saved
 
         tab, dlg = _print_dialog(2, "pct_reset.pdf")

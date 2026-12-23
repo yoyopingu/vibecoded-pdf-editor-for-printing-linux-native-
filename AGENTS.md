@@ -98,7 +98,7 @@ Imports only point downwards.
   empty, and the job sends no `media` option. Guessing A4 is how an SRA3 job
   printed an A4 area. Poster, N-Up and booklet are the exception that needs a
   real sheet: they refuse to print until the operator selects a resolvable
-  stock (and clears "Papier dem Drucker überlassen"). Queue-only sizes keep
+  stock from the paper dropdown. Queue-only sizes keep
   their measured dimensions as a `Custom.…` key; source-sized fallback is never
   allowed for imposed output.
 - A page copied in the page manager is a second entry for the *same* source
@@ -475,7 +475,7 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   `QPushButton`s and would otherwise become the dialog's default button.
   A focused Abbrechen still cancels.
 - Tests reach into the dialog by attribute name (`scale_fit`, `printer_combo`,
-  `by_page_size_check`, `handling`, …). Grep `tests/` before renaming one.
+  `paper_combo`, `handling`, …). Grep `tests/` before renaming one.
 - Form fields: `prepare_print_pdf` in `content.py`. Ghostscript ignores
   `/NeedAppearances`, and a naive page subset drops `/AcroForm`. Both used
   to print empty boxes.

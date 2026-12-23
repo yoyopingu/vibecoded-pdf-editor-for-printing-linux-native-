@@ -37,7 +37,7 @@ _BY_PRINTER = "printing/by_printer"
 # so a one-off 70 % does not quietly shrink the next job.
 REMEMBERED = ("paper", "paper_w", "paper_h", "orientation", "color", "scale",
               "collate", "duplex", "duplex_edge", "paper_source",
-              "comments_forms", "handling", "by_page_size",
+              "comments_forms", "handling",
               "tile_pct", "overlap_mm", "cut_marks", "labels",
               "nup_count", "nup_order", "nup_border", "nup_rotate",
               "booklet_bind", "booklet_side", "booklet_rotate")
@@ -68,7 +68,14 @@ def for_printer(printer_name):
     if not printer_name:
         return {}
     saved = _all().get(printer_name)
-    return dict(saved) if isinstance(saved, dict) else {}
+    if not isinstance(saved, dict):
+        return {}
+    # The old checkbox overrode the dropdown. Preserve the effective paper
+    # so reopening an older job cannot unexpectedly request a specific size.
+    saved = dict(saved)
+    if saved.pop("by_page_size", False) is True:
+        saved["paper"] = ""
+    return saved
 
 
 def remember(printer_name, values, *, make_last=True):

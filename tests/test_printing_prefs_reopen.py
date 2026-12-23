@@ -3,6 +3,23 @@ from tests.support import _app, _spin
 from tests.printing_support import _print_dialog, _stub_queue
 
 
+def test_legacy_paper_override_restores_the_effective_choice():
+    import json
+
+    from tools.printing import prefs
+
+    prefs.forget()
+    try:
+        prefs._settings().setValue(prefs._BY_PRINTER, json.dumps({
+            "office": {"paper": "A3", "by_page_size": True},
+            "press": {"paper": "SRA3", "by_page_size": False},
+        }))
+        assert prefs.for_printer("office") == {"paper": ""}
+        assert prefs.for_printer("press") == {"paper": "SRA3"}
+    finally:
+        prefs.forget()
+
+
 def test_the_dialog_reopens_on_what_was_used_last():
     """It opened on the queue's defaults every time, so the same job printed the
     same way all day meant re-picking the tray, the paper and the sides on every
@@ -50,7 +67,6 @@ def test_the_dialog_reopens_on_what_was_used_last():
             dlg.poster_pct.setValue(150)
             dlg.nup_count.setCurrentIndex(0)          # 2
             dlg.booklet_bind.setCurrentIndex(1)       # right
-            dlg.by_page_size_check.setChecked(True)
             dlg._set_handling("nup")
             prefs.remember("office", dlg._current_settings())
             dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
@@ -63,10 +79,8 @@ def test_the_dialog_reopens_on_what_was_used_last():
             assert dlg2.nup_count.currentData() == 2, "forgot pages/sheet"
             assert dlg2.poster_pct.value() == 150, "forgot tile scale"
             assert dlg2.booklet_bind.currentData() == "right", "forgot bind"
-            assert dlg2.by_page_size_check.isChecked() is True
-            assert dlg2._job_paper() == "", "by-page-size still sends no media"
+            assert dlg2.selected_paper() == "A3"
 
-            dlg2.by_page_size_check.setChecked(False)
             dlg2._set_orient_idx(2)
             dlg2.paper_combo.setCurrentIndex(
                 dlg2.paper_combo.findData(dlg2.PAPER_CUSTOM))

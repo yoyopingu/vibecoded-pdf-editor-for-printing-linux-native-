@@ -235,7 +235,6 @@ def test_poster_preview_navigates_pdf_pages_and_counts_the_current_grid():
     try:
         dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData(PDF_PRINTER))
         dlg.paper_combo.setCurrentIndex(dlg.paper_combo.findData("A4"))
-        dlg.by_page_size_check.setChecked(False)
         dlg._set_orient_idx(1)
         dlg._handling_bar.setCurrentIndex(1)
         dlg.poster_pct.setValue(200)

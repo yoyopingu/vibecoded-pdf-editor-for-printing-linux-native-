@@ -521,16 +521,9 @@ class PrintDialog(QDialog):
             "page_count": n,
         }
 
-    def _job_paper(self):
-        """Media name sent with the job. Empty when the checkbox hands the
-        paper to the printer, overriding whatever the combo has selected."""
-        if self.by_page_size_check.isChecked():
-            return ""
-        return self.selected_paper()
-
     def _imposition_paper(self):
         """Resolvable stock for an imposed sheet, or "" when it is unknown."""
-        key = self._job_paper()
+        key = self.selected_paper()
         return key if paper_size_pt(key) is not None else ""
 
     def _validate_imposition_paper(self):
@@ -540,8 +533,7 @@ class PrintDialog(QDialog):
             return True
         self.status_lbl.setText(tr(
             "Poster, Mehrere und Broschüre benötigen ein bekanntes "
-            "Papierformat. Bitte eine Papiergröße wählen und »Papier dem "
-            "Drucker überlassen« deaktivieren."))
+            "Papierformat. Bitte eine Papiergröße wählen."))
         return False
 
     def _selected_pages_text(self):
@@ -826,15 +818,6 @@ class PrintDialog(QDialog):
         size_col.addWidget(self.scale_shrink)
         self._scale_group.idToggled.connect(lambda _i, _on: self._sync_scale_pct())
         self._sync_scale_pct()
-        # Not a fourth scale mode — its own row, with air above it, so the
-        # tick box is not crushed against "Verkleinern".
-        size_col.addSpacing(6)
-        # Was "Papierfach nach PDF-Seitengröße" — it promised a tray picked
-        # per PDF page size, which no job here has ever done: one lp job
-        # carries one media name, and the box has only ever meant "send no
-        # media name at all". The label now says what the box does.
-        self.by_page_size_check = QCheckBox(tr("Papier dem Drucker überlassen"))
-        self.by_page_size_check.setMinimumHeight(24)
 
         def _plbl(text):
             l = QLabel(text)
@@ -945,7 +928,6 @@ class PrintDialog(QDialog):
         # a dark band that looked like a hole in the group.
         pane_host.setStyleSheet(
             "QWidget#printPaneHost{background:transparent;}")
-        pane_host.setMinimumHeight(96)
         ph = QVBoxLayout(pane_host)
         ph.setContentsMargins(0, 0, 0, 0)
         ph.setSpacing(0)
@@ -955,7 +937,6 @@ class PrintDialog(QDialog):
             pane.setMinimumHeight(84)
             ph.addWidget(pane)
             pane.hide()
-        ph.addWidget(self.by_page_size_check)
         size_pane.show()
         self._size_pane = size_pane
         hl.addWidget(pane_host)
@@ -1182,8 +1163,7 @@ class PrintDialog(QDialog):
                 (self.booklet_bind, "currentIndexChanged"),
                 (self.booklet_from, "valueChanged"),
                 (self.booklet_to, "valueChanged"),
-                (self.booklet_rotate, "toggled"),
-                (self.by_page_size_check, "toggled")):
+                (self.booklet_rotate, "toggled")):
             getattr(widget, signal).connect(self._note_user_change)
 
         # All widgets created — populate printers (triggers _on_printer_changed)
@@ -1200,7 +1180,6 @@ class PrintDialog(QDialog):
         for field in (self.paper_w_mm, self.paper_h_mm):
             field.valueChanged.connect(self._sync_preview)
             field.valueChanged.connect(self._note_user_change)
-        self.by_page_size_check.toggled.connect(self._sync_preview)
         self.comments_combo.currentIndexChanged.connect(self._sync_preview)
 
         # Preview follows the page selection (all / current page / range)
@@ -1614,7 +1593,6 @@ class PrintDialog(QDialog):
                              else None),
             "comments_forms": self.comments_combo.currentData(),
             "handling":     self.handling,
-            "by_page_size": self.by_page_size_check.isChecked(),
             "tile_pct":     opts["tile_pct"],
             "overlap_mm":   opts["overlap_mm"],
             "cut_marks":    opts["cut_marks"],
@@ -1685,8 +1663,6 @@ class PrintDialog(QDialog):
         if source and len(source) == 2 and source[0] == self._source_keyword:
             _combo_by_data(self.source_combo, source[1])
 
-        if isinstance(saved.get("by_page_size"), bool):
-            self.by_page_size_check.setChecked(saved["by_page_size"])
         if isinstance(saved.get("tile_pct"), int):
             self.poster_pct.setValue(saved["tile_pct"])
         if isinstance(saved.get("overlap_mm"), int):
@@ -2045,7 +2021,7 @@ class PrintDialog(QDialog):
         self._preview.update_settings(
             scale_idx  = self._scale_index(),
             scale_pct  = self.scale_pct.value(),
-            paper_key  = (self._job_paper() if self.handling == "size"
+            paper_key  = (self.selected_paper() if self.handling == "size"
                           else self._imposition_paper()),
             orient_idx = self.orient_idx,
             margin_mm  = 0.0 if self._is_pdf_printer() else self._hw_margin_mm,
@@ -2056,8 +2032,7 @@ class PrintDialog(QDialog):
         )
 
     def _sync_orientation_controls(self):
-        paper = (self._job_paper() if self.handling == "size"
-                 else self._imposition_paper())
+        paper = self.selected_paper()
         enabled = self.handling != "booklet" and paper_size_pt(paper) is not None
         for button in self._orient_btns:
             button.setEnabled(enabled and not self._printing)
@@ -2126,7 +2101,7 @@ class PrintDialog(QDialog):
                   self.range_edit, self.reverse_check, self.bitmap_check, self.bitmap_dpi,
                   self._handling_bar,
                   self.scale_fit, self.scale_fixed, self.scale_shrink,
-                  self.scale_pct, self.by_page_size_check,
+                  self.scale_pct,
                   self.poster_pct, self.poster_overlap,
                   self.poster_cutmarks, self.poster_labels,
                   self.nup_count, self.nup_order,
@@ -2209,7 +2184,7 @@ class PrintDialog(QDialog):
         paper_source = (self._source_keyword, choice) if choice else None
         scale_idx  = self._scale_index()
         scale_pct  = self.scale_pct.value()
-        paper_key  = self._job_paper()
+        paper_key  = self.selected_paper()
         orient_idx = self.orient_idx
 
         n = len(pages_to_print)

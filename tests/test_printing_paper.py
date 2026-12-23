@@ -244,20 +244,16 @@ def test_imposed_modes_require_explicit_resolvable_paper():
     try:
         assert _wait_for(lambda: dlg.printer_combo.findData(PDF_PRINTER) >= 0)
         dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData(PDF_PRINTER))
-        dlg._handling_bar.setCurrentIndex(1)
-        assert dlg.by_page_size_check.isVisibleTo(dlg), \
-            "the imposed-paper blocker must remain visible outside Size mode"
         dlg._ask_print_pdf_path = lambda: (_ for _ in ()).throw(
             AssertionError("save dialog opened without paper"))
-        dlg._do_print()
-        assert "Papierformat" in dlg.status_lbl.text()
-        assert dlg._print_job is None
+        for mode in ("poster", "nup", "booklet"):
+            dlg._set_handling(mode)
+            dlg.paper_combo.setCurrentIndex(dlg.paper_combo.findData(""))
+            dlg._do_print()
+            assert "Bitte eine Papiergröße wählen." in dlg.status_lbl.text()
+            assert dlg._print_job is None
 
-        paper = dlg.paper_combo.findData("A4")
-        dlg.paper_combo.setCurrentIndex(paper)
-        dlg.by_page_size_check.setChecked(True)
-        dlg._do_print()
-        assert "Papierformat" in dlg.status_lbl.text()
-        assert dlg._print_job is None
+            dlg.paper_combo.setCurrentIndex(dlg.paper_combo.findData("A4"))
+            assert dlg._validate_imposition_paper()
     finally:
         dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
