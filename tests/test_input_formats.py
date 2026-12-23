@@ -13,7 +13,7 @@ from pypdf import PdfReader
 from tests.support import _TMP, _app
 from tools.input_formats import IMAGE_EXTS, OFFICE_EXTS, ALL_EXTS, _registry_extensions
 from tools.jobs import Cancelled, null_progress
-from tools.multi_open import convert_to_pdf, file_dialog_filter, images_to_pdf_bytes, classify
+from tools.multi_open import convert_files, convert_to_pdf, file_dialog_filter, images_to_pdf_bytes, classify
 from tools.viewer.merge import FileCard
 
 
@@ -80,6 +80,42 @@ def test_floating_point_image_gets_a_nonblank_display_range():
         out = convert_to_pdf(path, folder)
         image = PdfReader(out).pages[0].images[0].image
         assert image.getextrema() == (0, 255)
+
+
+def test_mirrored_jpeg_preserves_physical_size_after_transpose():
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        path = os.path.join(folder, 'mirrored.jpg')
+        image = Image.new('RGB', (400, 200), 'red')
+        exif = image.getexif()
+        exif[274] = 5
+        image.save(path, dpi=(100, 200), exif=exif)
+        page = PdfReader(io.BytesIO(images_to_pdf_bytes([path]))).pages[0]
+        assert abs(float(page.mediabox.width) - 72) < 0.1
+        assert abs(float(page.mediabox.height) - 288) < 0.1
+
+
+def test_transposed_alpha_image_preserves_physical_size():
+    from tools.multi_open import _decoded_image_pdf
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        path = os.path.join(folder, 'alpha.png')
+        image = Image.new('RGBA', (400, 200), (255, 0, 0, 128))
+        exif = image.getexif()
+        exif[274] = 6
+        image.save(path, dpi=(100, 200), exif=exif)
+        page = PdfReader(io.BytesIO(_decoded_image_pdf(path))).pages[0]
+        assert abs(float(page.mediabox.width) - 72) < 0.1
+        assert abs(float(page.mediabox.height) - 288) < 0.1
+
+
+def test_batch_conversion_propagates_cancellation():
+    with patch('tools.multi_open.convert_to_pdf', side_effect=Cancelled):
+        try:
+            convert_files(['one.png', 'two.png'], _TMP)
+        except Cancelled:
+            pass
+        else:
+            raise AssertionError('cancellation was reported as a conversion failure')
 
 
 def test_postscript_and_eps_convert_with_their_original_page_geometry():

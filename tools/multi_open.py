@@ -15,7 +15,7 @@ import img2pdf
 from pathlib import Path
 from tools.input_formats import ALL_EXTS, IMAGE_EXTS, OFFICE_EXTS, PDF_EXT, POSTSCRIPT_EXTS
 from tools.ghostscript import require_ghostscript
-from tools.jobs import Progress, null_progress
+from tools.jobs import Cancelled, Progress, null_progress
 from tools.i18n import tr
 
 # ── What this app can turn into a PDF ────────────────────────────────────────
@@ -165,12 +165,17 @@ def _one_image_pdf(path):
             import io
             from PIL import Image, ImageOps
             with Image.open(path) as image:
+                orientation = image.getexif().get(274)
                 corrected = ImageOps.exif_transpose(image)
                 if corrected.mode not in ("1", "L", "RGB"):
                     corrected = corrected.convert("RGB")
                 buf = io.BytesIO()
-                corrected.save(buf, format="PNG",
-                               icc_profile=image.info.get("icc_profile"))
+                options = {'icc_profile': image.info.get('icc_profile')}
+                dpi = image.info.get('dpi')
+                if dpi:
+                    # Transposing the pixels also transposes their physical axes.
+                    options['dpi'] = dpi[::-1] if orientation in (5, 7) else dpi
+                corrected.save(buf, format="PNG", **options)
             return img2pdf.convert(buf.getvalue())
         return img2pdf.convert(
             path, first_frame_only=True, rotation=img2pdf.Rotation.ifvalid)
@@ -197,6 +202,7 @@ def _decoded_image_pdf(path):
     def frames():
         with Image.open(path) as image:
             for frame in ImageSequence.Iterator(image):
+                orientation = frame.getexif().get(274)
                 corrected = ImageOps.exif_transpose(frame)
                 if corrected.mode in ('F', 'I'):
                     low, high = corrected.getextrema()
@@ -207,8 +213,9 @@ def _decoded_image_pdf(path):
                     corrected = corrected.convert('RGBA' if 'A' in corrected.getbands() else 'RGB')
                 buf = io.BytesIO()
                 options = {'icc_profile': image.info.get('icc_profile')}
-                if image.info.get('dpi'):
-                    options['dpi'] = image.info['dpi']
+                dpi = frame.info.get('dpi')
+                if dpi:
+                    options['dpi'] = dpi[::-1] if orientation in (5, 6, 7, 8) else dpi
                 corrected.save(buf, format='PNG', **options)
                 yield img2pdf.convert(buf.getvalue())
     return _concat_pdf_bytes(frames())
@@ -251,6 +258,8 @@ def convert_files(paths, out_dir, job=None):
             job.report(tr("Verarbeite: {p0}").format(p0=os.path.basename(path)))
         try:
             pdfs.append(convert_to_pdf(path, out_dir, Progress(job) if job is not None else None))
+        except Cancelled:
+            raise
         except Exception as e:
             failures.append((path, str(e)))
             pdfs.append(None)
