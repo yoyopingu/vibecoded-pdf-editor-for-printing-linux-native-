@@ -658,6 +658,23 @@ def test_content_streams_are_joined_not_accumulated():
     return f"400 parts, {len(data)/1e6:.1f} MB in {elapsed*1000:.0f} ms"
 
 
+def test_unreadable_colour_stream_does_not_make_page_grey():
+    import pikepdf
+    from tools.colorspace import is_grey_only, page_colorspaces
+
+    src = os.path.join(_TMP, "unreadable_colour_stream.pdf")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page()
+        page.obj.Resources = pikepdf.Dictionary(
+            ColorSpace=pikepdf.Dictionary(G=pikepdf.Name.DeviceGray))
+        page.obj.Contents = pikepdf.Stream(pdf, b"invalid compressed data",
+                                          Filter=pikepdf.Name.FlateDecode)
+        pdf.save(src, compress_streams=False)
+    names = page_colorspaces(src, 0)
+    assert "/DeviceGray" in names
+    assert not is_grey_only(names), names
+
+
 def test_a_stream_shared_between_pages_is_read_once():
     """Pages that share a content stream are one scan, not one per page.
 

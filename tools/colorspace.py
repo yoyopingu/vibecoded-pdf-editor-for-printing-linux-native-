@@ -156,6 +156,7 @@ def colour_operators(data):
 
 
 _MAX_FORM_DEPTH = 8
+_UNKNOWN = "/Unknown"  # incomplete scans must never qualify as grey-only
 
 # (file revision, page index) -> frozenset of names. Keyed on the revision the
 # document cache uses, so a file rewritten in place — which the page manager does
@@ -201,28 +202,19 @@ def _content_bytes(obj, pikepdf):
             # megabytes when decompressed, and += copies everything read so far
             # on every part — quadratic in the number of parts, which the page
             # manager produces freely (every inserted operation is a new one).
-            parts = []
-            for c in contents:
-                try:
-                    parts.append(c.read_bytes())
-                except Exception:
-                    logging.debug("colorspace: unreadable content stream", exc_info=True)
-            return b"".join(parts)
+            return b"".join(c.read_bytes() for c in contents)
         if contents is not None:
-            try:
-                return contents.read_bytes()
-            except Exception:
-                logging.debug("colorspace: unreadable content stream", exc_info=True)
+            return contents.read_bytes()
         return b''
-    try:
-        return bytes(obj.read_bytes())
-    except Exception:
+    if obj.get("/Type") == pikepdf.Name("/Page"):
         return b""
+    return bytes(obj.read_bytes())
 
 
 def _scan(obj, found, pikepdf, rev, depth=0, seen=None):
     """Collect colour-space names from `obj` and anything it draws."""
     if depth > _MAX_FORM_DEPTH:
+        found.add(_UNKNOWN)
         return
     seen = set() if seen is None else seen
 
@@ -238,6 +230,7 @@ def _scan(obj, found, pikepdf, rev, depth=0, seen=None):
                     found.add(_name_of(v))
                 except Exception:
                     logging.debug("colorspace: bad /ColorSpace entry", exc_info=True)
+                    found.add(_UNKNOWN)
         xobj = res.get("/XObject")
         if isinstance(xobj, pikepdf.Dictionary):
             for v in xobj.values():
@@ -257,6 +250,7 @@ def _scan(obj, found, pikepdf, rev, depth=0, seen=None):
                             _scan(v, found, pikepdf, rev, depth + 1, seen)
                 except Exception:
                     logging.debug("colorspace: bad /XObject entry", exc_info=True)
+                    found.add(_UNKNOWN)
 
     # Always, not only when the resources gave nothing: vector fills live here
     # and nowhere else.
@@ -264,6 +258,7 @@ def _scan(obj, found, pikepdf, rev, depth=0, seen=None):
         found |= _content_names(obj, pikepdf, rev)
     except Exception:
         logging.debug("colorspace: content scan failed", exc_info=True)
+        found.add(_UNKNOWN)
 
 
 def _page_names(page, pikepdf, rev):
