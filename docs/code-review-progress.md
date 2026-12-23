@@ -1,0 +1,55 @@
+# Code review progress
+
+This is the handoff for the ongoing bug and code-structure sweep. Read it
+before choosing the next section, and update it after each review. A file being
+listed here means only the described paths were examined; it does not certify
+the entire file or rule out other bugs. Do not equate changed files or passing
+tests with complete review coverage.
+
+The user prefers sustained sweeps across multiple sections when practical,
+with fixes, suitable tests and separate reviewable commits, rather than stopping
+after one small change. Preserve the rules in `AGENTS.md` while doing so.
+
+## Coverage recorded so far
+
+The recent review commits run from `6e5f170` through `70a94fd`. Older commits
+may contain further reviews, but their scope has not been reconstructed here.
+
+| Area | Examined and fixed | Important limits |
+| --- | --- | --- |
+| Render cache and queue | Revision-cache bounds and locking; document-handle/page-cache ownership; dropped-task cancellation and queue ordering. | The rest of raster, region, image, appearance and viewer-render behavior still needs a systematic pass. |
+| Input conversion | Image orientation, dimensions and cancellation in `tools/multi_open.py`. | This was not a comprehensive audit of every input format and open path. |
+| Paper and jobs | Saved custom paper validation; bounded subprocess worker threads and timeout handling; recovery errors after cancellation. | Other settings, job lifecycle and concurrent interactions remain to be examined. |
+| Colour scan and verification | NUL-separated PDF colour operands; incomplete scans treated as unknown; verification document cleanup on open failure. | Not a complete audit of colour classification, every form/resource type or verification algorithms. |
+| Shell and plugins | Single-instance message framing; read-only plugin discovery. | Most shell, settings, input handling, crash reporting and plugin behavior remain unchecked. |
+| Page selection | Bounds for large page-selection ranges in `tools/viewer/model.py`. | Most of the viewer, page manager, text editor, tab and drag/drop code remains to be swept. |
+| Booklet and N-up imposition | Mixed-size unscaled booklet geometry, annotation flattening checks, and staged booklet publication. | Geometry, marks, all ordering modes and the wider crop/scale pipeline have not received a complete review. |
+| Document export | Snapshot completeness and visible boxes; per-page render isolation; EPUB reader cleanup; overwrite confirmation for dangling symlinks; rollback, recovery and cancellation during publication. | Format-specific fidelity, uncommon filesystems, concurrent filesystem changes and other UI paths still need review. |
+| Other tool output | Staged publication for forms, CMYK, compression, PDF/X and page numbering; page-count validation where fixed. | These changes reviewed specific failure paths, not the full implementation of those tools. |
+
+The printing suite passed 120 tests during the imposition work; affected
+print-imposition and handling tests were rerun after the booklet publication
+change. Export, cancellation and hygiene tests passed after the latest export
+work. This is historical validation, not a claim about future changes.
+
+## Suggested next sections
+
+1. **Viewer and page manager:** `tools/viewer/`, especially model mutations,
+   undo/redo, save/rebase, cross-tab moves, text editing and widget lifetimes.
+2. **Crop/scale and prepress:** `tools/panels/crop_resize.py`, `_press_boxes.py`,
+   `_cropmarks.py`, `_prepress.py` and their preview/export geometry.
+3. **Printing:** systematically trace `dialog.py`, `prefs.py`, `preview.py`,
+   `handling.py`, `content.py` and `spool.py` from operator settings through
+   handoff. Parts of imposition and printing have been tested and examined;
+   do not assume the whole subsystem was reviewed.
+4. **Remaining sidebar tools:** grayscale, OCR, preflight, colour and forms,
+   including cancellation, page-manager snapshots, output safety and external
+   program errors.
+5. **Remaining infrastructure:** render raster/region/image paths, shell
+   settings and shutdown, input-format edge cases, and top-level services.
+
+At the last inventory, `tools/` contained roughly 34,770 lines in 90 Python
+files. More than half likely still needs systematic review, but this is a
+rough planning estimate, not measured coverage. Update this ledger with the
+specific behavior examined, relevant commits, tests and unresolved findings;
+avoid marking a whole subsystem complete based on a narrow fix.

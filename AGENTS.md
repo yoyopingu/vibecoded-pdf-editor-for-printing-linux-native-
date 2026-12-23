@@ -10,6 +10,9 @@ short version plus the rules that keep an edit from undoing a previous fix.
 Read the comment above the function you are about to change: the reasons are
 written there, and a lot of them exist because the obvious version was wrong.
 
+For ongoing codebase review work, read and update `docs/code-review-progress.md`.
+It records which paths were examined, their limits, and the next areas to sweep.
+
 ## Commands
 
 ```bash
