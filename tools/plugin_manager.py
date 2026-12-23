@@ -1,5 +1,5 @@
 """Plugin Manager v3"""
-import os, sys, importlib.util
+import os, sys, importlib.util, logging
 from PyQt6.QtWidgets import (
     QVBoxLayout, QPushButton,
     QListWidget, QListWidgetItem, QTextEdit, QFileDialog, QGroupBox
@@ -12,9 +12,17 @@ PLUGIN_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "plugins")
 
 
 def discover_plugins(plugin_dir=PLUGIN_DIR):
-    os.makedirs(plugin_dir, exist_ok=True)
+    # Discovery runs during window construction, including from read-only
+    # installations. Creating the directory belongs to install/open, not scan.
+    try:
+        filenames = sorted(os.listdir(plugin_dir))
+    except FileNotFoundError:
+        return []
+    except OSError:
+        logging.warning("Could not read plugin directory %s", plugin_dir, exc_info=True)
+        return []
     results = []
-    for fname in sorted(os.listdir(plugin_dir)):
+    for fname in filenames:
         if not fname.endswith(".py") or fname.startswith("_"): continue
         fpath = os.path.join(plugin_dir, fname)
         try:

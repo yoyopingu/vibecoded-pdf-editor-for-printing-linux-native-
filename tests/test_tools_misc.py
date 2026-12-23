@@ -475,3 +475,16 @@ def test_special_cases_are_reported_rather_than_dumped():
     finally:
         os.chmod(ro_dir, 0o700)
     return f"{len(TOOLS)} tools, both cases reported as messages"
+
+
+def test_plugin_discovery_tolerates_missing_or_unreadable_directory():
+    from unittest.mock import patch
+    from tools.plugin_manager import discover_plugins
+
+    with tempfile.TemporaryDirectory() as root:
+        missing = os.path.join(root, "plugins")
+        assert discover_plugins(missing) == []
+        assert not os.path.exists(missing)
+        with patch("tools.plugin_manager.os.listdir", side_effect=PermissionError("denied")):
+            assert discover_plugins(root) == []
+
