@@ -81,6 +81,8 @@ def test_nup_and_booklet_previews_match_printed_sheets():
         assert _wait_for(lambda: len(pv._sizes) == 8)
         paper = (200, 300)
         scenarios = [
+            ('nup', [3, 5], {'count': 2, 'order': 'h', 'nup_rotate': True,
+                             'border': True}),
             ('nup', list(range(8)), {'count': 6, 'order': 'v', 'nup_rotate': True,
                                      'border': True}),
             ('nup', list(reversed(range(8))), {'count': 6, 'order': 'vr', 'nup_rotate': False}),
@@ -138,18 +140,26 @@ def test_poster_overview_shows_opposite_corners_and_matches_tile_count():
             scale = min(406 / w, 406 / h)
             x, y = (420 - w * scale) / 2, (420 - h * scale) / 2
             aw, ah = layout.artwork
-            top_left = preview.pixelColor(round(x + .1 * aw * scale), round(y + .1 * ah * scale))
-            bottom_right = preview.pixelColor(round(x + .9 * aw * scale), round(y + .9 * ah * scale))
+            inset_x, inset_y = layout.artwork_offset
+            dpr = preview.devicePixelRatio()
+
+            def pixel(px, py):
+                return preview.pixelColor(round(px * dpr), round(py * dpr))
+
+            top_left = pixel(x + (inset_x + .1 * aw) * scale,
+                             y + (inset_y + .1 * ah) * scale)
+            bottom_right = pixel(x + (inset_x + .9 * aw) * scale,
+                                 y + (inset_y + .9 * ah) * scale)
             assert top_left == QColor("black")
             assert bottom_right == QColor("red")
-            grid_x = round(x + layout.step[0] * scale)
-            assert any(preview.pixelColor(gx, round(y + 15)) == QColor(_TV["acc"])
-                       for gx in range(grid_x - 1, grid_x + 2))
+            grid_x = x + layout.step[0] * scale
+            assert any(pixel(grid_x + offset / dpr, y + 15) == QColor(_TV["acc"])
+                       for offset in (-1, 0, 1))
             if overlap:
-                # The last row and column leave deliberately unused stock.
-                outside_art = preview.pixelColor(round(x + (aw + w) * scale / 2),
-                                                 round(y + (ah + h) * scale / 2))
-                assert outside_art == QColor(230, 234, 241)
+                # Leaves equal unused stock on all four sides.
+                for dx in (inset_x / 2, w - inset_x / 2):
+                    for dy in (inset_y / 2, h - inset_y / 2):
+                        assert pixel(x + dx * scale, y + dy * scale) == QColor(230, 234, 241)
             pv._next_page()
             assert _wait_for(lambda: set(pv._images) == {1})
             assert pv._page_lbl.text().startswith("Seite 2")
@@ -223,3 +233,39 @@ def test_poster_caption_reports_effective_clamped_overlap():
             pv.close()
             pv.deleteLater()
             _app.processEvents()
+
+
+
+def test_preview_renders_more_source_pixels_when_the_canvas_grows():
+    src = _source()
+    pv = _PrintPreview(src, PageModel(8))
+    pv.set_pages([0])
+    pv.resize(316, 350)
+    pv.show()
+
+    def source_edge():
+        if pv._pixmap is None:
+            return 0
+        return max(pv._pixmap.width(), pv._pixmap.height())
+
+    try:
+        assert _wait_for(lambda: source_edge() >= pv._source_targets()[0])
+        small = source_edge()
+        pv.resize(316, 710)
+        assert _wait_for(lambda: source_edge() > small)
+        assert 2 * pv._canvas.width() <= source_edge() <= 2049
+        composed = pv._canvas.pixmap()
+        dpr = pv._canvas.devicePixelRatioF()
+        assert composed.devicePixelRatio() == dpr
+        assert abs(composed.width() / dpr - pv._canvas.width()) <= 1
+
+        # A blank booklet back has raster targets for zero source pages.
+        pv.update_settings(0, "A4", 1, 0, handling="booklet")
+        pv._next_page()
+        assert pv._current == 1
+        assert pv._source_targets() == {}
+    finally:
+        pv.cancel_pending()
+        pv.close()
+        pv.deleteLater()
+        _app.processEvents()

@@ -82,23 +82,25 @@ def test_poster_200_percent_a4_is_four_tiles():
 def test_poster_overlap_shares_pixels_on_adjacent_tiles():
     """Overlap shares the join and adds tiles to preserve the outer edges."""
     from tools.printing.handling import build_poster_pdf
-    from tools.printing.spool import paper_size_pt
+    from tools.pagebox import MM_TO_PT
 
-    paper = paper_size_pt("A4")
-    src = _poster_src("poster_ov.pdf", n=1, mark="center")
+    src = os.path.join(_TMP, "poster_overlap_shared.pdf")
+    pdf = canvas.Canvas(src, pagesize=(200, 300))
+    pdf.rect(53, 260, 4, 10, fill=1, stroke=0)
+    pdf.showPage()
+    pdf.save()
     none = os.path.join(_TMP, "poster_ov0.pdf")
-    some = os.path.join(_TMP, "poster_ov30.pdf")
-    assert build_poster_pdf(src, [0], paper, 200, 0, False, False, none) == 4
-    assert build_poster_pdf(src, [0], paper, 200, 30, False, False, some) == 9
+    some = os.path.join(_TMP, "poster_ov20pt.pdf")
+    assert build_poster_pdf(src, [0], (200, 300), 200, 0, False, False, none) == 4
+    assert build_poster_pdf(
+        src, [0], (200, 300), 200, 20 / MM_TO_PT, False, False, some) == 9
 
-    # Top-right tile (col 1, row 0) is page 1. The centre mark sits on
-    # the join — left and bottom edges of that tile — so a patch 50 pt
-    # in from the left, along the bottom, is empty without overlap and
-    # holds the mark once the step shrinks by 30 mm.
-    patch = (50, 0, 80, 90)
-    assert _poster_dark(none, 1, patch) < 30, "centre mark leaked without overlap"
-    assert _poster_dark(some, 1, patch) > 200, "overlap did not pull the join in"
-    return "30 mm overlap adds coverage tiles and shares the centre mark"
+    # The 560 × 860 grid centers a 400 × 600 image with an inset of
+    # (80, 130) from the top left. The stripe then straddles the first
+    # overlap at x=190. It appears on both adjacent sheets at the same y.
+    assert _poster_dark(none, 1, (4, 90, 12, 20)) < 30
+    assert _poster_dark(some, 0, (184, 90, 12, 20)) > 250
+    assert _poster_dark(some, 1, (4, 90, 12, 20)) > 250
 
 
 def test_poster_overlap_keeps_the_bottom_right_source_corner():
@@ -113,13 +115,38 @@ def test_poster_overlap_keeps_the_bottom_right_source_corner():
     out = os.path.join(_TMP, "poster_outer_corner_out.pdf")
     assert build_poster_pdf(src, None, (200, 300), 200, 10,
                             False, False, out) == 9
-    # The mark lies beyond the coverage of the old 2x2 grid. On the last
-    # tile its coordinates are original*2 minus two advances, in each axis.
+    # Centering in the assembled grid leaves equal margins on both sides.
     overlap = 10 * MM_TO_PT
-    x = 190 * 2 - 2 * (200 - overlap)
-    y = 2 * 2 + 300 - 600 + 2 * (300 - overlap)
+    inset_x = (200 + 2 * (200 - overlap) - 400) / 2
+    inset_y = (300 + 2 * (300 - overlap) - 600) / 2
+    x = 190 * 2 + inset_x - 2 * (200 - overlap)
+    y = 2 * 2 + 300 - 600 - inset_y + 2 * (300 - overlap)
     assert _poster_dark(out, 8, (x, y, 16, 16), scale=2) > 800, \
         "overlap lost the bottom-right corner"
+
+
+def test_poster_centres_artwork_on_a_six_sheet_a4_grid():
+    from tools.printing.handling import build_poster_pdf
+
+    paper_w, paper_h = A4
+    src = os.path.join(_TMP, "poster_centred_src.pdf")
+    pdf = canvas.Canvas(src, pagesize=(2.4 * paper_w, 1.6 * paper_h))
+    pdf.rect(0, 0, 2.4 * paper_w, 1.6 * paper_h, fill=1, stroke=0)
+    pdf.showPage()
+    pdf.save()
+    out = os.path.join(_TMP, "poster_centred_out.pdf")
+    assert build_poster_pdf(src, None, A4, 100, 0, False, False, out) == 6
+
+    left = 0.3 * paper_w
+    bottom = 0.2 * paper_h
+    assert _poster_dark(out, 0, (left - 15, paper_h / 2, 10, 10)) == 0
+    assert _poster_dark(out, 0, (left + 5, paper_h / 2, 10, 10)) > 100
+    assert _poster_dark(out, 2, (paper_w - left + 5, paper_h / 2, 10, 10)) == 0
+    assert _poster_dark(out, 2, (paper_w - left - 15, paper_h / 2, 10, 10)) > 100
+    assert _poster_dark(out, 1, (paper_w / 2, paper_h - bottom + 5, 10, 10)) == 0
+    assert _poster_dark(out, 1, (paper_w / 2, paper_h - bottom - 15, 10, 10)) > 100
+    assert _poster_dark(out, 4, (paper_w / 2, bottom - 15, 10, 10)) == 0
+    assert _poster_dark(out, 4, (paper_w / 2, bottom + 5, 10, 10)) > 100
 
 
 def test_physical_poster_fit_keeps_all_four_source_edges():

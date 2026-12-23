@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import math
 import os
 
-from tools.pagebox import MM_TO_PT, is_quarter_turned
+from tools.pagebox import MM_TO_PT, displayed_size, is_quarter_turned
 from tools.printing.progress import page_update
 from tools.panels._imposition import (
     FIT_EPS_PT, form_factory, _flatten_annots, _slot_placement)
@@ -198,6 +198,7 @@ def build_poster_pdf(src, pages, paper_pts, tile_pct, overlap_mm, cut_marks,
             paper_w, paper_h = layout.paper
             scaled_w, scaled_h = layout.artwork
             step_w, step_h = layout.step
+            offset_x, offset_y = layout.artwork_offset
             mark_ops = _inward_cut_marks(paper_w, paper_h) if want_marks else None
             for row in range(layout.rows):    # row 0 = top of the page
                 for col in range(layout.columns):
@@ -207,9 +208,10 @@ def build_poster_pdf(src, pages, paper_pts, tile_pct, overlap_mm, cut_marks,
                     sheet = Page(out_doc.add_blank_page(
                         page_size=(paper_w, paper_h)))
                     xobj = sheet.add_resource(fx, Name.XObject, prefix="Pst")
-                    tx = -col * step_w
-                    # PDF y grows up; the first row is the top of the poster.
-                    ty = paper_h - scaled_h + row * step_h
+                    tx = offset_x - col * step_w
+                    # Both preview and tiling use an inset from the top of
+                    # the assembled sheets. PDF coordinates grow upwards.
+                    ty = paper_h - scaled_h - offset_y + row * step_h
                     rect = (tx, ty, tx + scaled_w, ty + scaled_h)
                     s, cmx, cmy = _slot_placement(
                         box, rot, rect, fixed_scale=layout.scale)
@@ -355,6 +357,7 @@ class PreviewSlot:
 class PreviewSheet:
     size: tuple
     slots: tuple
+    grid: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -371,6 +374,12 @@ class PosterLayout:
         """Bounds of the assembled sheets, including unused stock at the edges."""
         return (max(self.artwork[0], self.paper[0] + (self.columns - 1) * self.step[0]),
                 max(self.artwork[1], self.paper[1] + (self.rows - 1) * self.step[1]))
+
+    @property
+    def artwork_offset(self):
+        full_w, full_h = self.size
+        art_w, art_h = self.artwork
+        return (full_w - art_w) / 2, (full_h - art_h) / 2
 
     @property
     def count(self):
@@ -402,16 +411,17 @@ def preview_sheets(sizes, paper_pts, orient_idx, mode, opts, *, physical=False):
         return [poster_layout(size, paper, tile_pct, overlap)
                 for size, paper in zip(sizes, paper_sizes)]
     sw, sh = sheet_size(paper_pts, orient_idx, sizes, mode, physical=physical)
+    grid = ()
     if mode == "nup":
-        cols, rows = nup_grid(opts.get("count", 4))
-        count = cols * rows
-        params = _nup_params(sw, sh, cols, rows)
+        rotate = opts.get("nup_rotate", True)
+        params = nup_layout((sw, sh), opts.get("count", 4), sizes, rotate)
         margin, gap, cw, ch = params[2], params[6], params[8], params[9]
-        page_list = _nup_page_list(len(sizes), count, opts.get("order", "h"))
+        cols, rows = grid = params[10:12]
+        count = cols * rows
+        page_list = _nup_page_list(len(sizes), cols, rows, opts.get("order", "h"))
         faces = [page_list[i:i + count] for i in range(0, len(page_list), count)]
         cells = [(margin + c * (cw + gap), margin + r * (ch + gap), cw, ch)
                  for r in range(rows) for c in range(cols)]
-        rotate = opts.get("nup_rotate", True)
     else:
         faces = booklet_faces(len(sizes), opts.get("bind", "left"),
                               opts.get("side", "both"), opts.get("sheet_from", 1),
@@ -433,7 +443,7 @@ def preview_sheets(sizes, paper_pts, orient_idx, mode, opts, *, physical=False):
                     w * scale, h * scale)
             slots.append(PreviewSlot(i, rect, turn,
                                     cell if mode == "nup" and opts.get("border") else None))
-        sheets.append(PreviewSheet((sw, sh), tuple(slots)))
+        sheets.append(PreviewSheet((sw, sh), tuple(slots), grid))
     return sheets
 
 
@@ -441,7 +451,6 @@ def _rotated_for_slots(src, slot, work, progress=None):
     """Keep rotation separate from fitting; both booklet and n-up always fit."""
     import tempfile
     from pikepdf import Pdf
-    from tools.pagebox import displayed_size
     report = _reporter(progress)
     with Pdf.open(src) as doc:
         changed = False
@@ -461,9 +470,8 @@ def _rotated_for_slots(src, slot, work, progress=None):
         return rotated
 
 
-def _nup_page_list(n_src, count, order):
+def _nup_page_list(n_src, cols, rows, order):
     """Source indices (or None) in visual-slot order, padded to whole sheets."""
-    cols, rows = nup_grid(count)
     count = cols * rows
     perm = nup_order(count, cols, rows, order)
     n_sheets = max(1, math.ceil(max(n_src, 1) / count))
@@ -497,6 +505,29 @@ def _nup_params(paper_w, paper_h, cols, rows):
         slot_h = (paper_h - gap * (rows + 1)) / rows
     return (paper_w, paper_h, margin, margin, margin, margin,
             gap, gap, slot_w, slot_h, cols, rows)
+
+
+def nup_layout(paper, count, sizes, auto_rotate):
+    """Choose one grid for the job without changing the selected sheet axes.
+
+    With auto-rotate enabled, compare the ordinary and transposed grids. A
+    quarter turn within the ordinary grid alone misses the larger cells a
+    transposed 2-up or 6-up grid can give the same pages. Compare occupied
+    area after the best per-page turn, keeping the original grid on ties.
+    """
+    cols, rows = nup_grid(count)
+    params = _nup_params(*paper, cols, rows)
+    if not auto_rotate or cols == rows:
+        return params
+
+    def occupied_area(grid):
+        sw, sh = grid[8:10]
+        return math.fsum(
+            w * h * max(min(sw / w, sh / h), min(sw / h, sh / w)) ** 2
+            for w, h in sizes)
+
+    alternate = _nup_params(*paper, rows, cols)
+    return alternate if occupied_area(alternate) > occupied_area(params) + FIT_EPS_PT else params
 
 
 @contextmanager
@@ -535,20 +566,27 @@ def _imposition_source(src, pages, report):
 def build_nup_pdf(src, pages, paper_pts, count, order, border, auto_rotate,
                   dest, progress=None):
     """Impose the selected pages with the same grid and fit as the preview."""
+    from pikepdf import Pdf
     from tools.panels.nup import _build_nup
 
     report = _reporter(progress)
     if not paper_pts:
         raise ValueError("n-up: a known paper size is required")
     with _imposition_source(src, pages, report) as (subset, n_src, work):
+        sizes = []
         cols, rows = nup_grid(count)
+        if auto_rotate and cols != rows:
+            with Pdf.open(subset) as doc:
+                for page in doc.pages:
+                    report.check()
+                    sizes.append(displayed_size(page))
+        params = nup_layout(tuple(map(float, paper_pts)), count, sizes, auto_rotate)
+        slot_w, slot_h, cols, rows = params[8:12]
         count = cols * rows
-        params = _nup_params(*map(float, paper_pts), cols, rows)
-        slot_w, slot_h = params[8:10]
         if auto_rotate:
             subset = _rotated_for_slots(subset, (slot_w, slot_h), work, report)
 
-        src_pages = _nup_page_list(n_src, count, order)
+        src_pages = _nup_page_list(n_src, cols, rows, order)
 
         def sheet_progress(index, total, completed):
             page_update(report, "layout", range(total), index,

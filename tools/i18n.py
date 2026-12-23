@@ -485,6 +485,7 @@ _EN: dict[str, str] = {
     "Bogen {p0} / {p1}": "Sheet {p0} / {p1}",
     "Poster · {pct} % · {n} Blatt ({cols} × {rows})":
         "Poster · {pct} % · Sheets: {n} ({cols} × {rows})",
+    " · Raster {cols} × {rows}": " · Grid {cols} × {rows}",
     " · Automatisch gedrehte Seiten: {n}": " · Pages auto-rotated: {n}",
     " · Keine Drehung erforderlich": " · No rotation needed",
     " · Überlappung {ov} mm": " · Overlap {ov} mm",

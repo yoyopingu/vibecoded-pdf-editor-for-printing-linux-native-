@@ -6,11 +6,12 @@ the scale, and the page itself rendered into that. It renders off the GUI thread
 and takes its settings from the dialog through update_settings.
 """
 from html import escape
-import io
+import math
 import logging
 import os
 import tempfile
 import weakref
+from PIL.ImageQt import ImageQt
 from PyQt6 import sip
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel
 from PyQt6.QtCore import Qt, pyqtSignal, QRectF, QTimer, QLineF
@@ -24,7 +25,7 @@ from tools.ghostscript import unlink
 from tools.printing.content import DOCUMENT, prepare_print_page
 from tools.render.placeholder import paint_page_number, source_page_index
 from tools.printing.handling import (
-    preview_sheets, size_orientation, cut_mark_geometry, _tile_id)
+    preview_sheets, size_orientation, cut_mark_geometry, _tile_id, nup_grid)
 from tools.pagebox import displayed_size, MM_TO_PT
 
 
@@ -43,6 +44,7 @@ class _PrintPreview(QWidget):
         self._render_errors = {}
         self._available = None
         self._images = {}
+        self._render_targets = {}
         self._layout_cache = None
         self._pdf_path  = pdf_path
         self._model     = model
@@ -86,6 +88,13 @@ class _PrintPreview(QWidget):
         lyt = QVBoxLayout(self)
         lyt.setContentsMargins(18, 22, 18, 14)
         lyt.setSpacing(4)
+
+        # Keep the existing pixmap visible during a drag. Request a sharper
+        # raster once resizing settles, in physical pixels on HiDPI screens.
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.setInterval(90)
+        self._resize_timer.timeout.connect(self._refresh_resolution)
 
         self._canvas = QLabel()
         self._canvas.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -302,12 +311,46 @@ class _PrintPreview(QWidget):
         self._next_btn.setEnabled(self._current < count - 1)
 
     def cancel_pending(self):
+        self._resize_timer.stop()
         if self._render_job is not None:
             self._render_job.cancel()
             self._render_job = None
         self._render_token += 1
         self._geometry_pending = False
         self._geometry_positions = None
+        self._render_targets = {}
+
+    def _source_targets(self):
+        width = max(1, self._canvas.width() - 14)
+        height = max(1, self._canvas.height() - 14)
+        dpr = self._canvas.devicePixelRatioF()
+
+        def target(long_edge):
+            # Supersample text and hairlines, with bounded page pixmaps.
+            # Round up so a small resize can reuse the previous raster.
+            return max(256, min(2048, 128 * math.ceil(2 * dpr * long_edge / 128)))
+
+        if self._handling == "size":
+            return {self._pages[self._current]: target(max(width, height))}
+        layout = self._sheets()[self._current]
+        sw, sh = layout.size
+        scale = min(width / sw, height / sh)
+        if self._handling == "poster":
+            return {self._pages[self._current]: target(max(layout.artwork) * scale)}
+        return {self._pages[slot.page]: target(max(slot.rect[2:4]) * scale)
+                for slot in layout.slots}
+
+    def _refresh_resolution(self):
+        if not self._render_targets or not self._pages or self._geometry_pending:
+            self._redraw()
+            return
+        if self._handling != "size" and not self._sheets():
+            return
+        targets = self._source_targets()
+        if any(size > self._render_targets.get(pos, 0) for pos, size in targets.items()):
+            self._render_page()
+        else:
+            self._redraw()
 
     def _render_page(self):
         # Geometry belongs to the page selection. Changing the scale, paper
@@ -391,27 +434,18 @@ class _PrintPreview(QWidget):
             self._update_availability()
             return
 
-        if self._handling in ("size", "poster"):
-            visible = [self._pages[self._current]]
-            first = visible[0]
-        else:
-            sheets = self._sheets()
-            if not sheets:
-                self._pixmap = None
-                self._redraw()
-                return
-            visible = list(dict.fromkeys(self._pages[slot.page]
-                           for slot in sheets[self._current].slots))
-            first = self._pages[0]
+        targets = self._source_targets()
+        self._render_targets = targets
+        first = self._pages[self._current] if self._handling in ("size", "poster") else self._pages[0]
         self._page_w_pt, self._page_h_pt = self._sizes[first]
         self._placeholder_index = self._sources[first][1]
-        # These small print-specific images are bounded by the visible sheet
-        # (at most 16 sources), not an ever-growing document cache. Screen
-        # cache pixels cannot be reused because print annotation flags differ.
-        self._images = {pos: pm for pos, pm in self._images.items() if pos in visible}
+        # Only the visible sources are retained. The screen viewer's cache
+        # uses different annotation rules and cannot stand in for print.
+        self._images = {pos: pm for pos, pm in self._images.items() if pos in targets}
         self._pixmap = self._images.get(first)
         self._redraw()
-        missing = [pos for pos in visible if pos not in self._images]
+        missing = [pos for pos, size in targets.items() if pos not in self._images
+                   or max(self._images[pos].width(), self._images[pos].height()) < size]
         comments_forms = self._comments_forms
         if not missing:
             self._update_availability()
@@ -447,19 +481,21 @@ class _PrintPreview(QWidget):
                         try:
                             page = doc[0]
                             try:
-                                scale = 240.0 / max(page.get_width(), page.get_height(), 1)
+                                scale = targets[pos] / max(page.get_width(), page.get_height(), 1)
                                 bm = page.render(scale=scale, optimize_mode="print")
-                                pil = bm.to_pil().copy()
-                                bm.close()
+                                try:
+                                    pil = bm.to_pil().copy()
+                                finally:
+                                    bm.close()
                             finally:
                                 page.close()
                         finally:
                             doc.close()
                     if rot:
                         pil = pil.rotate(-rot, expand=True)
-                    buf = io.BytesIO()
-                    pil.save(buf, "PNG")
-                    job.emit_data((pos, buf.getvalue(), None))
+                    # ImageQt wraps a Python-owned buffer. Give Qt its own
+                    # copy before crossing the thread boundary.
+                    job.emit_data((pos, ImageQt(pil).copy(), None))
                 except Cancelled:
                     raise
                 except Exception as exc:
@@ -491,8 +527,7 @@ class _PrintPreview(QWidget):
     def _on_sheet_render_done(self, token, pos, data):
         if token != self._render_token:
             return
-        pm = QPixmap()
-        pm.loadFromData(data)
+        pm = QPixmap.fromImage(data)
         if pm.isNull():
             self._on_sheet_render_failed(token, pos, tr("Bilddaten konnten nicht gelesen werden."))
             return
@@ -648,8 +683,7 @@ class _PrintPreview(QWidget):
         ox = (cw - pw) // 2
         oy = (ch - ph) // 2
 
-        canvas_pm = QPixmap(cw, ch)
-        canvas_pm.fill(QColor(_TV['sidebar_bg']))
+        canvas_pm = self._canvas_pixmap(cw, ch)
         p = QPainter(canvas_pm)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
@@ -684,11 +718,7 @@ class _PrintPreview(QWidget):
             if pixmap and not pixmap.isNull():
                 p.save()
                 p.setClipRect(pr)           # clip to printable area
-                scaled_page = pixmap.scaled(
-                    max(1, int(cw_px)), max(1, int(ch_px)),
-                    Qt.AspectRatioMode.IgnoreAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation)
-                p.drawPixmap(int(cx), int(cy), scaled_page)
+                p.drawPixmap(content_rect, pixmap, QRectF(pixmap.rect()))
                 p.restore()
                 # Mark what will be lost — outside the clip, which is where it is.
                 # The tint used to be drawn inside it, so it landed on the printable
@@ -732,6 +762,13 @@ class _PrintPreview(QWidget):
         self._set_caption(on_a_sheet, will_clip, page_w_mm, page_h_mm,
                           paper_w_mm, paper_h_mm)
 
+    def _canvas_pixmap(self, width, height):
+        dpr = self._canvas.devicePixelRatioF()
+        canvas = QPixmap(math.ceil(width * dpr), math.ceil(height * dpr))
+        canvas.setDevicePixelRatio(dpr)
+        canvas.fill(QColor(_TV["sidebar_bg"]))
+        return canvas
+
     def _redraw_poster(self, width, height):
         layout = self._sheets()[self._current]
         full_w, full_h = layout.size
@@ -740,15 +777,16 @@ class _PrintPreview(QWidget):
         x, y = (width - w) / 2, (height - h) / 2
         bounds = QRectF(x, y, w, h)
         art_w, art_h = layout.artwork
-        artwork = QRectF(x, y, art_w * scale, art_h * scale)
+        inset_x, inset_y = layout.artwork_offset
+        artwork = QRectF(x + inset_x * scale, y + inset_y * scale,
+                         art_w * scale, art_h * scale)
 
-        canvas = QPixmap(width, height)
-        canvas.fill(QColor(_TV["sidebar_bg"]))
+        canvas = self._canvas_pixmap(width, height)
         painter = QPainter(canvas)
         try:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             painter.fillRect(bounds.translated(3, 4), QColor(0, 0, 0, 55))
-            # The unused parts of the last row/column show the full stock.
+            # The stock around the centered artwork remains visible.
             painter.fillRect(bounds, QColor(230, 234, 241))
             if self._pixmap is None:
                 painter.fillRect(artwork, QColor(243, 245, 248))
@@ -845,7 +883,11 @@ class _PrintPreview(QWidget):
             info = tr("{n} Seiten / Bogen · {order}").format(
                 n=n, order=order_lbl)
             if opts.get("nup_rotate", True):
-                rotated = sum(slot.rotate for slot in self._sheets()[self._current].slots)
+                layout = self._sheets()[self._current]
+                if layout.grid != nup_grid(n):
+                    cols, rows = layout.grid
+                    info += tr(" · Raster {cols} × {rows}").format(cols=cols, rows=rows)
+                rotated = sum(slot.rotate for slot in layout.slots)
                 if rotated:
                     info += tr(" · Automatisch gedrehte Seiten: {n}").format(n=rotated)
                 else:
@@ -966,7 +1008,8 @@ class _PrintPreview(QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._redraw()
+        self._resize_timer.start()
 
     def showEvent(self, e):
         super().showEvent(e)
-        QTimer.singleShot(0, self._redraw)
+        self._resize_timer.start()

@@ -12,6 +12,20 @@ def test_vertical_six_up_fills_columns_in_the_requested_direction():
     assert nup_order(6, 3, 2, 'hr') == [5, 4, 3, 2, 1, 0]
 
 
+def test_nup_auto_rotate_compares_both_grid_directions_on_same_stock():
+    sizes = [(595, 842)] * 2
+    paper = (595, 842)
+    off = preview_sheets(sizes, paper, 1, "nup", {"count": 2, "nup_rotate": False})[0]
+    on = preview_sheets(sizes, paper, 1, "nup", {"count": 2, "nup_rotate": True})[0]
+    assert off.size == on.size == paper
+    assert off.grid == (2, 1)
+    assert on.grid == (1, 2)
+    assert [slot.page for slot in on.slots] == [0, 1]
+    assert all(slot.rotate for slot in on.slots)
+    assert on.slots[0].rect[2] * on.slots[0].rect[3] > 1.8 * (
+        off.slots[0].rect[2] * off.slots[0].rect[3])
+
+
 def test_booklet_walks_every_face_including_blanks_and_sheet_ranges():
     sizes = [(200, 300)] * 5
     layouts = preview_sheets(sizes, (300, 400), 1, 'booklet', {})
