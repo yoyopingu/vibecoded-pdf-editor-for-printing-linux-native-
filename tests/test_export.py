@@ -261,6 +261,39 @@ def test_save_as_routes_formats_honours_selection_and_keeps_pdf_tab():
             _app.processEvents()
 
 
+def test_export_confirms_replacement_of_dangling_symlinks():
+    from tools.i18n import tr
+    fmt = next(f for f in export_formats() if f.key == 'png')
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = _fixture(folder)
+        viewer, _single = _open_single_view(source)
+        tab = viewer.tabs.currentWidget()
+        try:
+            path = os.path.join(folder, 'single.png')
+            os.symlink(os.path.join(folder, 'missing.png'), path)
+            with patch('tools.viewer.panel.QMessageBox.question',
+                       return_value=QMessageBox.StandardButton.No) as question:
+                viewer._export_current(tab, path, fmt, [tab.model.order[0]],
+                                       overwrite_confirmed=True, dpi=72)
+                assert question.called
+            assert os.path.islink(path)
+            assert getattr(tab, '_export_job', None) is None
+
+            path = os.path.join(folder, 'pages.png')
+            target = output_paths(path, fmt, 2)[0]
+            os.symlink(os.path.join(folder, 'missing-page.png'), target)
+            with patch('tools.viewer.panel.QMessageBox.question',
+                       return_value=QMessageBox.StandardButton.Cancel) as question:
+                viewer._export_current(tab, path, fmt, dpi=72)
+                assert tr('Vorhandene Dateien überschreiben?') in question.call_args.args[2]
+            assert os.path.islink(target)
+        finally:
+            viewer._close_tab(0)
+            viewer.close()
+            viewer.deleteLater()
+            _app.processEvents()
+
+
 def test_export_tool_shares_catalog_and_applies_format_settings():
     from tools.shell.window import MainWindow
     from tools.panels.export_file import ExportFilePanel

@@ -1056,15 +1056,17 @@ class PageViewerPanel(QWidget):
         if fmt.per_page and len(targets) > 1:
             text = tr('Jede Seite wird als eigene Datei gespeichert:\n{p0}\n…\n{p1}').format(
                 p0=os.path.basename(targets[0]), p1=os.path.basename(targets[-1]))
-            if any(os.path.exists(p) for p in targets):
+            if any(os.path.lexists(p) for p in targets):
                 text += '\n\n' + tr('Vorhandene Dateien überschreiben?')
             if QMessageBox.question(self, tr("Speichern als"), text,
                                     QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
                                     QMessageBox.StandardButton.Ok) != QMessageBox.StandardButton.Ok:
                 return
-        elif os.path.exists(path) and not overwrite_confirmed:
+        elif os.path.lexists(path) and (not overwrite_confirmed or
+                                        (os.path.islink(path) and not os.path.exists(path))):
             # The picker may have confirmed a different suffix before we
-            # corrected it to the format selected in its dropdown.
+            # corrected it to the format selected in its dropdown. A dangling
+            # symlink can also evade the picker's normal existence check.
             if QMessageBox.question(self, tr("Speichern als"),
                                     tr('Vorhandene Dateien überschreiben?'),
                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
