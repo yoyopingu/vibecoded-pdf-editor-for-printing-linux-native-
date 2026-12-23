@@ -182,11 +182,20 @@ def _booklet_sides(n_pages):
     return [[(i if i < n_pages else None) for i in side] for side in sides]
 
 
+def _largest_size(sizes):
+    """The dimensions required to hold every displayed page unscaled."""
+    sizes = list(sizes)
+    if not sizes:
+        return 595.28, 841.89
+    # The widest and tallest pages need not be the same page. Choosing by
+    # area can let a smaller-area page overflow an unscaled booklet slot.
+    return max(w for w, _ in sizes), max(h for _, h in sizes)
+
+
 def _largest_page(doc):
-    """The biggest displayed page, used by the sidebar booklet tool."""
+    """Dimensions that hold all displayed pages in the booklet."""
     from tools.pagebox import _visible_size
-    return max((_visible_size(p) for p in doc.pages),
-               key=lambda wh: wh[0] * wh[1], default=(595.28, 841.89))
+    return _largest_size(_visible_size(p) for p in doc.pages)
 
 
 def _build_impose(src, out, sheets, sheet_w, sheet_h, fit, report, summary, *,

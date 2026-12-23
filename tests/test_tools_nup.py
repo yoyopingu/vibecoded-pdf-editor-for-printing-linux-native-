@@ -731,6 +731,38 @@ def test_booklet_refuses_a_sheet_too_small_for_unscaled_pages():
     assert cap.get("p"), "fitted pages should go on any sheet"
 
 
+def test_booklet_accounts_for_widest_and_tallest_pages_separately():
+    src = os.path.join(_TMP, "booklet_mixed_dimensions.pdf")
+    c = canvas.Canvas(src, pagesize=(300, 300))
+    c.drawString(10, 10, "square"); c.showPage()
+    c.setPageSize((500, 100))
+    c.drawString(10, 10, "wide"); c.showPage(); c.save()
+
+    output, panel = _impose_fmt(src, normalise=False, name="booklet_mixed_output.pdf")
+    try:
+        doc = pdfium.PdfDocument(output)
+        try:
+            width, height = doc[0].get_size()
+        finally:
+            doc.close()
+        assert abs(width - 1000) < .1 and abs(height - 300) < .1
+
+        # A sheet that holds the largest-area square still clips the wide page.
+        panel.out_fmt.set_format("Benutzerdefiniert (mm)")
+        panel.out_fmt.set_custom_size(600 / MM, 300 / MM)
+        image, problem = panel._render_preview(400, 400, 1.0)
+        assert image is None and problem
+        try:
+            panel._run_action()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("the wide page did not fit the selected sheet")
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
 def test_booklet_does_one_thing():
     """Grid layouts are the N-Up Layout tool's job — including 2-up, which is a
     2x1 grid in reading order. What is left here is the fold order, which is the

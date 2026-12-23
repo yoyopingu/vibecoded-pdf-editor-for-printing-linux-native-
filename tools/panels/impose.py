@@ -23,7 +23,7 @@ from tools.i18n import tr
 from tools.jobs import submit
 from tools.panels._shared import PaperFormatSelector, _visible_size, PreviewPane, PreviewPageBar, MM_TO_PT
 from tools.panels._imposition import (
-    full_scale_problem, _booklet_sides, _largest_page, _build_impose)
+    full_scale_problem, _booklet_sides, _largest_size, _largest_page, _build_impose)
 from tools.render.caches import cached_screen_page
 from tools.render.document_cache import _stat_key
 from tools.render.placeholder import paint_page_number
@@ -193,7 +193,7 @@ class ImposePanel(BasePanel):
         sizes = self._sizes
         self._sides = _booklet_sides(len(sources))
         self._set_sheet_range()
-        page_w, page_h = max(sizes, key=lambda wh: wh[0] * wh[1])
+        page_w, page_h = _largest_size(sizes)
         sheet_w, sheet_h = self.out_fmt.target_size_pt() or (page_w * 2, page_h)
         fit = self.norm_check.isChecked()
         if not fit:
