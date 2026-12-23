@@ -84,13 +84,18 @@ def test_stale_appearances_are_regenerated_for_print():
     """NeedAppearances false and an appearance stream that still shows the
     empty field: Acrobat regenerates for the print. So do we, by forcing
     NeedAppearances before flattening."""
+    import pikepdf
     from tools.printing.content import DOCUMENT, prepare_print_pdf
-    src = _form_pdf("stale_ap.pdf", regenerate=False)
+    blank = _form_pdf("stale_empty.pdf", value=None)
+    src = os.path.join(_TMP, "stale_ap.pdf")
+    with pikepdf.open(blank) as pdf:
+        pdf.Root.AcroForm.NeedAppearances = False
+        pdf.pages[0].Annots[0].V = pikepdf.String("Firma Muster GmbH")
+        pdf.save(src)
     out = os.path.join(_TMP, "stale_prepared.pdf")
     prepare_print_pdf(src, out, DOCUMENT)
     printed = _dark_box(out, _FIELD_BOX, forms=False)
-    empty = _dark_box(_form_pdf("stale_empty.pdf", value=None),
-                      _FIELD_BOX, forms=False)
+    empty = _dark_box(blank, _FIELD_BOX, forms=True)
     assert printed > empty + 500, (
         f"stale appearance was kept ({printed} vs empty {empty})")
     return f"stale AP regenerated ({printed} dark px)"

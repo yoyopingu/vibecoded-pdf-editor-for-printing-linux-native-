@@ -90,6 +90,8 @@ import threading
 from collections import OrderedDict
 from contextlib import contextmanager
 
+from tools.render.form_appearances import repaired_form_input
+
 # How many documents stay open. Small on purpose: each one holds a parsed PDF
 # and an open file descriptor, and the viewer only ever works on a few at a time.
 MAX_DOCUMENTS = 8
@@ -164,7 +166,27 @@ def open_document(path):
     taken here — the callers hold it around wider critical sections.
     """
     import pypdfium2 as pdfium
+    from pypdfium2.raw import FORMTYPE_ACRO_FORM
+
     doc = pdfium.PdfDocument(path)
+    if doc.get_formtype() == FORMTYPE_ACRO_FORM and isinstance(path, (str, os.PathLike)):
+        # A writer may have updated /V and left a blank /AP with
+        # NeedAppearances off. PDFium trusts the stored drawing in that case.
+        # Keep the repaired input in the document's lifetime, under the same
+        # file-revision cache as the original.
+        try:
+            repaired = repaired_form_input(path)
+            if repaired is not None:
+                try:
+                    replacement = pdfium.PdfDocument(repaired, autoclose=True)
+                except BaseException:
+                    repaired.close()
+                    raise
+                original, doc = doc, replacement
+                original.close()
+        except Exception:
+            logging.debug("could not recover blank form appearances in %s", path,
+                          exc_info=True)
     try:
         doc.init_forms()
     except Exception:
@@ -251,7 +273,6 @@ def _checkout(path):
     # Parsing happens outside the registry lock — a large PDF must not hold up
     # every other thread's bookkeeping — but inside PDFIUM_LOCK like any other
     # pdfium call.
-    import pypdfium2 as pdfium
     with PDFIUM_LOCK:
         doc = open_document(path)
 
@@ -299,7 +320,6 @@ def page_document(path):
     if handle is None:
         # Not cacheable (nothing to stat). Behave the way this code did before
         # the cache existed: open, use, close.
-        import pypdfium2 as pdfium
         with PDFIUM_LOCK:
             doc = open_document(path)
             try:
@@ -333,7 +353,6 @@ def open_page(path, index):
     handle = _checkout(path)
     if handle is None:
         # Not cacheable (nothing to stat): open, use, close, like before.
-        import pypdfium2 as pdfium
         with PDFIUM_LOCK:
             doc = open_document(path)
             page = None

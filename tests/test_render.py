@@ -691,6 +691,66 @@ def test_a_filled_in_form_is_not_rendered_empty():
     return f"the field and its value are drawn ({drawn} dark px)"
 
 
+def test_stale_blank_widget_appearance_is_recovered_on_screen():
+    """Some fillers write /V and leave the old blank /AP behind."""
+    from pathlib import Path
+
+    import pikepdf
+    from tools.printing.content import prepare_print_pdf
+
+    _filled_form_pdf("stale_screen_seed.pdf")
+    blank = os.path.join(_TMP, "blank_stale_screen_seed.pdf")
+    stale = os.path.join(_TMP, "stale_screen.pdf")
+    missing = os.path.join(_TMP, "missing_screen_appearance.pdf")
+    printed = os.path.join(_TMP, "stale_screen_print.pdf")
+    with pikepdf.open(blank) as pdf:
+        pdf.Root.AcroForm.NeedAppearances = False
+        page = pdf.pages[0]
+        widget = page.Annots[0]
+        field = pdf.make_indirect(pikepdf.Dictionary(
+            Kids=pikepdf.Array([widget]), V=pikepdf.String("Firma Muster GmbH")))
+        for key in ("/FT", "/T", "/Ff", "/DA"):
+            field[key] = widget[key]
+            del widget[key]
+        del widget["/V"]
+        widget.Parent = field
+        pdf.Root.AcroForm.Fields = pikepdf.Array([field])
+        pdf.save(stale)
+        del widget.AP["/N"]
+        pdf.save(missing)
+    original = Path(stale).read_bytes()
+    empty_ink = _field_dark(blank)
+    prepare_print_pdf(stale, printed)
+    assert _field_dark(printed) > empty_ink + 500
+    assert _field_dark(stale) > empty_ink + 500
+    assert _field_dark(missing) > empty_ink + 500
+    assert Path(stale).read_bytes() == original
+
+
+def test_recovering_a_widget_preserves_other_authored_appearances():
+    """Regenerating the whole form would replace a sibling's vector artwork."""
+    import pikepdf
+    from tools.render.raster import render_window
+
+    blank = os.path.join(_TMP, "two_widgets_blank.pdf")
+    c = canvas.Canvas(blank, pagesize=A4)
+    for name, y in (("fix", 700), ("keep", 600)):
+        c.acroForm.textfield(name=name, x=60, y=y, width=300, height=24)
+    c.showPage()
+    c.save()
+    stale = os.path.join(_TMP, "two_widgets_stale.pdf")
+    with pikepdf.open(blank) as pdf:
+        pdf.Root.AcroForm.NeedAppearances = False
+        fix, keep = pdf.pages[0].Annots
+        fix.V = keep.V = pikepdf.String("Firma Muster GmbH")
+        keep.AP.N.write(b"/Tx BMC 1 0 0 rg 10 5 20 14 re f EMC")
+        pdf.save(stale)
+    # Sample the authored red artwork through a viewport-sized tile.
+    tile = render_window(stale, 0, 596, 842, box=(60, 218, 300, 24))
+    assert tile.pixelColor(20, 12).getRgb() == (255, 0, 0, 255)
+    assert _field_dark(stale) > _field_dark(blank) + 500
+
+
 def test_every_render_path_opens_documents_the_same_way():
     """The form environment has to be set up before any page handle is taken,
     which is not something to remember at nineteen separate call sites — get
