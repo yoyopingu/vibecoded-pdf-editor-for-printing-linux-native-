@@ -16,9 +16,17 @@ from tools.panels.compress import CompressPanel
 from tools.panels.crop_resize import CropResizePanel
 from tools.panels.forms import FormsPanel
 from tools.panels.impose import ImposePanel
-from tools.panels.pdfx import PdfxPanel
+from tools.panels.export_file import ExportFilePanel
 from tools.panels.page_numbers import PageNumbersPanel
 from tests.support import FX, _TMP, _app, _open, _pdfium_page_text, _sync_async
+
+
+class PdfxPanel(ExportFilePanel):
+    """The export tool with PDF/X chosen."""
+
+    def __init__(self):
+        super().__init__()
+        self.format.setCurrentIndex(self.format.findData("pdfx"))
 
 
 def test_panels_construct():
@@ -390,7 +398,6 @@ def test_the_heavy_tools_hand_their_work_to_a_worker():
     heavy part is somewhere else."""
     from tools.panels.compress import CompressPanel
     from tools.panels.colour_profile import ColourProfilePanel
-    from tools.panels.pdfx import PdfxPanel
     from tools.panels.impose import ImposePanel
 
     _open(FX["color"])
@@ -444,7 +451,7 @@ def test_special_cases_are_reported_rather_than_dumped():
 
     def sweep(label, src, out_path):
         dumped = []
-        for name, cls in TOOLS:
+        for name, cls in [*TOOLS, ("PDF/X", PdfxPanel)]:
             _open(src)
             p = cls(); _sync_async(p)
             p.save_pdf = lambda *a, **k: out_path

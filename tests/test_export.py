@@ -214,8 +214,9 @@ def test_export_tool_shares_catalog_and_applies_format_settings():
             tab.model.rotations[1] = 90
             panel = next(p for p in window._by_nav if isinstance(p, ExportFilePanel))
             window._switch(window._by_nav.index(panel))
-            modes = {panel.format.itemData(i).key: i for i in range(panel.format.count())}
-            assert tuple(panel.format.itemData(i) for i in range(len(modes))) == export_formats()
+            items = [panel.format.itemData(i) for i in range(panel.format.count())]
+            modes = {f.key: i for i, f in enumerate(items) if f != 'pdfx'}
+            assert tuple(f for f in items if f != 'pdfx') == export_formats()
             assert panel.dpi_controls.isHidden() and panel.quality_controls.isHidden()
             panel.format.setCurrentIndex(modes['tiff'])
             assert not panel.tiff_controls.isHidden() and panel.quality_controls.isHidden()

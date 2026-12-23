@@ -126,7 +126,7 @@ def test_stopping_an_export_writes_nothing_and_leaves_no_ghostscript():
     """End to end, on the tool that gave rise to this: press Stop mid-export
     and there must be no output file, no running Ghostscript, and the panel
     back in a state that can run again."""
-    from tools.panels.pdfx import PdfxPanel
+    from tools.panels.export_file import ExportFilePanel
 
     src = os.path.join(_TMP, "cancel_src.pdf")
     if not os.path.exists(src):
@@ -151,7 +151,8 @@ def test_stopping_an_export_writes_nothing_and_leaves_no_ghostscript():
         os.remove(out)
 
     _open(src)
-    panel = PdfxPanel()
+    panel = ExportFilePanel()
+    panel.format.setCurrentIndex(panel.format.findData("pdfx"))
     panel.save_pdf = lambda *a, **k: out
     panel.open_result = lambda *a, **k: None
     logged = []

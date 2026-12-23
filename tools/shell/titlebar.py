@@ -13,11 +13,6 @@ class NavBtn(QPushButton):
         super().__init__(text, parent)
         self.setObjectName("viewerBtn" if viewer else "navBtn")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setProperty("active", "false")
-
-    def set_active(self, active: bool):
-        self.setProperty("active", "true" if active else "false")
-        self.style().unpolish(self); self.style().polish(self)
 
 
 class TitleBar(QWidget):

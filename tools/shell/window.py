@@ -5,7 +5,7 @@ The toolbar and document tabs sit above the workspace. Tools either add an
 options column beside the document or supply a specialized preview workspace.
 """
 import os
-from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QLabel, QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QScrollArea, QFrame, QLabel, QFileDialog, QMessageBox
 from PyQt6.QtCore import Qt
 from tools._base import BasePanel
 from tools.i18n import tr, set_language
@@ -20,27 +20,40 @@ from tools.panels.export_file import ExportFilePanel
 from tools.panels.impose import ImposePanel
 from tools.panels.ocr import OcrPanel
 from tools.panels.page_numbers import PageNumbersPanel
-from tools.panels.pdfx import PdfxPanel
 from tools.panels.preflight import PreflightPanel
 from tools.shell.settings import AppearanceDialog, GeneralDialog, PerformanceDialog, PrepressDialog
 from tools.shell.style import apply_theme_globally, app_icon
 from tools.shell.titlebar import NavBtn, TitleBar
 
 
-TOOLS = [
-    ("Zuschneiden / Skalieren",   CropResizePanel),
-    ("Broschüre / Ausschießen",   ImposePanel),
-    ("Komprimieren",              CompressPanel),
-    ("Seitenzahlen",              PageNumbersPanel),
-    ("Datei exportieren",         ExportFilePanel),
-    ("Graustufen",                GrayscalePanel),
-    ("Formulare / Reduzieren",    FormsPanel),
-    ("OCR — Texterkennung",       OcrPanel),
-    ("Druckvorstufenprüfung",     PreflightPanel),
-    ("PDF/X-Export",              PdfxPanel),
-    ("Farbprofil / CMYK",         ColourProfilePanel),
-    ("Plugin-Manager",            PluginManagerPanel),
+# The list in the order a job runs through the shop: arrange the pages, fix
+# what is on them, check them for press, hand the file out.
+TOOL_GROUPS = [
+    ("SEITEN", [
+        ("Broschüre / Ausschießen",   ImposePanel),
+        ("Seitenzahlen",              PageNumbersPanel),
+    ]),
+    ("INHALT", [
+        ("OCR — Texterkennung",       OcrPanel),
+        ("Formulare / Reduzieren",    FormsPanel),
+    ]),
+    ("DRUCKVORSTUFE", [
+        ("Druckvorstufenprüfung",     PreflightPanel),
+        ("Farbprofil / CMYK",         ColourProfilePanel),
+        ("Graustufen",                GrayscalePanel),
+    ]),
+    ("AUSGABE", [
+        ("Datei exportieren",         ExportFilePanel),
+        ("Komprimieren",              CompressPanel),
+    ]),
+    ("PLUGINS", [
+        ("Plugin-Manager",            PluginManagerPanel),
+    ]),
 ]
+
+# Every built-in tool. Crop/Scale is opened from the toolbar, not from the list.
+TOOLS = [("Zuschneiden / Skalieren", CropResizePanel)]
+TOOLS += [tool for _heading, group in TOOL_GROUPS for tool in group]
 
 
 class MainWindow(QMainWindow):
@@ -180,10 +193,19 @@ class MainWindow(QMainWindow):
         sb = QVBoxLayout(sidebar)
         sb.setContentsMargins(0, 0, 0, 0)
         sb.setSpacing(0)
-        nav = QVBoxLayout()
-        nav.setContentsMargins(14, 14, 14, 14)
-        nav.setSpacing(6)
-        sb.addLayout(nav)
+        # Scrolls so that plugins cannot push entries off a short window.
+        nav_scroll = QScrollArea()
+        nav_scroll.setObjectName("navScroll")
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav_list = QWidget()
+        nav_list.setObjectName("navList")
+        nav = QVBoxLayout(nav_list)
+        nav.setContentsMargins(8, 6, 8, 8)
+        nav.setSpacing(1)
+        nav_scroll.setWidget(nav_list)
+        sb.addWidget(nav_scroll, 1)
 
         self._btns = []
         self._nav_index = 0
@@ -224,33 +246,28 @@ class MainWindow(QMainWindow):
         self.viewer.layout_requested.connect(self._show_layout)
 
         # Tools
-        for i, (label, PanelClass) in enumerate(TOOLS):
-            idx = i + 1
-            self._place_tool(PanelClass)
-            if PanelClass is CropResizePanel:
-                self._layout_index = idx
-                continue
-            btn = NavBtn(tr(label))
-            btn.clicked.connect(lambda c, x=idx: self._switch(x))
-            nav.addWidget(btn); self._btns.append((idx, btn))
-
-        # Plugins
+        self._place_tool(CropResizePanel)
+        self._layout_index = 1
         plugins = discover_plugins()
-        if plugins:
-            pl = QLabel(tr("PLUGINS")); pl.setObjectName("navSection")
-            nav.addSpacing(5); nav.addWidget(pl)
-            for plabel, PCls in plugins:
-                btn = NavBtn(plabel.strip())
+        for heading, group in TOOL_GROUPS:
+            entries = [(tr(label), cls) for label, cls in group]
+            if heading == "PLUGINS":
+                entries += [(label.strip(), cls) for label, cls in plugins]
+            title = QLabel(tr(heading)); title.setObjectName("navSection")
+            nav.addWidget(title)
+            for label, PanelClass in entries:
                 idx = len(self._by_nav)
+                btn = NavBtn(label)
                 btn.clicked.connect(lambda c, x=idx: self._switch(x))
                 nav.addWidget(btn); self._btns.append((idx, btn))
-                self._place_tool(PCls)
+                panel = self._place_tool(PanelClass)
+                panel.show_back_button()
+                panel.back_requested.connect(lambda: self._switch(0))
+        nav.addStretch()
 
         # ── App brand at the bottom ────────────────────────────────────────────
         # A footer row, not a dim footnote: the app icon, the app name in
         # full-strength bold, and the pre-release version right beside it.
-        sb.addStretch()
-
         footer = QWidget(); footer.setObjectName("appFooter")
         footer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         fl = QHBoxLayout(footer)
@@ -287,8 +304,9 @@ class MainWindow(QMainWindow):
 
         # Wire sidebar hide/show into the page viewer
         self.viewer.hide_sidebar = lambda: self._sidebar.setVisible(False)
+        # The list belongs to the plain viewer. An open tool takes its place.
         self.viewer.show_sidebar = lambda: self._sidebar.setVisible(
-            self._nav_index != self._layout_index)
+            self._nav_index == 0)
 
         self._switch(0)
 
@@ -316,8 +334,6 @@ class MainWindow(QMainWindow):
         if idx < 0 or idx >= len(self._by_nav):
             return
         self._nav_index = idx
-        for i, btn in self._btns:
-            btn.set_active(i == idx)
         layout = idx == self._layout_index
         self.viewer.set_layout_active(layout)
         self.viewer._sync_sidebar()
@@ -329,6 +345,10 @@ class MainWindow(QMainWindow):
             self._stage.setCurrentWidget(panel if split_view else self._document_area)
             if idx == 0:
                 self.viewer.focus_page_view()
+            else:
+                # The sheet, not the back arrow Qt would pick once the list
+                # that had the focus is hidden.
+                (self.viewer.active_tool_preview or panel).setFocus()
             return
         self._stage.setCurrentWidget(self._document_area)
         self._tool_column.setCurrentWidget(panel)

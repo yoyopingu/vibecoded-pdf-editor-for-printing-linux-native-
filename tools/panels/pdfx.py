@@ -1,6 +1,8 @@
 """
 PDF/X-Export — turn a PDF into a press-ready PDF/X file.
 
+Offered as one of the formats of the Export File tool.
+
 PDF/X is the ISO 15930 subset of PDF that a print shop can accept without
 opening it and checking: everything a RIP needs is in the file, and everything
 it cannot resolve is forbidden. Whichever profile is written:
@@ -59,9 +61,9 @@ import logging
 import os
 import shutil
 
-from PyQt6.QtWidgets import QPushButton
+from PyQt6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
-from tools._base import BasePanel, make_label
+from tools._base import make_label
 from tools.i18n import tr
 from tools.panels import _images
 from tools.ghostscript import (failed, ghostscript_binary, page_range_flags,
@@ -85,12 +87,16 @@ def _describe_os_error(e: OSError) -> str:
     return f"{e.strerror} (errno {e.errno})"
 
 
-class PdfxPanel(BasePanel):
-    TITLE         = "PDF/X-Export"
-    SUBTITLE      = "Druckfertige PDF/X-Datei erzeugen."
-    RUN_LABEL     = "  PDF/X exportieren"
+class PdfxOptions(QWidget):
+    """What the export tool shows, and runs, when PDF/X is the chosen format."""
 
-    def build_ui(self, layout):
+    def __init__(self, panel):
+        super().__init__()
+        self._panel = panel
+        self.setObjectName("exportField")
+        self.setStyleSheet("QWidget#exportField{background:transparent;}")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(make_label(tr(
             "Alle Farben in CMYK gegen das eingestellte Ausgabeprofil, alle "
             "Schriften eingebettet, Bilder auf Druckauflösung. Vektoren und "
@@ -101,9 +107,9 @@ class PdfxPanel(BasePanel):
             "zeigt „Druckvorstufenpruefung“."), dim=True))
 
         # The condition and the resolution belong to the press, not to the job,
-        # so they live in Einstellungen and the panel is one button. This line
-        # is here so the setting in force is never invisible at the moment it
-        # is being applied.
+        # so they live in Einstellungen and there is nothing to choose here.
+        # This line is here so the setting in force is never invisible at the
+        # moment it is being applied.
         self._cond_lbl = make_label("", dim=True)
         layout.addWidget(self._cond_lbl)
         change = QPushButton(tr("Ausgabebedingung ändern…"))
@@ -116,10 +122,9 @@ class PdfxPanel(BasePanel):
         layout.addWidget(make_label(
             tr("✓  Ghostscript verfuegbar") if gs_ok else
             tr("✗  Ghostscript fehlt  →  sudo pacman -S ghostscript"), dim=True))
-        layout.addStretch()
-        self._refresh_condition()
+        self.refresh_condition()
 
-    def _refresh_condition(self):
+    def refresh_condition(self):
         from tools.shell.settings import AppSettings
         label, candidates, _oci, _cond = profile_by_key(
             AppSettings.get().pdfx_condition())
@@ -134,15 +139,15 @@ class PdfxPanel(BasePanel):
 
     def _open_settings(self):
         from tools.shell.settings import PrepressDialog
-        PrepressDialog(self).exec()
-        self._refresh_condition()
+        PrepressDialog(self.window()).exec()
+        self.refresh_condition()
 
     # ── the export ───────────────────────────────────────────────────────────
 
-    def _run_action(self):
-        # Widgets are read here; Ghostscript and the verification go to a
+    def export(self):
+        # Settings are read here; Ghostscript and the verification go to a
         # worker — a prepress file is minutes of pdfwrite.
-        src = self.require_pdf()
+        src = self._panel.require_pdf()
         require_ghostscript()
 
         from tools.shell.settings import AppSettings
@@ -174,11 +179,11 @@ class PdfxPanel(BasePanel):
             note = tr("Ausgabebedingung: {p0}  ({p1})").format(
                 p0=label, p1=os.path.basename(icc))
 
-        out = self.save_pdf("PDF/X speichern als")
+        out = self._panel.save_pdf("PDF/X speichern als")
         if not out:
             raise ValueError(tr("Kein Ausgabepfad angegeben."))
 
-        self.run_async(
+        self._panel.run_async(
             lambda report: _export_pdfx(src, out, icc, oci, condition, dpi,
                                         standard, report),
             on_done=lambda result: self._done(result, note),
@@ -197,8 +202,8 @@ class PdfxPanel(BasePanel):
         if dropped:
             lines.append(tr("Aufgeloeste Ebenen (nicht in der Ausgabe): {p0}")
                          .format(p0=", ".join(dropped)))
-        self.log.log("\n".join(lines))
-        self.open_result(out, tr("PDF/X exportiert"))
+        self._panel.log.log("\n".join(lines))
+        self._panel.open_result(out, tr("PDF/X exportiert"))
 
 
 # ── the worker ───────────────────────────────────────────────────────────────

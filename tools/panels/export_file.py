@@ -6,6 +6,9 @@ from tools._base import BasePanel, make_label
 from tools.export import export_formats
 from tools.i18n import tr
 from tools.panels._shared import row
+from tools.panels.pdfx import PdfxOptions
+
+PDFX = "pdfx"
 
 
 class ExportFilePanel(BasePanel):
@@ -23,6 +26,9 @@ class ExportFilePanel(BasePanel):
         self.format.setAccessibleName(tr("Ausgabeformat"))
         for fmt in export_formats():
             self.format.addItem(fmt.dialog_filter().replace("*.", "."), fmt)
+        # Not in the Save As catalog: it is a conversion for the press, whose
+        # result opens as a new tab to be looked at before it leaves the shop.
+        self.format.insertItem(1, tr("PDF/X (druckfertig, CMYK)"), PDFX)
         fields.addWidget(self.format)
         self.output_note = make_label("", dim=True)
         fields.addWidget(self.output_note)
@@ -50,6 +56,9 @@ class ExportFilePanel(BasePanel):
         self.tiff_compression.addItem(tr("Unkomprimiert"), "raw")
         self.tiff_controls = self._field(fields, tr("TIFF-Komprimierung"), self.tiff_compression)
 
+        self.pdfx = PdfxOptions(self)
+        fields.addWidget(self.pdfx)
+
         layout.addWidget(group)
         self.format.currentIndexChanged.connect(self._format_changed)
         self._format_changed()
@@ -68,6 +77,18 @@ class ExportFilePanel(BasePanel):
 
     def _format_changed(self):
         fmt = self.format.currentData()
+        pdfx = fmt == PDFX
+        self.pdfx.setVisible(pdfx)
+        if pdfx:
+            self.pdfx.refresh_condition()
+        # Built before the action row on the first call, when the default stands.
+        if hasattr(self, "run_btn"):
+            self.run_btn.setText(tr("PDF/X exportieren" if pdfx else self.RUN_LABEL))
+        if pdfx:
+            for widget in (self.dpi_controls, self.quality_controls, self.png_controls,
+                           self.tiff_controls, self.output_note):
+                widget.hide()
+            return
         self.dpi_controls.setVisible(fmt.backend == "image")
         self.quality_controls.setVisible(fmt.has_quality)
         self.png_controls.setVisible(fmt.key == "png")
@@ -80,10 +101,21 @@ class ExportFilePanel(BasePanel):
         self.output_note.setText(note)
         self.output_note.setVisible(bool(note))
 
+    def _busy_changed(self, busy):
+        self.format.setEnabled(not busy)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # The press settings can be changed from the menu in the meantime.
+        if self.format.currentData() == PDFX:
+            self.pdfx.refresh_condition()
+
     def _run_action(self):
+        fmt = self.format.currentData()
+        if fmt == PDFX:
+            return self.pdfx.export()
         if self._export_copy is None:
             raise ValueError(tr("Keine PDF geladen."))
-        fmt = self.format.currentData()
         compression = {"png": self.png_level.value(),
                        "tiff": self.tiff_compression.currentData()}.get(fmt.key)
         self._export_copy(fmt, dpi=self.dpi.value(), quality=self.quality.value(),

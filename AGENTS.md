@@ -188,6 +188,11 @@ traceback. Dependency lists live in `requirements.txt` and `README.md` only.
   manager's undo history. Inserted blank pages use a one-page source so
   adding a blank does not rebuild the document or invalidate existing rasters.
   Orientation selection reads displayed page geometry in an owned job.
+- The tool list (`TOOL_GROUPS` in `tools/shell/window.py`) is flat rows under
+  group headings. An open tool hides the list and takes its place; the back
+  arrow in its fixed header returns. Layout comes from the toolbar and has no
+  arrow. PDF/X is a format of the export tool, not a tool of its own
+  (`PdfxOptions` in `tools/panels/pdfx.py`).
 - A tool that is only a form is a slim options column beside the single-page
   viewer (`BasePanel._setup`). It does not get its own preview pane.
   Crop/Scale (including N-Up) and Broschüre show their output sheets, and

@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QLineEdit, QPlainTextEdit,
     QScrollArea, QApplication, QSizePolicy, QComboBox, QSplitter
 )
-from PyQt6.QtCore import Qt, QEvent
+from PyQt6.QtCore import Qt, QEvent, pyqtSignal
 from tools.app_state import AppState, theme_color
 from tools.i18n      import tr
 from tools.pagebox   import write_view_pages
@@ -362,6 +362,8 @@ class BasePanel(QWidget):
     # Beschriftung des Ausführen-Buttons (pro Tool überschreibbar)
     RUN_LABEL = "  Ausführen"
 
+    back_requested = pyqtSignal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._setup()
@@ -406,6 +408,8 @@ class BasePanel(QWidget):
         # long form (the preflight report) cannot push them off the window.
         self._tool_footer.setStyleSheet(
             f"QWidget#toolColumnFooter{{background:{bg};{edge}}}")
+        self._tool_header.setStyleSheet(
+            f"QWidget#toolColumnHeader{{background:{bg};{edge}}}")
         if splitter is not None:
             splitter.setStyleSheet(
                 f"QSplitter::handle{{background:{t['splitter']};}}")
@@ -452,13 +456,37 @@ class BasePanel(QWidget):
         lay = QVBoxLayout(panel)
         lay.setContentsMargins(12, 10, 12, 10); lay.setSpacing(6)
 
+        self.back_btn = QPushButton("←")
+        self.back_btn.setObjectName("backBtn")
+        self.back_btn.setFixedSize(30, 28)
+        self.back_btn.setAccessibleName(tr("Zurück zu den Werkzeugen"))
+        self.back_btn.setToolTip(tr("Zurück zu den Werkzeugen"))
+        self.back_btn.clicked.connect(self.back_requested)
+        self.back_btn.hide()
         title = QLabel(tr(self.TITLE))
         title.setWordWrap(True)
         tf = title.font(); tf.setPointSize(13); tf.setBold(True); title.setFont(tf)
-        lay.addWidget(title)
+        heading = QHBoxLayout()
+        heading.setSpacing(6)
+        heading.addWidget(self.back_btn)
+        heading.addWidget(title, 1)
+        if beside_viewer:
+            # Outside the scroll area: the way back must not scroll off.
+            header = QWidget()
+            header.setObjectName("toolColumnHeader")
+            self._tool_header = header
+            head_lay = QVBoxLayout(header)
+            head_lay.setContentsMargins(12, 10, 12, 0)
+            head_lay.setSpacing(6)
+            head_lay.addLayout(heading)
+            head_lay.addWidget(make_separator())
+            lay.setContentsMargins(12, 6, 12, 10)
+        else:
+            lay.addLayout(heading)
         if subtitle and self.SUBTITLE:
             lay.addWidget(make_label(tr(self.SUBTITLE), dim=True))
-        lay.addWidget(make_separator())
+        if not beside_viewer:
+            lay.addWidget(make_separator())
 
         self.file_bar = CurrentFileBar()
         lay.addWidget(self.file_bar)
@@ -525,6 +553,7 @@ class BasePanel(QWidget):
         host.setObjectName("toolColumnHost")
         hl = QVBoxLayout(host)
         hl.setContentsMargins(0, 0, 0, 0); hl.setSpacing(0)
+        hl.addWidget(header)
         hl.addWidget(scroll, 1)
         footer = QWidget()
         footer.setObjectName("toolColumnFooter")
@@ -538,6 +567,12 @@ class BasePanel(QWidget):
         host.setMinimumWidth(scroll.minimumWidth())
         host.setMaximumWidth(scroll.maximumWidth())
         return host
+
+    def show_back_button(self):
+        """For a tool opened from the list, which its column has replaced."""
+        button = getattr(self, "back_btn", None)    # a plugin may build its own
+        if button is not None:
+            button.show()
 
     def build_tool_right_panel(self) -> QWidget:
         """The right half of a split-view tool (Crop/Scale, Booklet, Grayscale): a
@@ -763,9 +798,11 @@ class BasePanel(QWidget):
         if hasattr(self, "stop_btn"):
             self.stop_btn.setEnabled(True)
             self.stop_btn.setVisible(True)
+        self._busy_changed(True)
 
         def _restore():
             self._async_running = False
+            self._busy_changed(False)
             if hasattr(self, "run_btn"):
                 self.run_btn.setEnabled(True)
                 if prev_label is not None:
@@ -805,6 +842,9 @@ class BasePanel(QWidget):
             owner=self, name=type(self).__name__,
             on_progress=_progress, on_done=_done, on_error=_error,
             on_finished=_restore)
+
+    def _busy_changed(self, busy):
+        """A job started or ended, for controls that must not change meanwhile."""
 
     def stop_running(self):
         """Stop whatever this panel started. Safe to call when nothing is."""

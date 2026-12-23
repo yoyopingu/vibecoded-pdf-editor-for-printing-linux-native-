@@ -246,6 +246,10 @@ _EN: dict[str, str] = {
     # ── Sidebar ───────────────────────────────────────────────────────────────
     "Seiten-Viewer": "Page Viewer",
     "PLUGINS": "PLUGINS",
+    "INHALT": "CONTENT",
+    "DRUCKVORSTUFE": "PREPRESS",
+    "Zurück zu den Werkzeugen": "Back to tools",
+    "PDF/X (druckfertig, CMYK)": "PDF/X (press-ready, CMYK)",
 
     # ── Tool names (sidebar nav) ──────────────────────────────────────────────
     "Komprimieren": "Compress",
@@ -968,12 +972,10 @@ _EN: dict[str, str] = {
         'No CMYK ICC profile found. PDF/X requires an embedded output profile.\nPut the .icc file in {p0}.',
     "⚠  Profil '{p0}' nicht installiert — generische CMYK-Konvertierung verwendet.\n   .icc-Datei nach {p1} legen.":
         "⚠  Profile '{p0}' is not installed — generic CMYK conversion used.\n   Put the .icc file in {p1}.",
-    'PDF/X-Export':
-        'PDF/X export',
     'Druckfertige PDF/X-3 erzeugen.':
         'Produce a press-ready PDF/X-3.',
-    '  PDF/X exportieren':
-        '  Export PDF/X',
+    'PDF/X exportieren':
+        'Export PDF/X',
     'PDF/X wird erzeugt …':
         'Producing PDF/X …',
     'Ausgabebedingung ändern…':
@@ -1100,8 +1102,6 @@ _EN: dict[str, str] = {
         'PDF/X-4 — modern presses, transparency preserved',
     'PDF/X-3 — aeltere RIPs, Transparenz wird reduziert':
         'PDF/X-3 — older RIPs, transparency flattened',
-    'Druckfertige PDF/X-Datei erzeugen.':
-        'Produce a press-ready PDF/X file.',
     'Stopp':
         'Stop',
     'Wird abgebrochen …':

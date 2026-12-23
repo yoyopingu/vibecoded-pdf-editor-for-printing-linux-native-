@@ -319,23 +319,24 @@ def test_only_a_cmyk_profile_can_be_installed_as_one():
     return "CMYK accepted, RGB refused, a non-profile refused"
 
 
-def test_the_panel_is_one_button():
+def test_pdfx_is_an_export_format_without_settings_of_its_own():
     """The whole point of the rework: a conversion, not a form.
 
     The press condition and the image resolution are properties of the press,
     so they live in the settings and the panel just runs.
     """
-    from tools.panels.pdfx import PdfxPanel
+    from tools.panels.export_file import ExportFilePanel
     from tools.shell.settings import AppSettings
     from tests.support import _app
 
-    panel = PdfxPanel()
+    panel = ExportFilePanel()
     try:
-        assert not hasattr(panel, "profile_combo"), "the dropdown is back"
-        assert not hasattr(panel, "report"), "the report pane is back"
+        panel.format.setCurrentIndex(panel.format.findData("pdfx"))
+        assert not hasattr(panel.pdfx, "profile_combo"), "the dropdown is back"
+        assert not hasattr(panel.pdfx, "report"), "the report pane is back"
         assert hasattr(panel, "run_btn")
         # And what it will do is stated, not hidden in the settings dialog.
-        shown = panel._cond_lbl.text()
+        shown = panel.pdfx._cond_lbl.text()
         assert str(AppSettings.get().pdfx_image_dpi()) in shown, shown
     finally:
         panel.deleteLater(); _app.processEvents()

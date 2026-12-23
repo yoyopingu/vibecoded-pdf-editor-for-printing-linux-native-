@@ -45,22 +45,22 @@ Written in Python with PyQt6. The interface ships in German and English
   is known until a size is named. The spooled
   job is verified against what was requested.
 
-**Tools** (left sidebar)
+**Tools** (left sidebar; an open tool takes the list's place, ← brings it back.
+Crop/Scale is **Layout** in the toolbar.)
 
-| Tool | What it does |
-| --- | --- |
-| Zuschneiden / Skalieren | set stock, bleed, finished size and cut marks, with optional N-Up |
-| Broschüre / Ausschießen | booklet imposition with correct sheet order |
-| Komprimieren | Ghostscript-based size reduction, output validated |
-| Seitenzahlen | page numbers |
-| Datei exportieren | save a copy of the open document as PDF, image, vector, Office, or text, with format-specific options |
-| Graustufen | greyscale conversion that refuses to damage a page |
-| Formulare / Reduzieren | fill and flatten AcroForms |
-| OCR — Texterkennung | make scanned PDFs searchable |
-| Druckvorstufenprüfung | preflight: bleed, fonts, image resolution, colour, layers |
-| PDF/X-Export | one button: press-ready PDF/X-4 (or X-3), CMYK against the shop's output intent |
-| Farbprofil / CMYK | colour profile conversion |
-| Plugin-Manager | install your own tool panels |
+| Group | Tool | What it does |
+| --- | --- | --- |
+| | Zuschneiden / Skalieren | set stock, bleed, finished size and cut marks, with optional N-Up |
+| Seiten | Broschüre / Ausschießen | booklet imposition with correct sheet order |
+| | Seitenzahlen | page numbers |
+| Inhalt | OCR — Texterkennung | make scanned PDFs searchable |
+| | Formulare / Reduzieren | fill and flatten AcroForms |
+| Druckvorstufe | Druckvorstufenprüfung | preflight: bleed, fonts, image resolution, colour, layers |
+| | Farbprofil / CMYK | colour profile conversion |
+| | Graustufen | greyscale conversion that refuses to damage a page |
+| Ausgabe | Datei exportieren | save a copy as PDF, press-ready PDF/X-4 (or X-3), image, vector, Office, or text |
+| | Komprimieren | Ghostscript-based size reduction, output validated |
+| Plugins | Plugin-Manager | install your own tool panels |
 
 ---
 
@@ -259,7 +259,7 @@ output.
 
 **`tools/panels/` — the tools.** One module per sidebar entry —
 booklet, compress, crop/scale, page numbers, export, greyscale, forms,
-OCR, preflight, PDF/X, colour profile — over shared helpers in `_shared.py`,
+OCR, preflight, PDF/X (a format of export), colour profile — over shared helpers in `_shared.py`,
 `_verify.py`, `_colour.py`, `_cropmarks.py`, `_icc.py`, `_prepress.py` and
 `_imposition.py`.
 
@@ -460,7 +460,8 @@ so same-name inputs cannot overwrite one another or reuse a stale conversion.
 **Ctrl+S** saves the current PDF. **File → Save As (Ctrl+Shift+S)** and the
 **Export File** sidebar tool offer the same formats. The sidebar writes a
 copy and shows image resolution, quality, and compression controls where
-the selected format supports them.
+the selected format supports them. It also offers **PDF/X**, converted against
+the shop's output intent and opened as a new tab.
 
 - Images: PNG, JPEG, multipage TIFF, WebP, BMP, GIF, JPEG 2000, AVIF, QOI,
   PPM, PGM, PBM, TGA and PCX. The image encoders available in the installed

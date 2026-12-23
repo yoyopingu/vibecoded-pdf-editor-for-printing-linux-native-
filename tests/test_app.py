@@ -734,6 +734,14 @@ def test_a_form_tool_keeps_the_page_on_screen():
         assert tab._stack.currentWidget() is tab.single, "the tool hid the page"
         assert win._tool_column.isVisible()
         column = win._by_nav[pages]
+        # The tool takes the list's place, and its arrow brings the list back.
+        assert not win._sidebar.isVisible()
+        assert column.back_btn.isVisible()
+        column.back_btn.click()
+        _app.processEvents()
+        assert win._sidebar.isVisible() and not win._tool_column.isVisible()
+        win._switch(pages)
+        _app.processEvents()
         # Match the split-view tools at 400 px. This column used to open at 460.
         assert column.width() == 400, column.width()
         assert win.viewer.width() > column.width(), (
@@ -757,6 +765,8 @@ def test_a_form_tool_keeps_the_page_on_screen():
             panel = win._by_nav[at(cls)]
             assert win._stage.currentWidget() is panel, cls.__name__
             assert not win._tool_column.isVisible(), cls.__name__
+            assert not win._sidebar.isVisible(), cls.__name__
+            assert panel.back_btn.isVisible() == (cls is not CropResizePanel), cls.__name__
             assert win.viewer._top_bar.isVisible() and win.viewer.tabs.tabBar().isVisible()
             assert not win.viewer.tabs.pages.isVisible()
             assert panel._tool_splitter is not None

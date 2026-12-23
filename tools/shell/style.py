@@ -118,21 +118,25 @@ QLabel#appVersion {{
 }}
 
 /* ── Nav buttons ────────────────────────────────────────── */
+QScrollArea#navScroll, QWidget#navList {{ background: {v["panel_bg"]}; }}
 QLabel#navSection {{
-    color: {v["dim"]}; font-size: 11px; font-weight: 600;
+    color: {v["dim"]}; font-size: 10px; font-weight: 600;
+    letter-spacing: 1px; padding: 9px 8px 2px 8px;
 }}
 QPushButton#navBtn {{
-    background: {v["btn_bg"]}; color: {v["text"]};
-    border: 1px solid {v["border"]}; border-radius: 5px;
-    padding: 4px 10px; text-align: left; min-height: 22px;
+    background: transparent; color: {v["text"]};
+    border: 1px solid transparent; border-radius: 5px;
+    padding: 3px 8px; text-align: left; min-height: 20px;
 }}
-QPushButton#navBtn:hover {{
-    background: {v["hover"]}; border-color: {v["acc"]};
-}}
+QPushButton#navBtn:hover {{ background: {v["hover"]}; }}
 QPushButton#navBtn:focus {{ border-color: {v["acc"]}; }}
-QPushButton#navBtn[active="true"] {{
-    background: {v["sel_bg"]}; border-color: {v["acc"]};
+QPushButton#backBtn {{
+    background: transparent; color: {v["text"]};
+    border: 1px solid transparent; border-radius: 5px;
+    padding: 0; min-height: 0; font-size: 18px;
 }}
+QPushButton#backBtn:hover {{ background: {v["hover"]}; }}
+QPushButton#backBtn:focus {{ border-color: {v["acc"]}; }}
 QPushButton#viewerBtn {{
     background: {_VB_BG}; color: {_NB_ACT_TEXT};
     border: none; border-left: 4px solid {_ACC};
@@ -366,7 +370,10 @@ QSlider::handle:horizontal {{
 QSlider::sub-page:horizontal {{ background: {_ACC}; border-radius: 2px; }}
 
 /* ── Separator ──────────────────────────────────────────── */
-QFrame#separator {{ background: {_LINE}; max-height: 1px; min-height: 1px; }}
+/* border:none, or the frame's own bright bevel is drawn over the line. */
+QFrame#separator {{
+    background: {_LINE}; border: none; max-height: 1px; min-height: 1px;
+}}
 
 /* ── Workspace toolbar and tabs ─────────────────────────── */
 QWidget#workspaceToolbar {{
