@@ -324,16 +324,22 @@ def _epub(src, target, stage, report):
                       + ''.join(manifest) + '</manifest><spine>' + ''.join(spine) + '</spine></package>')
 
 
-def _publish(staged, destinations, stage):
-    # All outputs share a directory with staging. Keep the old inodes until
-    # the whole batch has been replaced, so a later rename failure can roll
-    # back earlier pages as well as preserving the page which failed.
+def _publish(staged, destinations, report):
+    # Backups live outside the conversion staging directory: if rollback
+    # itself fails, TemporaryDirectory must not delete the only old copy.
     backups = {}
     published = []
+    backup_dir = None
+    keep_backups = False
     try:
         for i, destination in enumerate(destinations):
+            report.check()
             if os.path.lexists(destination):
-                backup = os.path.join(stage, f'backup-{i}')
+                if backup_dir is None:
+                    backup_dir = tempfile.mkdtemp(
+                        prefix='.copyshop-export-backup-',
+                        dir=os.path.dirname(os.path.abspath(destination)))
+                backup = os.path.join(backup_dir, f'{i:05d}-{os.path.basename(destination)}')
                 try:
                     os.link(destination, backup, follow_symlinks=False)
                 except OSError:
@@ -341,15 +347,33 @@ def _publish(staged, destinations, stage):
                     shutil.copy2(destination, backup, follow_symlinks=False)
                 backups[destination] = backup
         for file, destination in zip(staged, destinations):
+            report.check()
             os.replace(file, destination)
             published.append(destination)
-    except Exception:
+        report.check()
+    except Exception as failure:
+        failures = []
         for destination in reversed(published):
-            if destination in backups:
-                os.replace(backups[destination], destination)
-            else:
-                os.unlink(destination)
+            try:
+                if destination in backups:
+                    os.replace(backups[destination], destination)
+                else:
+                    os.unlink(destination)
+            except OSError as exc:
+                backup = backups.get(destination)
+                keep_backups |= backup is not None
+                failures.append(f'{destination}: {exc}' +
+                                (f' ← {backup}' if backup else ''))
+        if failures:
+            message = tr(
+                'Export fehlgeschlagen: {p0}\n'
+                'Einige Dateien konnten nicht wiederhergestellt werden:\n{p1}'
+            ).format(p0=failure, p1='\n'.join(failures))
+            raise RuntimeError(message) from failure
         raise
+    finally:
+        if backup_dir is not None and not keep_backups:
+            shutil.rmtree(backup_dir, ignore_errors=True)
 
 
 def export_document(sources, path, fmt, report, dpi=300, *, quality=95, compression=None):
@@ -383,5 +407,5 @@ def export_document(sources, path, fmt, report, dpi=300, *, quality=95, compress
             if not os.path.isfile(file) or not os.path.getsize(file):
                 raise RuntimeError(tr('Konvertierung fehlgeschlagen:\n{p0}').format(p0=fmt.label))
         report.check()
-        _publish(staged, destinations, stage)
+        _publish(staged, destinations, report)
     return destinations

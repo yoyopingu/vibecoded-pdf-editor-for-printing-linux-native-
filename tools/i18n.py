@@ -1014,6 +1014,8 @@ _EN: dict[str, str] = {
         'Pages without a TrimBox: {p0}',
     'Seitenzahl stimmt nicht: {p0} statt {p1} — die Datei wurde nicht gespeichert.':
         'Page count does not match: {p0} instead of {p1} — the file was not saved.',
+    'Export fehlgeschlagen: {p0}\nEinige Dateien konnten nicht wiederhergestellt werden:\n{p1}':
+        'Export failed: {p0}\nSome files could not be restored:\n{p1}',
     'PDF/X-Export hat Seite(n) beschaedigt: {p0} — die Datei wurde nicht gespeichert.':
         'The PDF/X export damaged page(s): {p0} — the file was not saved.',
     '⚠  {p0} Seite(n) ohne TrimBox — wird beim Export ergaenzt.':

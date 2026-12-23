@@ -391,6 +391,69 @@ def test_multi_file_publish_failure_rolls_back_already_replaced_pages():
         assert [Path(p).read_bytes() for p in targets] == [b'original-0', b'original-1']
 
 
+def test_failed_export_rollback_preserves_backups_and_restores_other_pages():
+    fmt = next(f for f in export_formats() if f.key == 'png')
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = _fixture(folder)
+        out = os.path.join(folder, 'out.png')
+        targets = output_paths(out, fmt, 3)
+        for i, path in enumerate(targets):
+            Path(path).write_bytes(f'original-{i}'.encode())
+        real_replace = os.replace
+
+        def replace(src, dst):
+            if dst == targets[2]:
+                raise OSError('third page could not be published')
+            if dst == targets[1] and '.copyshop-export-backup-' in str(src):
+                raise OSError('second page could not be restored')
+            return real_replace(src, dst)
+
+        with patch('tools.export.os.replace', side_effect=replace):
+            try:
+                export_document(((source, 0, 0), (source, 1, 0), (source, 0, 0)),
+                                out, fmt, null_progress(), dpi=72)
+            except RuntimeError as exc:
+                message = str(exc)
+            else:
+                raise AssertionError('failed rollback was ignored')
+        assert Path(targets[0]).read_bytes() == b'original-0'
+        assert Path(targets[2]).read_bytes() == b'original-2'
+        backup_dirs = list(Path(folder).glob('.copyshop-export-backup-*'))
+        assert len(backup_dirs) == 1
+        backup = backup_dirs[0] / ('00001-' + os.path.basename(targets[1]))
+        assert backup.read_bytes() == b'original-1'
+        assert str(backup) in message and targets[1] in message
+
+
+def test_cancelling_during_multi_file_publish_restores_existing_pages():
+    fmt = next(f for f in export_formats() if f.key == 'png')
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = _fixture(folder)
+        out = os.path.join(folder, 'out.png')
+        targets = output_paths(out, fmt, 2)
+        for i, path in enumerate(targets):
+            Path(path).write_bytes(f'original-{i}'.encode())
+        report = null_progress()
+        real_replace = os.replace
+
+        def replace(src, dst):
+            result = real_replace(src, dst)
+            if dst == targets[0] and '.copyshop-export-backup-' not in str(src):
+                report._job.cancelled = True
+            return result
+
+        with patch('tools.export.os.replace', side_effect=replace):
+            try:
+                export_document(((source, 0, 0), (source, 1, 0)), out,
+                                fmt, report, dpi=72)
+            except Cancelled:
+                pass
+            else:
+                raise AssertionError('cancelled publication completed')
+        assert [Path(path).read_bytes() for path in targets] == [b'original-0', b'original-1']
+        assert not list(Path(folder).glob('.copyshop-export-backup-*'))
+
+
 def test_snapshot_preserves_crop_box_and_form_values():
     with tempfile.TemporaryDirectory(dir=_TMP) as folder:
         source = os.path.join(folder, 'form.pdf')
