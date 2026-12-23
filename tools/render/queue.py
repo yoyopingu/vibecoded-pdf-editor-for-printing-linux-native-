@@ -142,8 +142,19 @@ class _RenderQueue:
     def cancel_queued(self, min_priority: int):
         """Cancel all not-yet-started tasks at >= min_priority and remove them from the queue."""
         with self._cond:
-            self._heap = [(p, s, t) for p, s, t in self._heap
-                          if getattr(t, '_priority', 99) < min_priority]
+            kept = []
+            for entry in self._heap:
+                if entry[0] < min_priority:
+                    kept.append(entry)
+                else:
+                    # Other views retain task references to avoid scheduling
+                    # duplicates; a dropped task must no longer appear active.
+                    try:
+                        entry[2].cancel()
+                    except Exception:
+                        logging.exception("RenderQueue task cancellation failed")
+            self._heap = kept
+            heapq.heapify(self._heap)
 
     def shutdown(self, timeout: float = 2.0):
         """Stop the worker and drop every pending task. Idempotent."""

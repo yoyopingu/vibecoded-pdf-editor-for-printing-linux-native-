@@ -8,6 +8,48 @@ from tools.render.caches import _ThumbnailCache
 from tests.support import FX, _TMP, _app, _open_single_view, _settle, _spin
 
 
+def test_dropping_queued_renders_cancels_tasks_and_preserves_priority():
+    import threading
+    from tools.render.queue import _RenderQueue
+
+    started, release = threading.Event(), threading.Event()
+    completed = []
+
+    class Task:
+        def __init__(self, label, block=False):
+            self.label, self.block, self.active = label, block, True
+
+        def cancel(self):
+            self.active = False
+
+        def run(self):
+            if self.block:
+                started.set()
+                release.wait(5)
+            else:
+                completed.append(self.label)
+
+    queue = _RenderQueue()
+    try:
+        queue.submit(Task("block", block=True), 0)
+        assert started.wait(2)
+        dropped = [Task("drop1"), Task("drop2")]
+        for task, priority in ((Task("first"), 0), (Task("last"), 1),
+                               (Task("second"), 0), (dropped[0], 2),
+                               (dropped[1], 2), (Task("third"), 0)):
+            queue.submit(task, priority)
+        queue.cancel_queued(2)
+        assert all(not task.active for task in dropped)
+        release.set()
+        deadline = time.monotonic() + 2
+        while len(completed) < 4 and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert completed == ["first", "second", "third", "last"]
+    finally:
+        release.set()
+        queue.shutdown()
+
+
 def test_revision_cache_is_bounded_and_invalidation_forces_stat():
     from tools.render import caches
 
