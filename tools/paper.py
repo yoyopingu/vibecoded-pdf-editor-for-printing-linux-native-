@@ -18,6 +18,7 @@ millimetres are for the people reading them.
 """
 
 import logging
+import math
 
 try:
     from PyQt6.QtCore import QSettings
@@ -78,7 +79,11 @@ def _read_list(key):
         return []
     if isinstance(raw, str):        # QSettings collapses a one-item list
         return [raw] if raw else []
-    return [str(v) for v in raw]
+    try:
+        return [str(v) for v in raw]
+    except TypeError:
+        logging.debug("ignoring malformed list for %s", key)
+        return []
 
 
 def _write_list(key, values):
@@ -99,11 +104,19 @@ def builtin_names():
 def custom_sizes():
     """The shop's own sizes, as {name: (w_pt, h_pt)}."""
     out = {}
+    builtins = set(builtin_names())
     for entry in _read_list(_CUSTOM_KEY):
         try:
             name, w, h = entry.rsplit(":", 2)
-            out[name] = (float(w), float(h))
-        except Exception:
+            w, h = float(w), float(h)
+            # Settings can be edited outside the UI. Do not let a corrupt
+            # entry shadow a built-in or feed invalid dimensions to printing.
+            if (not name.strip() or name in builtins or
+                    not all(math.isfinite(v) and 0 < v <= 5000 * MM_TO_PT + 0.0001
+                            for v in (w, h))):
+                raise ValueError("invalid paper size")
+            out[name] = (w, h)
+        except (ValueError, TypeError):
             logging.debug("ignoring a malformed custom paper %r", entry)
     return out
 

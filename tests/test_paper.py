@@ -5,6 +5,7 @@ One list, edited by the operator, used by every dropdown that offers a size.
 There used to be three that disagreed.
 """
 import os
+from unittest.mock import patch
 
 import tools.paper as paper
 from tests.support import FX, _TMP, _app
@@ -15,6 +16,26 @@ def _clean():
         paper.remove_custom(name)
     for name in list(paper.hidden_names()):
         paper.set_hidden(name, False)
+
+
+def test_invalid_saved_custom_sizes_cannot_change_sheet_geometry():
+    entries = ["A4:100:100", "bad:nan:100", "zero:0:100",
+               "huge:999999:100", ":100:100", "broken", "Shop:300:400"]
+    with patch.object(paper, '_read_list', side_effect=lambda key: entries if key == paper._CUSTOM_KEY else []):
+        assert paper.custom_sizes() == {'Shop': (300, 400)}
+        assert paper.sizes()['A4'] == paper.size_pt('A4')
+        assert paper.all_sizes()['A4'] == paper.size_pt('A4')
+        assert paper.size_pt('bad') is None
+
+
+def test_invalid_scalar_settings_are_ignored():
+    class Settings:
+        def value(self, key, default):
+            return 42
+
+    with patch.object(paper, '_settings', return_value=Settings()):
+        assert paper.custom_sizes() == {}
+        assert paper.hidden_names() == set()
 
 
 def test_a_size_added_once_is_offered_everywhere():
