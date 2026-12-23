@@ -4,6 +4,7 @@ Only real PDF conversion paths belong here. An Office input extension does not
 imply a PDF exporter: Calc, for example, cannot reconstruct a PDF's tables.
 LibreOffice's explicit Writer/Impress/Draw PDF importers choose the right model.
 """
+import contextlib
 import os
 import shutil
 import tempfile
@@ -166,12 +167,18 @@ def _images(src, targets, fmt, dpi, stage, report, count, quality, compression):
         for i in range(count):
             report.check()
             report(tr('Seite {i} / {total}…').format(i=i + 1, total=count))
-            prefix = os.path.join(stage, 'render')
+            # A converter can exit successfully without creating a file. A
+            # unique prefix prevents a previous page's PNG being reused.
+            prefix = os.path.join(stage, f'render-{i}')
             _run(report, [program, '-f', str(i + 1), '-l', str(i + 1),
                           '-singlefile', '-cropbox', '-r', str(dpi), '-png', src, prefix])
-            with Image.open(prefix + '.png') as raw:
-                with raw.convert(fmt.image_mode) as image:
-                    yield image
+            try:
+                with Image.open(prefix + '.png') as raw:
+                    with raw.convert(fmt.image_mode) as image:
+                        yield image
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(prefix + '.png')
 
     images = frames()
     try:

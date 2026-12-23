@@ -161,6 +161,37 @@ def test_failure_cancellation_and_missing_program_leave_existing_output_intact()
         assert not list(Path(folder).glob('.copyshop-export-*'))
 
 
+def test_image_export_does_not_reuse_a_previous_page_render():
+    from subprocess import CompletedProcess
+
+    fmt = next(f for f in export_formats() if f.key == 'png')
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = _fixture(folder)
+        out = os.path.join(folder, 'out.png')
+        targets = output_paths(out, fmt, 2)
+        for path in targets:
+            Path(path).write_bytes(b'existing output')
+        report = null_progress()
+        calls = []
+
+        def fake_converter(command, **_kwargs):
+            calls.append(command)
+            if len(calls) == 1:
+                Image.new('RGB', (10, 10), 'red').save(command[-1] + '.png')
+            return CompletedProcess(command, 0, b'', b'')
+
+        with patch('tools.export._program', return_value='pdftoppm'), \
+             patch.object(report, 'run', side_effect=fake_converter):
+            try:
+                export_document(((source, 0, 0), (source, 1, 0)), out, fmt, report, dpi=72)
+            except OSError:
+                pass
+            else:
+                raise AssertionError('missing render reused the preceding page')
+        assert len(calls) == 2
+        assert all(Path(path).read_bytes() == b'existing output' for path in targets)
+
+
 def test_office_uses_correct_pdf_importer_isolated_profile_and_checks_output():
     with tempfile.TemporaryDirectory(dir=_TMP) as folder:
         source = _fixture(folder)
