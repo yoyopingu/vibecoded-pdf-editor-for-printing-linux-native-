@@ -325,7 +325,7 @@ def test_a_jpeg_keeps_only_its_main_picture():
                append_images=[Image.new("RGB", (90, 70), (40, 50, 60))])
     gif = os.path.join(tmp, "anim.gif")
     other.save(gif, format="GIF", save_all=True,
-               append_images=[Image.new("RGB", (90, 70), (40, 50, 60))],
+               append_images=[Image.new("RGB", other.size, (40, 50, 60))],
                duration=100, loop=0)
     assert npages(images_to_pdf_bytes([tif])) == 2, "a multi-page TIFF lost a page"
     assert npages(images_to_pdf_bytes([gif])) == 2, "a multi-frame GIF lost a frame"

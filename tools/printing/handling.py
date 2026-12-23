@@ -1,9 +1,9 @@
 """Print-dialog imposition: poster tiles, n-up sheets, booklet spreads.
 
 The dialog already subsets the job and runs Comments & Forms. This module
-turns that prepared file into sheet-sized pages so spool.py can send them
-as a normal Size job at 100 % — CUPS must not fit or shrink a tile that is
-already the sheet.
+turns that prepared file into sheet-sized pages. Physical Poster tiles are
+then fitted once to the printer's printable area; other imposed jobs go to
+spool.py at 100 % so CUPS cannot fit them a second time.
 
 No Qt. The spooler prints this file. The dialog composites source rasters
 using the same sheet geometry and ordering — rasterising the imposed PDF
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import math
 import os
 
-from tools.pagebox import MM_TO_PT
+from tools.pagebox import MM_TO_PT, is_quarter_turned
 from tools.panels._imposition import (
     FIT_EPS_PT, form_factory, _flatten_annots, _slot_placement)
 
@@ -133,7 +133,7 @@ def poster_tag(prefix, tile):
 def _visual_size(box, rot):
     w = max(float(box[2] - box[0]), 1e-6)
     h = max(float(box[3] - box[1]), 1e-6)
-    if int(rot or 0) % 180:
+    if is_quarter_turned(rot):
         return h, w
     return w, h
 
@@ -314,14 +314,27 @@ def sheet_size(paper_pts, orient_idx, sizes, mode, *, physical=False):
     return size_orientation(paper_pts, orient_idx, sizes[0])[0]
 
 
-def poster_sheet_sizes(paper_pts, orient_idx, sizes, *, physical=False):
-    """One oriented stock size per source page for Poster preview and output."""
-    if not paper_pts:
+def poster_sheet_sizes(paper_pts, orient_idx, sizes, *, physical=False,
+                       tile_pct=200, overlap_mm=0):
+    """One oriented stock size per source page for Poster preview and output.
+
+    Automatic compares the actual tile counts and keeps portrait on a tie.
+    """
+    if not paper_pts or not sizes:
         return []
-    if orient_idx == 0 and not physical:
-        return [size_orientation(paper_pts, 0, size)[0] for size in sizes]
-    sheet = sheet_size(paper_pts, orient_idx, sizes, "poster", physical=physical)
-    return [sheet] * len(sizes)
+    short, long = sorted(map(float, paper_pts))
+    if orient_idx != 0:
+        sheet = (long, short) if orient_idx == 2 else (short, long)
+        return [sheet] * len(sizes)
+    sheets = []
+    for w, h in sizes:
+        portrait = poster_grid(w, h, short, long, tile_pct, overlap_mm)
+        landscape = poster_grid(w, h, long, short, tile_pct, overlap_mm)
+        portrait_count = portrait[0] * portrait[1]
+        landscape_count = landscape[0] * landscape[1]
+        sheets.append((long, short) if landscape_count < portrait_count
+                      else (short, long))
+    return sheets
 
 
 def rotation_to_fit(size, slot):
@@ -356,22 +369,18 @@ def preview_sheets(sizes, paper_pts, orient_idx, mode, opts, *, physical=False):
         return []
     sheets = []
     if mode == "poster":
+        tile_pct = opts.get("tile_pct", 200)
+        overlap = opts.get("overlap_mm", 0)
         paper_sizes = poster_sheet_sizes(
-            paper_pts, orient_idx, sizes, physical=physical)
+            paper_pts, orient_idx, sizes, physical=physical,
+            tile_pct=tile_pct, overlap_mm=overlap)
         for i, (w, h) in enumerate(sizes):
             pw, ph = paper_sizes[i]
-            turn = bool(physical and orient_idx == 0
-                        and rotation_to_fit((w, h), (pw, ph)))
-            if turn:
-                w, h = h, w
-            overlap = opts.get("overlap_mm", 0)
-            cols, rows, scale = poster_grid(w, h, pw, ph, opts.get("tile_pct", 200),
-                                            overlap)
+            cols, rows, scale = poster_grid(w, h, pw, ph, tile_pct, overlap)
             dx, dy = poster_steps(pw, ph, overlap)
             for r in range(rows):
                 for c in range(cols):
-                    slot = PreviewSlot(i, (-c * dx, -r * dy, w * scale, h * scale),
-                                       rotate=turn)
+                    slot = PreviewSlot(i, (-c * dx, -r * dy, w * scale, h * scale))
                     sheets.append(PreviewSheet((pw, ph), (slot,), _tile_id(r, c)))
         return sheets
     sw, sh = sheet_size(paper_pts, orient_idx, sizes, mode, physical=physical)

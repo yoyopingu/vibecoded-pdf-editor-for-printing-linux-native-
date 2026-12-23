@@ -6,7 +6,7 @@ from reportlab.lib.pagesizes import A4
 import pypdfium2 as pdfium
 from tools.jobs import null_progress
 from tools.panels._colour import _colour_histogram, _hist_stats
-from tests.support import FX, _TMP, _app, _open, _page_labels, _spin
+from tests.support import FX, _TMP, _app, _open, _page_labels, _spin, _dispose
 from tests.printing_support import _print_dialog, _lp_options, _stub_queue
 
 
@@ -26,7 +26,7 @@ def test_print_as_bitmap_offers_a_resolution_and_only_then():
         dlg.bitmap_check.setChecked(True); _app.processEvents()
         assert dlg.bitmap_dpi.isEnabled()
     finally:
-        dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
+        _dispose(dlg, tab)
     return "150/300/600/1200 dpi, default 300, enabled only when ticked"
 
 
@@ -45,7 +45,7 @@ def test_the_chosen_dpi_is_what_gets_rasterised():
             assert dlg._raster_dpi(600) == want, \
                 f"asked for {want} dpi, would rasterise at {dlg._raster_dpi(600)}"
     finally:
-        dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
+        _dispose(dlg, tab)
     return "the chosen dpi wins over the printer's, and only when chosen"
 
 
@@ -66,7 +66,7 @@ def test_printing_as_a_bitmap_does_not_go_through_ghostscript():
         dlg.bitmap_check.setChecked(True)
         assert dlg.prints_as_bitmap() is True
     finally:
-        dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
+        _dispose(dlg, tab)
     return "the Ghostscript path is skipped when a bitmap was asked for"
 
 def test_paper_names_survive_the_round_trip_through_qt():

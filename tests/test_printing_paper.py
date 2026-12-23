@@ -250,6 +250,8 @@ def test_imposed_modes_require_explicit_resolvable_paper():
         assert _wait_for(lambda: dlg.printer_combo.findData(PDF_PRINTER) >= 0)
         dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData(PDF_PRINTER))
         dlg._handling_bar.setCurrentIndex(1)
+        assert dlg.by_page_size_check.isVisibleTo(dlg), \
+            "the imposed-paper blocker must remain visible outside Size mode"
         dlg._ask_print_pdf_path = lambda: (_ for _ in ()).throw(
             AssertionError("save dialog opened without paper"))
         dlg._do_print()

@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import QLabel
 from pypdf import PdfReader
 from tools.viewer.model import PageModel
 import tools.app as MAIN
-from tests.support import FX, _TMP, _app, _pdfium_page_text, _settle, _spin, _wait_for
+from tests.support import FX, _TMP, _app, _pdfium_page_text, _settle, _spin, _wait_for, _dispose
 
 
 def _click(grid, pos, mod):
@@ -128,7 +128,7 @@ def test_merge_tab_end_to_end():
     out = getattr(cur, "pdf_path", None)
     assert out and os.path.isfile(out), "no merged file"
     assert len(PdfReader(out).pages) == 7, f"{len(PdfReader(out).pages)} pages, expected 7"
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def _open_in_manage(path):
@@ -181,7 +181,7 @@ def test_inserted_blank_page_renders_in_the_preview():
     mid = img.pixel(img.width()//2, img.height()//2)
     assert (mid & 0xFFFFFF) == 0xFFFFFF, \
         f"blank page is not white (got {hex(mid)}) — this is the fallback fill"
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_save_as_honours_the_page_selection():
@@ -227,7 +227,7 @@ def test_save_as_honours_the_page_selection():
     assert resolved == on_disk, f"model {resolved} vs file {on_disk} after Save As"
     assert resolved == list(reversed(["PAGE 1", "PAGE 2", "PAGE 3", "PAGE 4", "PAGE 5"])), \
         resolved
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_drop_marker_is_a_slim_page_slot():
@@ -318,7 +318,7 @@ def test_several_files_go_straight_to_the_preview():
     MAIN.MainWindow._open_multi(FakeWindow(vp), [FX["color"]])
     _app.processEvents()
     assert getattr(vp.tabs.currentWidget(), "pdf_path", None) == FX["color"]
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_tab_bar_split_and_later_file_manager_delivery_follow_focus():
@@ -362,7 +362,7 @@ def test_tab_bar_split_and_later_file_manager_delivery_follow_focus():
     assert vp.tabs.indexOf(second) == -1, "an emptied merge tab must close"
     assert vp.tabs.currentWidget()._grid.get_paths() == \
         [FX["normal"], FX["framed"], FX["mixed"]]
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_page_manager_tab_bar_drop_opens_selected_pages_as_pdf():
@@ -397,7 +397,7 @@ def test_page_manager_tab_bar_drop_opens_selected_pages_as_pdf():
     assert not tab.model.selected
     assert tab._manage_panel._history, "moving pages must be undoable"
     assert vp._manage_tab is None, "switching tabs must exit manage layout"
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_page_tab_drop_keeps_source_if_destination_cannot_open():
@@ -419,7 +419,7 @@ def test_page_tab_drop_keeps_source_if_destination_cannot_open():
         vp._open_result_tab = real_open
     assert tab.model.order == before and tab.model.selected == {uid}
     assert vp.tabs.count() == 1
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_moving_all_pages_closes_the_empty_source_tab():
@@ -438,7 +438,7 @@ def test_moving_all_pages_closes_the_empty_source_tab():
     assert vp.tabs.count() == 1
     assert isinstance(vp.tabs.currentWidget(), PdfTab)
     assert len(PdfReader(vp.tabs.currentWidget().pdf_path).pages) == 1
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_blank_tab_strip_accepts_file_card_drop():
@@ -470,7 +470,7 @@ def test_blank_tab_strip_accepts_file_card_drop():
         assert vp.eventFilter(tabs, event) and event.accepted
     assert tabs.count() == 2
     assert w._grid.get_paths() == [FX["single"]]
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_blank_tab_strip_accepts_page_card_drop():
@@ -505,7 +505,7 @@ def test_blank_tab_strip_accepts_page_card_drop():
     assert event.action == Qt.DropAction.MoveAction
     assert uid not in source_tab.model.order
     assert tabs.count() == 2
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_drag_preview_tracks_the_pointer_and_inserts_at_the_marked_slot():
@@ -584,7 +584,7 @@ def test_drag_preview_tracks_the_pointer_and_inserts_at_the_marked_slot():
         assert _wait_for(preview.isHidden)
     finally:
         vp.close()
-        vp.deleteLater()
+        _dispose(vp)
         _app.processEvents()
 
 
@@ -605,7 +605,7 @@ def test_middle_click_closes_the_clicked_tab_and_keeps_the_active_document():
         assert vp.tabs.count() == 1 and vp.tabs.currentWidget() is active
     finally:
         vp.close()
-        vp.deleteLater()
+        _dispose(vp)
         _app.processEvents()
 
 
@@ -632,7 +632,7 @@ def test_preview_opens_files_separately():
         "the image was not converted"
     for p in opened:
         assert len(PdfReader(p, strict=False).pages) >= 1
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def _send_key(target, key, mods=None):
@@ -737,7 +737,7 @@ def test_opening_a_bad_file_reports_instead_of_crashing():
         vp.open_file(broken); _app.processEvents()
         assert s.value("general/last_file") == "SENTINEL", \
             "a file that failed to open was remembered for next startup"
-        vp.deleteLater()
+        _dispose(vp)
     finally:
         QMessageBox.warning, QMessageBox.critical = orig_w, orig_c
 
@@ -775,7 +775,7 @@ def test_merge_preview_hides_the_app_sidebar():
     assert _wait_for(lambda: shown and shown[-1] is True), \
         "sidebar not restored on PDF tab"
     assert shown[-1] is True, "sidebar not restored when switching to a PDF tab"
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_merge_preview_thumbnails_behave_like_the_page_manager():
@@ -909,7 +909,7 @@ def test_preview_reports_files_it_could_not_convert():
     assert len(PdfReader(out, strict=False).pages) == 6, "the good files must still merge"
     assert warned, "the unconvertible file was dropped without a word"
     assert "broken.png" in " ".join(str(x) for x in warned[0]), warned[0]
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_preview_survives_fast_clicks():
@@ -966,7 +966,7 @@ def test_preview_survives_fast_clicks():
     assert pages == [3, 6], f"merged page counts {pages}, expected [3, 6]"
     _settle(vp, lambda: not running(), tries=100)
     assert not running(), "finished jobs were never released"
-    vp.deleteLater()
+    _dispose(vp)
 
 
 def test_closing_a_merge_tab_deletes_its_conversion_directory():
@@ -994,7 +994,7 @@ def test_closing_a_merge_tab_deletes_its_conversion_directory():
         assert not os.path.isdir(w.tmp_dir), \
             f"the conversion directory survived the tab: {w.tmp_dir}"
     finally:
-        vp.deleteLater(); _app.processEvents()
+        _dispose(vp); _app.processEvents()
 
 
 def test_enter_merges():

@@ -216,6 +216,7 @@ def _pdfx_defs(icc_path, oci, condition, version=None):
         # path or a condition name containing one would end the string early.
         return str(text).replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
 
+    icc_path = os.path.abspath(icc_path)
     version = version or PDFX_STANDARDS[DEFAULT_STANDARD][0]
     return f"""%!
 [ /GTS_PDFXVersion ({ps(version)})
@@ -239,6 +240,12 @@ def _pdfx_defs(icc_path, oci, condition, version=None):
 >> /PUT pdfmark
 [{{Catalog}} <</OutputIntents [ {{OutputIntent_PDFX}} ]>> /PUT pdfmark
 """
+
+
+def _safer_permit_flag(icc):
+    if not icc:
+        return None
+    return f"--permit-file-read={os.path.abspath(icc)}"
 
 
 def _check_conformance(path, standard=DEFAULT_STANDARD, exact_version=True):
@@ -535,6 +542,9 @@ def _export_pdfx(src, out, icc, oci, condition, dpi, standard, report):
                 "-dEmbedAllFonts=true",
                 "-dSubsetFonts=true",
             ]
+            permit = _safer_permit_flag(icc)
+            if permit:
+                cmd.append(permit)
             if not flattens:
                 cmd.append("-dCompatibilityLevel=1.6")
             if flattens:
@@ -605,7 +615,8 @@ def _export_pdfx(src, out, icc, oci, condition, dpi, standard, report):
         r = failed(run_chunked(report, build, tmp, n_input if flattens else 1,
                                timeout=1800, carry_document_state=True))
         if r is not None:
-            err = (r.stderr.strip() or r.stdout.strip() or f"exit {r.returncode}")[:500]
+            detail = "\n".join(part for part in (r.stdout.strip(), r.stderr.strip()) if part)
+            err = (detail or f"exit {r.returncode}")[:500]
             raise RuntimeError(tr('Ghostscript-Fehler:\n{p0}').format(p0=err))
         if not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
             raise RuntimeError(tr("Ghostscript hat keine Ausgabedatei erzeugt."))

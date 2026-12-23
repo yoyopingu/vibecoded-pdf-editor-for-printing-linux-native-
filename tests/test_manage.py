@@ -50,9 +50,9 @@ def test_rotation_reaches_the_tools():
     crop._crop_format.landscape.setChecked(True)
     pm, info = crop._render_preview(400, 500, 1.0)
     assert pm is not None
-    assert "MediaBox 297.0 × 210.0 mm" in info, info
-    assert "CropBox 297.0 × 210.0 mm" in info, info
-    assert "BleedBox 210.0 × 148.0 mm" in info, info
+    assert "MediaBox 297 × 210 mm" in info, info
+    assert "CropBox 297 × 210 mm" in info, info
+    assert "BleedBox 210 × 148 mm" in info, info
     assert crop._preview_source(st.current_pdf, 0) == (st.current_pdf, 0, 90), \
         "crop preview missed the page-manager rotation"
     from tools.render.caches import cached_screen_page

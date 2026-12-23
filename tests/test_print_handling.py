@@ -122,6 +122,35 @@ def test_poster_overlap_keeps_the_bottom_right_source_corner():
         "overlap lost the bottom-right corner"
 
 
+def test_physical_poster_fit_keeps_all_four_source_edges():
+    from tools.printing.handling import build_poster_pdf
+    from tools.printing.spool import FIT, _place_on_sheet
+
+    src = os.path.join(_TMP, "poster_printable_edges.pdf")
+    c = canvas.Canvas(src, pagesize=(200, 300))
+    c.setFillColorRGB(0, 0, 0)
+    c.rect(0, 0, 200, 4, fill=1, stroke=0)
+    c.rect(0, 296, 200, 4, fill=1, stroke=0)
+    c.rect(0, 0, 4, 300, fill=1, stroke=0)
+    c.rect(196, 0, 4, 300, fill=1, stroke=0)
+    c.showPage()
+    c.save()
+    tiled = os.path.join(_TMP, "poster_printable_edges_tiled.pdf")
+    fitted = os.path.join(_TMP, "poster_printable_edges_fitted.pdf")
+    assert build_poster_pdf(src, None, (200, 300), 100, 0,
+                            False, False, tiled) == 1
+    _place_on_sheet(tiled, fitted, 200, 300, FIT, 100,
+                    physical=True, margin_pt=10)
+
+    assert _poster_dark(tiled, 0, (0, 100, 5, 100), scale=2) > 100
+    for band in ((0, 0, 5, 300), (195, 0, 5, 300),
+                 (0, 0, 200, 5), (0, 295, 200, 5)):
+        assert _poster_dark(fitted, 0, band, scale=2) == 0, band
+    for patch in ((80, 15, 40, 4), (80, 281, 40, 4),
+                  (10, 140, 4, 40), (186, 140, 4, 40)):
+        assert _poster_dark(fitted, 0, patch, scale=2) > 100, patch
+
+
 def test_poster_cut_marks_and_labels_land_on_the_tile():
     """Cut marks are strokes on the sheet (inward, so they survive the
     cut). Labels are the filename plus the A1-style tile id."""
@@ -151,24 +180,22 @@ def test_poster_cut_marks_and_labels_land_on_the_tile():
     return "cut marks at the corner; label job.pdf A1"
 
 
-def test_poster_print_path_tiles_then_spools_at_100_percent():
-    """_do_print must build the poster PDF and send it as Feste Größe at
-    100 %, so CUPS cannot fit a tile that is already the sheet. The
-    wiring is in the method body; creating a PrintDialog in the printing
-    module to prove it trips the heap fault."""
+def test_poster_print_path_fits_physical_tiles_and_keeps_pdf_fixed():
+    """Physical Poster gets one printable-area fit; PDF needs no hardware fit."""
     import inspect
     from tools.printing.dialog import PrintDialog
     src = inspect.getsource(PrintDialog._do_print)
     assert "build_poster_pdf" in src
     assert 'handling == "poster"' in src
-    assert "print_scale = 1" in src
+    assert 'handling == "poster" and not save_pdf' in src
+    assert "print_scale = (0 if" in src
     assert "print_pct = 100" in src
     assert "not as_bitmap" in src
     assert "build_nup_pdf" in src
     assert "build_booklet_pdf" in src
     assert 'handling in ("poster", "nup", "booklet")' in src
     assert "duplex_check.setChecked" not in src
-    return "poster jobs tile first, then spool at fixed 100 %"
+    return "physical poster tiles fit once; PDF and other imposed jobs stay fixed"
 
 
 def test_poster_preview_shows_a_tile_of_the_imposed_pdf():
@@ -188,6 +215,7 @@ def test_poster_preview_shows_a_tile_of_the_imposed_pdf():
             dlg.paper_combo.addItem("A4", "A4")
             idx = dlg.paper_combo.findData("A4")
         dlg.paper_combo.setCurrentIndex(idx)
+        dlg._set_orient_idx(1)
         dlg._handling_bar.setCurrentIndex(1)
         _spin(15)
         assert dlg.handling == "poster"

@@ -706,8 +706,7 @@ class _PrintPreview(QWidget):
                 paint_page_number(p, content_rect, self._placeholder_index)
 
         # Margin indicator — dashed line showing the printable-area boundary.
-        # Imposed sheets use it too: their vector PDF is full-size, but the
-        # physical device can still clip everything outside this rectangle.
+        # Physical Poster tiles are fitted inside it before they are spooled.
         if on_a_sheet and not full_bleed:
             pen = QPen(QColor(180, 100, 100, 200), 1, Qt.PenStyle.DashLine)
             p.setPen(pen)
@@ -741,8 +740,13 @@ class _PrintPreview(QWidget):
             if ov and layouts:
                 pw, ph = layouts[self._current].size
                 dx, dy = poster_steps(pw, ph, ov)
-                ox = (pw - dx) / MM_TO_PT
-                oy = (ph - dy) / MM_TO_PT
+                fit = 1.0
+                if self._physical and self._margin_mm >= 0.5:
+                    fit = min(
+                        max(1.0, paper_w_mm - 2 * self._margin_mm) / paper_w_mm,
+                        max(1.0, paper_h_mm - 2 * self._margin_mm) / paper_h_mm)
+                ox = (pw - dx) / MM_TO_PT * fit
+                oy = (ph - dy) / MM_TO_PT * fit
                 if abs(ox - oy) < 0.05:
                     info += tr(" · Überlappung {ov} mm").format(
                         ov=f"{ox:.2f}".rstrip("0").rstrip("."))
@@ -794,6 +798,15 @@ class _PrintPreview(QWidget):
         if not layouts:
             return
         layout = layouts[self._current]
+        if self._handling == "poster" and self._physical and clip is not None:
+            fit = min(clip.width() / max(sheet.width(), 1e-6),
+                      clip.height() / max(sheet.height(), 1e-6))
+            fitted_w = sheet.width() * fit
+            fitted_h = sheet.height() * fit
+            sheet = QRectF(clip.x() + (clip.width() - fitted_w) / 2,
+                           clip.y() + (clip.height() - fitted_h) / 2,
+                           fitted_w, fitted_h)
+            clip = sheet
         scale = sheet.width() / layout.size[0]
         p.save()
         p.setClipRect(clip if clip is not None else sheet)

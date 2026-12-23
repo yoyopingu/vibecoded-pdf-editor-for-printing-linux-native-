@@ -825,7 +825,6 @@ class PrintDialog(QDialog):
         # media name at all". The label now says what the box does.
         self.by_page_size_check = QCheckBox(tr("Papier dem Drucker überlassen"))
         self.by_page_size_check.setMinimumHeight(24)
-        size_col.addWidget(self.by_page_size_check)
 
         def _plbl(text):
             l = QLabel(text)
@@ -946,6 +945,7 @@ class PrintDialog(QDialog):
             pane.setMinimumHeight(84)
             ph.addWidget(pane)
             pane.hide()
+        ph.addWidget(self.by_page_size_check)
         size_pane.show()
         self._size_pane = size_pane
         hl.addWidget(pane_host)
@@ -1643,6 +1643,8 @@ class PrintDialog(QDialog):
         opts = self._handling_opts()
         return {
             "paper":        self.paper_combo.currentData(),
+            "paper_w":      self.paper_w_mm.value(),
+            "paper_h":      self.paper_h_mm.value(),
             "orientation":  self.orient_idx,
             "color":        self.color_combo.currentData(),
             "scale":        self._scale_index(),
@@ -1692,8 +1694,19 @@ class PrintDialog(QDialog):
                 combo.setCurrentIndex(value)
 
         self.paper_combo.blockSignals(True)
-        _combo_by_data(self.paper_combo, saved.get("paper"))
-        self.paper_combo.blockSignals(False)
+        self.paper_w_mm.blockSignals(True)
+        self.paper_h_mm.blockSignals(True)
+        try:
+            if isinstance(saved.get("paper_w"), int):
+                self.paper_w_mm.setValue(saved["paper_w"])
+            if isinstance(saved.get("paper_h"), int):
+                self.paper_h_mm.setValue(saved["paper_h"])
+            _combo_by_data(self.paper_combo, saved.get("paper"))
+        finally:
+            self.paper_combo.blockSignals(False)
+            self.paper_w_mm.blockSignals(False)
+            self.paper_h_mm.blockSignals(False)
+        self._sync_custom_paper()
         self._set_orient_idx(saved.get("orientation"))
         _combo_by_data(self.color_combo, saved.get("color"))
         self._set_scale_index(saved.get("scale"))
@@ -2373,15 +2386,15 @@ class PrintDialog(QDialog):
 
             try:
                 if handling in ("poster", "nup", "booklet"):
-                    # Subset + Comments & Forms first, then impose. The
-                    # result already *is* the sheet, so the spooler is told
-                    # fixed 100 % and must not fit it a second time.
+                    # Subset + Comments & Forms first, then impose. Other
+                    # imposed jobs stay fixed at 100 %; a physical Poster is
+                    # fitted once to the printer's printable area below.
                     import tempfile
                     from pypdf import PdfReader
                     from tools.printing.content import prepare_print_pdf
                     from tools.printing.handling import (
                         build_booklet_pdf, build_nup_pdf, build_poster_pdf, sheet_size,
-                        poster_label_prefix, poster_sheet_sizes, _rotated_for_slots)
+                        poster_label_prefix, poster_sheet_sizes)
                     from tools.pagebox import displayed_size
                     from tools.printing.spool import write_subset_pdf
                     from tools.viewer.model import PageModel
@@ -2415,15 +2428,12 @@ class PrintDialog(QDialog):
                         physical = not bool(save_pdf)
                         if handling == "poster":
                             page_paper_pts = poster_sheet_sizes(
-                                pts, orient_idx, sizes, physical=physical)
+                                pts, orient_idx, sizes, physical=physical,
+                                tile_pct=handling_opts.get("tile_pct", 200),
+                                overlap_mm=handling_opts.get("overlap_mm", 3))
                             output_pts = page_paper_pts[0]
                             if any(size != output_pts for size in page_paper_pts[1:]):
                                 output_pts = None
-                            if physical and orient_idx == 0:
-                                canonical = sheet_size(
-                                    pts, orient_idx, sizes, handling, physical=True)
-                                tile_src = _rotated_for_slots(
-                                    tile_src, canonical, work, reporter)
                         else:
                             pts = sheet_size(
                                 pts, orient_idx, sizes, handling, physical=physical)
@@ -2463,7 +2473,7 @@ class PrintDialog(QDialog):
                     print_path = imposed
                     print_model = PageModel(n_out)
                     print_pages = list(range(n_out))
-                    print_scale = 1          # Size fit/shrink must not run again
+                    print_scale = (0 if handling == "poster" and not save_pdf else 1)
                     print_pct = 100
                     print_paper = poster_paper_key or paper_key
                     # The imposed pages already contain the selected print
@@ -2705,7 +2715,12 @@ class PrintDialog(QDialog):
         imposed = self.handling in ("poster", "nup", "booklet")
         duplex = self.duplex_check.isChecked() and not self._is_pdf_printer()
         impressions = sent * copies
-        total = ((sent + 1) // 2 if duplex else sent) * copies
+        if duplex and self.collate:
+            total = ((sent + 1) // 2) * copies
+        elif duplex:
+            total = sent * ((copies + 1) // 2)
+        else:
+            total = sent * copies
         unit = tr("Bogen") if imposed else tr("Seite(n)")
         if self._is_pdf_printer():
             if imposed:

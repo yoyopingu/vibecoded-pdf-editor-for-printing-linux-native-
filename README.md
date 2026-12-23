@@ -76,7 +76,7 @@ fail with a message telling you what is missing.
 
 | Binary | Needed for | Required? |
 | --- | --- | --- |
-| `gs` (ghostscript) | Compress, Greyscale, Farbprofil/CMYK, print colour conversion, PostScript/EPS input | yes, for those tools |
+| `gs` (ghostscript) | Compress, Greyscale, Farbprofil/CMYK, print colour conversion, PostScript/EPS input; PDF/X-4 requires 10.07.1 or newer | yes, for those tools |
 | poppler (`pdftoppm`, `pdftocairo`, `pdftotext`, `pdftohtml`) | OCR rendering; image, vector, text/web and EPUB export | yes, for those conversions |
 | `tesseract` + language data | OCR | yes, for OCR |
 | `soffice` (LibreOffice) | opening Office/text/vector files; saving Office documents, presentations and drawings | only for those formats |
@@ -89,7 +89,8 @@ directly.
 ### Python packages
 
 See [`requirements.txt`](requirements.txt). Derived from the actual imports:
-PyQt6, pypdf, pikepdf, pypdfium2, Pillow, img2pdf, reportlab, pdf2image.
+PyQt6, pypdf, pikepdf, pypdfium2, Pillow>=11.3, img2pdf, reportlab, pdf2image.
+Pillow 11.3+ provides PFM reading and QOI encoding.
 
 ---
 
@@ -315,10 +316,12 @@ When paper is left to the printer, the app preserves the displayed page
 orientation and lets the printer handle the unknown stock. Choosing a paper
 size makes automatic rotation independent of printer-side rotation filters.
 Print to PDF continues to produce portrait or landscape sheets per source page.
-Poster keeps that per-source choice for imposed PDF output; N-Up uses one
-canonical portrait geometry per job, and physical Automatic Poster turns each
-source to fit portrait stock. Poster, N-Up and booklet require an explicitly
-resolvable paper size rather than guessing from the source pages.
+Automatic Poster compares both stock orientations per source and chooses the
+one needing fewer tiles (portrait on a tie), for PDF and physical jobs alike.
+N-Up uses one canonical portrait geometry per job. Physical Poster tiles are
+fitted once to the printable area; Print to PDF has no hardware margin.
+Poster, N-Up and booklet require an explicitly resolvable paper size rather
+than guessing from the source pages.
 
 ### Prepare a print sheet
 

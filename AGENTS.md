@@ -346,10 +346,10 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   writes the vector job and `write_raster_pdf` writes it when Als Bitmap is
   on. Copies, duplex and the tray are disabled for that target. Fit, Shrink
   and the percentage are applied in the file. Automatic chooses sheet axes
-  for each displayed page. Imposed Poster keeps that per-source choice in a
-  PDF; imposed N-Up uses one canonical portrait geometry for the whole job.
-  Physical Automatic Poster uses canonical portrait stock and turns each
-  source to fit. Page reversal never chooses the stock geometry.
+  for each displayed page. Imposed Poster compares both stock orientations
+  per source page and keeps the one needing fewer tiles (portrait on a tie),
+  in PDF and physical jobs alike; imposed N-Up uses one canonical portrait
+  geometry for the whole job. Page reversal never chooses the stock geometry.
 - `handling.size_orientation` shares Size-mode geometry across preview,
   vector output and Qt raster output. Preserve CropBox and model rotation.
   Physical Automatic turns content to fit portrait stock axes. Automatic
@@ -414,7 +414,10 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   edge content. Cut marks point inward; the shared crop-mark helper draws
   outward and falls off the sheet.
 - Imposed jobs are spooled at scale index fixed and 100 %, because the page
-  is already the sheet. Booklet forces the orientation the sheet actually has.
+  is already the sheet. Physical Poster is the exception: each tile is fitted
+  once to the printer's printable area so edge content is not clipped. Print
+  to PDF has no hardware margin and stays fixed. Booklet forces the
+  orientation the sheet actually has.
 - The spool's Ghostscript rewrite emits PDF 1.7 (`_GS_COMPAT` in `spool.py`).
   The Xerox queues pass the file through RAW and the printer's own reader draws
   it; that reader blanks the 1.5 rewrite of a document while 1.7 and the source

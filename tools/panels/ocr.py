@@ -114,7 +114,7 @@ def _ocr_with_tesseract(src, out, lang, deskew, skip, report):
 
     report(tr("Rendere Seiten …"))
     try:
-        images = convert_from_path(src, dpi=300, use_cropbox=True)
+        images = convert_from_path(src, dpi=200, use_cropbox=True)
     except Exception as e:
         raise RuntimeError(tr(
             "Seiten konnten nicht gerendert werden (poppler installiert?):\n{p0}"

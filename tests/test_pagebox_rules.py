@@ -113,7 +113,6 @@ def test_the_view_is_written_in_one_place():
 _QUARTER_TURN_SITES = {
     ("tools/panels/impose.py", "_page_image"): 1,
     ("tools/panels/impose.py", "_booklet_page_sizes"): 1,
-    ("tools/printing/handling.py", "_visual_size"): 1,
     ("tools/render/queue.py", "run"): 1,
     ("tools/render/region.py", "page_px_size"): 1,
     ("tools/viewer/single_page.py", "_known_page_size"): 1,

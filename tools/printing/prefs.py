@@ -35,7 +35,7 @@ _BY_PRINTER = "printing/by_printer"
 # from–to on a booklet is the same kind of job bound. The percentage beside
 # "Feste Größe" is too: it goes back to 100 % whenever the dialog closes,
 # so a one-off 70 % does not quietly shrink the next job.
-REMEMBERED = ("paper", "orientation", "color", "scale",
+REMEMBERED = ("paper", "paper_w", "paper_h", "orientation", "color", "scale",
               "collate", "duplex", "duplex_edge", "paper_source",
               "comments_forms", "handling", "by_page_size",
               "tile_pct", "overlap_mm", "cut_marks", "labels",
