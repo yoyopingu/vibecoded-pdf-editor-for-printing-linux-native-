@@ -245,6 +245,9 @@ one ICC installer regression: rejecting a non-CMYK profile first tried to
 create a file in a read-only profile directory. The input is now checked before
 staging and the staged bytes are still checked again. The full PDF/X module
 passed 35 tests after the correction, including a new read-only-path test.
+The subsequent isolated-module rerun on the corrected code passed 628 tests
+across all modules except `test_app`. The known full app-module hang remains;
+the changed password and single-instance paths were tested individually.
 
 ## Follow-up findings from the page-manager pass
 
