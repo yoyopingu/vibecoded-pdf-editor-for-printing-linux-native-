@@ -98,6 +98,46 @@ def test_greyscale_scan_recovers_from_failure():
     assert len(p._page_data) == 4, "scanning did not recover"
 
 
+def test_stopped_greyscale_scan_can_be_started_again():
+    import threading
+    from unittest.mock import patch
+
+    _open(_grey_fixture())
+    panel = GrayscalePanel()
+    panel._load_preview_pixmaps_async = lambda _src: None
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def scan(_src, _threshold, report):
+        calls.append(1)
+        if len(calls) == 1:
+            started.set()
+            release.wait(5)
+            report.check()
+        return [], set()
+
+    try:
+        with patch("tools.panels.grayscale._scan_pages", side_effect=scan):
+            panel._scan()
+            assert started.wait(2) and panel._scanning
+            assert panel.stop_running()
+            release.set()
+            for _ in range(500):
+                _spin(2)
+                if not panel._async_running:
+                    break
+            assert not panel._async_running and not panel._scanning
+            panel._scan()
+            for _ in range(500):
+                _spin(2)
+                if not panel._async_running:
+                    break
+            assert len(calls) == 2, "the stopped scan blocked the next scan"
+    finally:
+        release.set()
+        _dispose(panel)
+
+
 def test_preflight_sees_a_tiny_colour_mark():
     """Preflight exists to stop a job going to press wrong, so its colour check
     must not miss a half-point mark. It squashed every page to 64×64 first, which

@@ -25,7 +25,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Paper preferences and numeric settings | Traced paper visibility from the prepress dialog through the shared size catalog: hidden custom sizes are excluded from offers but remain resolvable, and list rebuilds retain unsaved visibility changes. Stored RAM percentages and PDF/X image DPI are checked against the UI's ranges before use. | This covers paper visibility and two numeric preferences, not all settings or paper-related UI paths. Adding/removing custom sizes still takes effect immediately by design. |
 | Colour scan and verification | NUL-separated PDF colour operands; incomplete scans treated as unknown; verification document cleanup on open failure. Conversion verification now rejects a changed displayed page size before resizing rasters for pixel comparison. | This checks displayed width and height, not every page-box coordinate or every verification algorithm. Colour classification and form/resource coverage are not fully audited. |
 | Prepress image resolution | Traced image-resolution reporting and PDF/X passthrough. Resolution scanning follows nested form XObjects and their placement matrices, treats page rotation as resolution-invariant, and includes sub-point placements. The PDF/X passthrough check scans every page and propagates parsing failures rather than accepting an incomplete scan. Preflight now reports a failed image scan and marks a report incomplete when bounded press checks cover only the first 200 pages. | Inline images, patterns and other less common content paths were not audited. Other press checks can still suppress malformed-resource errors; review their failure reporting separately. |
-| Grayscale cancellation | Cancellation now propagates through batch and individual retries, failed retry files are removed, and assembly checks cancellation before publishing the staged output. | This was a targeted cancellation/cleanup pass; the full grayscale conversion and verification lifecycle still needs review. See the PDFium/GC follow-up below. |
+| Grayscale cancellation | Cancellation now propagates through batch and individual retries, failed retry files are removed, and assembly checks cancellation before publishing the staged output. A cancelled scan clears its in-progress flag so the tool can scan again, and snapshot preparation failures are reported from the scan path. | This was a targeted cancellation/cleanup pass; the full grayscale conversion and verification lifecycle still needs review. See the PDFium/GC follow-up below. |
 | Shell and plugins | Single-instance message framing; read-only plugin discovery. | Most shell, settings, input handling, crash reporting and plugin behavior remain unchecked. |
 | Page selection | Bounds for large page-selection ranges in `tools/viewer/model.py`. | Most of the viewer, page manager, text editor, tab and drag/drop code remains to be swept. |
 | Page-manager opening and extraction | Traced model mutations, manager history and the two selected-page-to-tab paths; consolidated opening so a move removes pages only after the destination opens. Selected-page extraction now uses the staged tab writer and refuses to replace a source used by the current view. | This was a targeted pass, not a complete undo, save, clipboard or cross-tab audit. See follow-up findings below. |
@@ -122,6 +122,10 @@ panel and printing cancellation), `tests/run.py tools_misc` (23 tests),
 
 The deleted-panel callback guard passed `tests/run.py cancel` (18 tests),
 `tests/run.py tools_misc` (23 tests), and `tests/run.py hygiene` (5 tests).
+
+The cancelled grayscale scan recovery change passed `tests/run.py tools_colour`
+(42 tests), `tests/run.py cancel` (18 tests), and `tests/run.py hygiene`
+(5 tests).
 
 ## Follow-up findings from the page-manager pass
 

@@ -1066,7 +1066,8 @@ class GrayscalePanel(BasePanel):
         if self._scanning:
             return
         try: src = self.require_pdf()
-        except ValueError as e: self.log.log(str(e), error=True); return
+        except (ValueError, RuntimeError, OSError) as e:
+            self.log.log(str(e), error=True); return
         self.log.clear_log()
         self._page_data.clear(); self._grey_pages.clear()
         self._manual_sel.clear(); self._manual_skip.clear(); self._last_click = None
@@ -1101,6 +1102,12 @@ class GrayscalePanel(BasePanel):
             on_error=self._scan_failed,
             busy_label="Seiten analysieren …",
         )
+
+    def _busy_changed(self, busy):
+        # Cancellation has no done/error callback. Without clearing this on
+        # every completion, a stopped scan prevents all later scans from starting.
+        if not busy:
+            self._scanning = False
 
     def _scan_done(self, src, document, result, then=None):
         self._scanning = False
