@@ -42,6 +42,7 @@ covering the viewport.
 
 import logging
 import math
+import threading
 
 from tools.render.caches import _revision as _cached_revision
 from tools.render.document_cache import open_page, page_document
@@ -57,6 +58,9 @@ REGION_MARGIN_PX = 192
 
 _page_sizes: "dict" = {}
 _PAGE_SIZES_MAX = 512
+# The render worker writes these caches while the GUI reads placeholder sizes.
+# This lock never encloses a pdfium call or the revision cache's lock.
+_metadata_lock = threading.Lock()
 
 
 def _remember(cache, key, value, cap):
@@ -67,9 +71,10 @@ def _remember(cache, key, value, cap):
     long file kept re-measuring pages it had already seen. Insertion order is
     enough to decide what to drop — these are filled in page order.
     """
-    cache[key] = value
-    while len(cache) > cap:
-        cache.pop(next(iter(cache)))
+    with _metadata_lock:
+        cache[key] = value
+        while len(cache) > cap:
+            cache.pop(next(iter(cache)))
     return value
 
 
@@ -83,7 +88,8 @@ def page_size_pt(path, page_index):
     whole time even though no pixels have been requested yet.
     """
     key = (_revision(path), page_index)
-    size = _page_sizes.get(key)
+    with _metadata_lock:
+        size = _page_sizes.get(key)
     if size is None:
         with page_document(path) as doc:
             size = doc.get_page_size(page_index)
@@ -98,7 +104,9 @@ def cached_page_size_pt(path, page_index):
     loading the page, which queues behind the render worker's lock and stalls
     the window for as long as that render takes.
     """
-    return _page_sizes.get((_revision(path), page_index))
+    key = (_revision(path), page_index)
+    with _metadata_lock:
+        return _page_sizes.get(key)
 
 
 def page_px_size(page_w_pt, page_h_pt, scale, rotation=0):
@@ -201,11 +209,13 @@ def _rotate_char_boxes(chars, rot, w, h):
     return out
 
 
-def page_chars(path, page_index, scale, rotation=0):
+def page_chars(path, page_index, scale, rotation=0, *, with_status=False):
     """Character boxes in displayed page-pixel space, relative to the page's
-    top-left. Same shape as the boxes _PageRenderTask produces."""
+    top-left. With `with_status`, also return whether extraction completed."""
     key = (_revision(path), page_index)
-    unit = _unit_chars.get(key)
+    with _metadata_lock:
+        unit = _unit_chars.get(key)
+    complete = True
     if unit is None:
         unit = []
         try:
@@ -215,11 +225,15 @@ def page_chars(path, page_index, scale, rotation=0):
                     h_pt = page.get_height()
                     textpage = page.get_textpage()
                     for i in range(textpage.count_chars()):
-                        ch = textpage.get_text_range(i, 1)
-                        if not ch:
-                            continue
-                        r = textpage.get_charbox(i, loose=False)
-                        unit.append((ch, r[0], h_pt - r[3], r[2], h_pt - r[1]))
+                        try:
+                            ch = textpage.get_text_range(i, 1)
+                            if not ch:
+                                continue
+                            r = textpage.get_charbox(i, loose=False)
+                            unit.append((ch, r[0], h_pt - r[3], r[2], h_pt - r[1]))
+                        except Exception:
+                            complete = False
+                            logging.debug("region: character extraction failed", exc_info=True)
                 finally:
                     if textpage is not None:
                         try: textpage.close()
@@ -227,7 +241,11 @@ def page_chars(path, page_index, scale, rotation=0):
         except Exception:
             logging.debug("region: text extraction failed", exc_info=True)
             unit = []
-        _remember(_unit_chars, key, unit, _UNIT_CHARS_MAX)
+            complete = False
+        # A transient failure must be retried, not cached as an empty or
+        # incomplete page until the file changes or the cache evicts it.
+        if complete:
+            _remember(_unit_chars, key, unit, _UNIT_CHARS_MAX)
 
     scaled = [(ch, x0 * scale, y0 * scale, x1 * scale, y1 * scale)
               for ch, x0, y0, x1, y1 in unit]
@@ -239,7 +257,7 @@ def page_chars(path, page_index, scale, rotation=0):
         # for a width and a height already in a dict.
         page_w_pt, page_h_pt = page_size_pt(path, page_index)
         scaled = _rotate_char_boxes(scaled, r, page_w_pt * scale, page_h_pt * scale)
-    return scaled
+    return (scaled, complete) if with_status else scaled
 
 
 def _visible_span(page_px, avail, scroll):

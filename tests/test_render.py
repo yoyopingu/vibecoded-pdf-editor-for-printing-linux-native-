@@ -150,6 +150,72 @@ def test_page_geometry_does_not_load_complex_page_content():
     assert abs(w - expected[0]) < 0.01 and abs(h - expected[1]) < 0.01
 
 
+def test_character_cache_retries_failed_and_incomplete_reads():
+    from contextlib import contextmanager
+    from tools.render import region
+
+    attempts = []
+
+    class TextPage:
+        def count_chars(self): return 2
+        def get_text_range(self, index, length): return 'AB'[index]
+        def get_charbox(self, index, loose=False):
+            if len(attempts) == 2 and index == 1:
+                raise ValueError('bad character')
+            return (index, 0, index + 1, 1)
+        def close(self): pass
+
+    class Page:
+        def get_height(self): return 10
+        def get_textpage(self): return TextPage()
+
+    @contextmanager
+    def open_test_page(path, page):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise OSError('temporary read failure')
+        yield Page()
+
+    original_open, original_revision = region.open_page, region._revision
+    region.open_page = open_test_page
+    region._revision = lambda path: ('character-retry-test',)
+    try:
+        assert region.page_chars('test', 0, 1) == []
+        assert [row[0] for row in region.page_chars('test', 0, 1)] == ['A']
+        assert [row[0] for row in region.page_chars('test', 0, 1)] == ['A', 'B']
+        assert [row[0] for row in region.page_chars('test', 0, 2)] == ['A', 'B']
+        assert len(attempts) == 3
+    finally:
+        region.open_page, region._revision = original_open, original_revision
+        with region._metadata_lock:
+            region._unit_chars.pop((('character-retry-test',), 0), None)
+
+
+def test_full_render_does_not_cache_failed_text_extraction():
+    from tools.render import queue, region
+
+    path = _cache_fixture(_TMP, 'retry_render_text.pdf', 1, 'RETRY')
+    original = region.open_page
+    calls = []
+    def fail_once(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError('temporary text failure')
+        return original(*args, **kwargs)
+    region.open_page = fail_once
+    try:
+        queue._FullPageCache.invalidate(path)
+        queue._PageRenderTask(0, path, 0, 0, 500, 600, 1.0, None).run()
+        assert queue._FullPageCache.get(path, 0, 0, 500, 600) is None
+        queue._PageRenderTask(0, path, 0, 0, 500, 600, 1.0, None).run()
+        cached = queue._FullPageCache.get(path, 0, 0, 500, 600)
+        assert cached is not None and cached[4]
+        assert len(calls) == 2
+    finally:
+        region.open_page = original
+        queue._FullPageCache.invalidate(path)
+
+
 def test_background_work_uses_one_mechanism():
     """Structural guard. There were three ways to run work off the GUI thread:
     QThread subclasses, bare threading.Thread(daemon=True), and _RenderQueue.

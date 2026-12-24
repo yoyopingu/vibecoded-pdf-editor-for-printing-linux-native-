@@ -483,16 +483,20 @@ class _PageRenderTask:
             # render, was 62% of the cost of rendering a dense page — 215ms of
             # Python looping over 15,000 characters to recompute coordinates
             # that only needed multiplying.
-            raw_chars = page_chars(self._path, self._orig, scale, self._rot)
+            raw_chars, chars_complete = page_chars(
+                self._path, self._orig, scale, self._rot, with_status=True)
 
             # A display render is the exact one for the current zoom, so it
             # takes the slot; a pre-render only fills an empty one. The fine
             # image is what is cached — that is the point of rendering finer
             # than the screen needs.
-            _FullPageCache.put(self._path, self._orig, self._rot,
-                               self._aw, self._ah,
-                               (img, page_w_pt, page_h_pt, scale, raw_chars),
-                               force=self._sig is not None)
+            # Reusing a bitmap also reuses its character boxes. Do not retain
+            # incomplete boxes after a transient text extraction failure.
+            if chars_complete:
+                _FullPageCache.put(self._path, self._orig, self._rot,
+                                   self._aw, self._ah,
+                                   (img, page_w_pt, page_h_pt, scale, raw_chars),
+                                   force=self._sig is not None)
 
             # The real thing, at the scale asked for: not provisional.
             self._emit(img, page_w_pt, page_h_pt, scale, raw_chars, False)

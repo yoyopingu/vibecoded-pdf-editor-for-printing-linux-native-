@@ -18,6 +18,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Area | Examined and fixed | Important limits |
 | --- | --- | --- |
 | Render cache and queue | Revision-cache bounds and locking; document-handle/page-cache ownership; dropped-task cancellation and queue ordering. | The rest of raster, region, image, appearance and viewer-render behavior still needs a systematic pass. |
+| Render metadata and text boxes | Reviewed `region.py`, `raster.py`, `images.py`, form-appearance recovery and the full-page cache interaction. Protected page-size and character caches with a lock outside pdfium/revision locks; failed or partial character reads are retried and are not retained inside full-page bitmap cache entries. | This was a targeted pass, not an exhaustive audit of raster geometry or form appearances. A permanently malformed character can cause repeated text extraction and full-page rendering; region-render results can retain partial character boxes until the next render. |
 | Input conversion | Image orientation, dimensions and cancellation in `tools/multi_open.py`. | This was not a comprehensive audit of every input format and open path. |
 | Paper and jobs | Saved custom paper validation; bounded subprocess worker threads and timeout handling; recovery errors after cancellation. | Other settings, job lifecycle and concurrent interactions remain to be examined. |
 | Colour scan and verification | NUL-separated PDF colour operands; incomplete scans treated as unknown; verification document cleanup on open failure. | Not a complete audit of colour classification, every form/resource type or verification algorithms. |
@@ -50,6 +51,11 @@ The insertion and ID changes passed `tests/run.py manage` (28 tests),
 The history synchronization changes passed `tests/run.py manage` (30 tests),
 `tests/run.py crop_draw` (5 tests), `tests/run.py text_edit` (8 tests), and
 `tests/run.py hygiene` (5 tests).
+
+The render metadata changes passed `tests/run.py render` (26 tests),
+`tests/run.py viewer_zoom` (17 tests), `tests/run.py tools_booklet_preview`
+(5 tests), `tests/run.py tools_nup` (30 tests), and `tests/run.py hygiene`
+(5 tests).
 
 ## Follow-up findings from the page-manager pass
 
