@@ -209,6 +209,10 @@ class PdfTab(PdfTabBase):
         if not self.model: return []
         return [uid for uid in self.model.order if uid in self.model.selected]
 
+    def update_page_history_sources(self, changes):
+        if self._manage_panel is not None:
+            self._manage_panel.update_page_history_sources(changes)
+
     def save_to(self, out_path, uids=None):
         """Write the document as the page manager shows it. This is what Ctrl+S
         and Datei ▸ Speichern go through.

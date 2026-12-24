@@ -379,6 +379,59 @@ def test_manager_undo_never_reuses_page_identity():
         _app.processEvents()
 
 
+def test_manager_history_tracks_single_page_source_undo_and_redo():
+    from tools.viewer.single_page import _PageSourceCommand
+
+    tab, panel = _manage(2, 'mgr_shared_history.pdf')
+    uid = tab.model.order[0]
+    source = (FX['normal'], 0)
+    try:
+        stack = tab.single._quick_crop_undo
+        stack.push(_PageSourceCommand(tab.single, tab.model, {uid: None},
+                                      {uid: source}, '', ''))
+        panel._insert_blank()
+        stack.undo()
+        panel._undo()
+        assert uid not in tab.model.foreign_src
+        panel._redo()
+        assert uid not in tab.model.foreign_src
+        stack.redo()
+        panel._undo()
+        assert tab.model.foreign_src[uid] == source
+        panel._redo()
+        assert tab.model.foreign_src[uid] == source
+    finally:
+        tab.cancel_render_work()
+        tab.deleteLater()
+        _app.processEvents()
+
+
+def test_single_page_undo_updates_snapshots_of_deleted_page():
+    from tools.viewer.single_page import _PageSourceCommand
+
+    tab, panel = _manage(2, 'mgr_deleted_history.pdf')
+    uid = tab.model.order[0]
+    source = (FX['normal'], 0)
+    try:
+        stack = tab.single._quick_crop_undo
+        stack.push(_PageSourceCommand(tab.single, tab.model, {uid: None},
+                                      {uid: source}, '', ''))
+        tab.model.selected = {uid}
+        panel._delete()
+        assert uid not in tab.model.order
+        stack.undo()
+        panel._undo()
+        assert uid in tab.model.order and uid not in tab.model.foreign_src
+        panel._redo()
+        stack.redo()
+        panel._undo()
+        assert tab.model.foreign_src[uid] == source
+    finally:
+        tab.cancel_render_work()
+        tab.deleteLater()
+        _app.processEvents()
+
+
 def test_insert_invalid_file_leaves_view_and_history_unchanged():
     import tempfile
     from PyQt6.QtWidgets import QFileDialog

@@ -375,6 +375,23 @@ class ManagePanel(QWidget):
         if pdf_path and pdf_path != self.pdf_path:
             self._swap_source(pdf_path)
 
+    def update_page_history_sources(self, changes):
+        """Keep manager history in step with single-page source undo/redo.
+
+        The two views have separate histories. A manager snapshot may contain a
+        page that is currently deleted, so updating only the live model would
+        resurrect an already-undone crop when that deletion is undone.
+        """
+        for snapshot in (*self._history, *self._redo_stack):
+            model_src, foreign_src = snapshot[2], snapshot[4]
+            for uid, source in changes.items():
+                if uid not in model_src:
+                    continue
+                if source is None:
+                    foreign_src.pop(uid, None)
+                else:
+                    foreign_src[uid] = source
+
     def reset_after_save(self, path):
         # A save can replace the file those snapshots index. Old positions
         # and rotation offsets cannot be replayed against the rebased PDF.

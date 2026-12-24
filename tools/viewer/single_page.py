@@ -96,6 +96,9 @@ class _PageSourceCommand(QUndoCommand):
                 self._model.foreign_src[uid] = value
         view = self._view()
         if view is not None and not sip.isdeleted(view):
+            tab = owning_tab(view)
+            if tab is not None:
+                tab.update_page_history_sources(mapping)
             view.refresh()
 
     def undo(self):
