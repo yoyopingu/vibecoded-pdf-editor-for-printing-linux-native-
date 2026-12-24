@@ -261,6 +261,74 @@ def test_ocr_cancel_during_page_render_preserves_destination():
             assert stream.read() == b'old output'
 
 
+def test_ocr_skip_text_check_failure_preserves_existing_output():
+    from unittest.mock import patch
+    from tools.panels.ocr import _run_ocr
+
+    class Report:
+        def __call__(self, message): pass
+        def check(self): pass
+        def run(self, *args, **kwargs):
+            raise AssertionError('OCR started after the text check failed')
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        out = os.path.join(folder, 'output.pdf')
+        with open(out, 'wb') as stream:
+            stream.write(b'old output')
+        def which(name):
+            return None if name == 'ocrmypdf' else '/usr/bin/' + name
+        with patch('tools.panels.ocr.tesseract_langs', return_value=['eng']), \
+             patch('tools.panels.ocr.shutil.which', side_effect=which), \
+             patch('tools.panels.ocr._open_pdf', side_effect=OSError('unreadable')):
+            try:
+                _run_ocr(FX['single'], out, 'eng', False, True, Report())
+            except RuntimeError as exc:
+                assert 'Seite 1' in str(exc) and 'unreadable' in str(exc)
+            else:
+                raise AssertionError('failed text check was treated as a scan')
+        with open(out, 'rb') as stream:
+            assert stream.read() == b'old output'
+
+
+def test_ocr_rejects_multipage_result_for_one_input_page():
+    from unittest.mock import patch
+    from types import SimpleNamespace
+    from pypdf import PdfWriter
+    from tools.panels.ocr import _run_ocr
+
+    class Report:
+        def __call__(self, message): pass
+        def check(self): pass
+        def run(self, command, **kwargs):
+            if command[0] == 'pdftoppm':
+                with open(command[-1] + '.png', 'wb') as image:
+                    image.write(b'placeholder')
+            else:
+                writer = PdfWriter()
+                writer.add_blank_page(100, 100)
+                writer.add_blank_page(100, 100)
+                writer.write(command[2] + '.pdf')
+                writer.close()
+            return SimpleNamespace(returncode=0, stderr='')
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        out = os.path.join(folder, 'output.pdf')
+        with open(out, 'wb') as stream:
+            stream.write(b'old output')
+        def which(name):
+            return None if name == 'ocrmypdf' else '/usr/bin/' + name
+        with patch('tools.panels.ocr.tesseract_langs', return_value=['eng']), \
+             patch('tools.panels.ocr.shutil.which', side_effect=which):
+            try:
+                _run_ocr(FX['single'], out, 'eng', False, False, Report())
+            except RuntimeError as exc:
+                assert 'Seite 1' in str(exc)
+            else:
+                raise AssertionError('multi-page OCR result was accepted')
+        with open(out, 'rb') as stream:
+            assert stream.read() == b'old output'
+
+
 def _plain_render_ink(path, page=0, scale=1):
     """Dark pixels with form rendering OFF — what actually goes on paper."""
     d = pdfium.PdfDocument(path)

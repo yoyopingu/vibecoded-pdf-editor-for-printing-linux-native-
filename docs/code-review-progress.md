@@ -460,6 +460,16 @@ the isolated-module suite passed 656 tests across all modules except the
 known-hanging full `test_app` module. The exclusions and physical-printer and
 native-crash limitations recorded above still apply.
 
+The OCR fallback now treats an unreadable existing-text check as a failure
+instead of assuming the page is an image and rasterizing it. PDFium page and
+text handles and the fallback PDF writer are closed explicitly. Each Tesseract
+result must contain exactly one page before it can enter the output, preventing
+incorrect per-page results from cancelling out in the final page-count check.
+Regressions preserve an existing destination when the text check fails or an
+OCR result has multiple pages. `tests/run.py tools_misc hygiene` passed 34
+tests; `tests/run.py tools_misc cancel` passed 51 after writer cleanup. OCR
+accuracy and other backend-specific behavior remain outside this pass.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

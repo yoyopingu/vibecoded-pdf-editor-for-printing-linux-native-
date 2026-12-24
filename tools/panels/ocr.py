@@ -97,16 +97,29 @@ def tesseract_langs():
 
 
 def _page_has_text(pdf_path, index):
-    """True when this page already carries extractable text."""
+    """True when this page already carries extractable text.
+
+    An unreadable text page is not evidence that the page is an image: OCR
+    would rasterize it and could discard existing text and editable forms.
+    """
     try:
         with _pdfium_lock:
             doc = _open_pdf(pdf_path)
             try:
-                return bool(doc[index].get_textpage().get_text_range().strip())
+                page = doc[index]
+                try:
+                    textpage = page.get_textpage()
+                    try:
+                        return bool(textpage.get_text_range().strip())
+                    finally:
+                        textpage.close()
+                finally:
+                    page.close()
             finally:
                 doc.close()
-    except Exception:
-        return False
+    except Exception as exc:
+        raise RuntimeError(tr('Text auf Seite {p0} konnte nicht geprüft werden: {p1}')
+                           .format(p0=index + 1, p1=exc)) from exc
 
 
 def _ocr_with_tesseract(src, out, lang, deskew, skip, report):
@@ -131,12 +144,13 @@ def _ocr_with_tesseract(src, out, lang, deskew, skip, report):
     if not shutil.which('pdftoppm'):
         raise RuntimeError(tr('Benötigtes Programm nicht gefunden: {p0}').format(p0='pdftoppm'))
     done = skipped = 0
-    with open(src, 'rb') as stream, tempfile.TemporaryDirectory(prefix="folio_ocr_") as tmp:
+    with open(src, 'rb') as stream, \
+            tempfile.TemporaryDirectory(prefix="folio_ocr_") as tmp, \
+            PdfWriter() as writer:
         reader = PdfReader(stream, strict=False)
         count = len(reader.pages)
         if not count:
             raise RuntimeError(tr("Das PDF enthaelt keine Seiten."))
-        writer = PdfWriter()
         for i in range(count):
             report.check()
             report(tr('OCR Seite {p0} / {p1} …').format(p0=i + 1, p1=count))
@@ -176,8 +190,11 @@ def _ocr_with_tesseract(src, out, lang, deskew, skip, report):
                     p0=i + 1, p1=(r.stderr or "").strip()[:300]
                     or tr('tesseract beendet mit Code {p0}').format(p0=r.returncode)))
             with open(page_pdf, 'rb') as ocr_page:
-                for page in PdfReader(ocr_page, strict=False).pages:
-                    writer.add_page(page)
+                pages = PdfReader(ocr_page, strict=False).pages
+                if len(pages) != 1:
+                    raise RuntimeError(tr('OCR für Seite {p0} hat nicht genau eine Seite erzeugt.')
+                                       .format(p0=i + 1))
+                writer.add_page(pages[0])
             os.unlink(png)
             done += 1
 
