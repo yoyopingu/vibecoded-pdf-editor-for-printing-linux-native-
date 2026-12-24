@@ -425,6 +425,74 @@ def test_image_resolution_is_measured_where_the_image_is_placed():
     return f"same image: page 1 {found[1]} dpi, page 2 {found[2]} dpi, page 3 fine"
 
 
+def test_image_resolution_follows_form_placements_and_ignores_page_rotation():
+    from PIL import Image
+    from reportlab.pdfgen import canvas
+    from tools.panels._prepress import low_resolution_images
+    import pikepdf
+
+    image = os.path.join(_TMP, "dpi_form_image.png")
+    source = os.path.join(_TMP, "dpi_form_pages.pdf")
+    rotated = os.path.join(_TMP, "dpi_form_rotated.pdf")
+    Image.new("RGB", (400, 100), "red").save(image)
+    c = canvas.Canvas(source, pagesize=(600, 600))
+    c.drawImage(image, 0, 0, 144, 72)
+    c.showPage()
+    c.beginForm("piece")
+    c.drawImage(image, 0, 0, 144, 72)
+    c.endForm()
+    c.scale(2, 3)
+    c.doForm("piece")
+    c.showPage()
+    c.save()
+    with pikepdf.open(source) as pdf:
+        pdf.pages[0].obj["/Rotate"] = 90
+        pdf.pages[1].obj["/Rotate"] = 90
+        pdf.save(rotated)
+    assert dict(low_resolution_images(rotated, 300)) == {1: 100, 2: 33}
+    assert abs(highest_image_dpi(rotated) - 100) < 0.1
+
+
+def test_highest_image_resolution_checks_pages_beyond_preflight_limit():
+    import pikepdf
+    from PIL import Image
+    from reportlab.pdfgen import canvas
+    source = os.path.join(_TMP, "dpi_late_image.pdf")
+    image = os.path.join(_TMP, "dpi_late_image.png")
+    Image.new("RGB", (500, 500), "blue").save(image)
+    c = canvas.Canvas(source)
+    c.drawImage(image, 0, 0, 72, 72)
+    c.save()
+    with pikepdf.open(source) as pdf:
+        for _ in range(200):
+            pdf.add_blank_page()
+        pdf.pages.reverse()
+        late = os.path.join(_TMP, "dpi_late_pages.pdf")
+        pdf.save(late)
+    assert abs(highest_image_dpi(late) - 500) < 0.1
+
+
+def test_highest_image_resolution_does_not_hide_scan_failures():
+    from unittest.mock import patch
+    from tools.panels import _prepress
+    source = os.path.join(_TMP, "dpi_scan_failure.pdf")
+    from reportlab.pdfgen import canvas
+    from PIL import Image
+    image = os.path.join(_TMP, "dpi_scan_failure.png")
+    Image.new("RGB", (20, 20), "black").save(image)
+    c = canvas.Canvas(source)
+    c.drawImage(image, 0, 0, 0.5, 0.5)
+    c.save()
+    assert highest_image_dpi(source) == 2880
+    with patch.object(_prepress, "_page_image_dpi", side_effect=ValueError("bad stream")):
+        try:
+            highest_image_dpi(source)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a failed scan was accepted as an image-free file")
+
+
 def _vector_fixture():
     """A page of pure vector artwork — no images, no transparency."""
     path = os.path.join(_TMP, "pdfx_src_vector.pdf")

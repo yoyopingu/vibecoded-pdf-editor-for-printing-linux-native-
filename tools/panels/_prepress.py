@@ -22,7 +22,7 @@ The four questions a print shop actually asks of an incoming file:
 import logging
 
 from tools.i18n import tr
-from tools.panels._shared import MM_TO_PT, _inherited_rotate, _visible_box
+from tools.panels._shared import MM_TO_PT, _visible_box
 
 
 # A page walk that renders nothing still costs time on a long document, and
@@ -156,9 +156,8 @@ def low_resolution_images(path, min_dpi=300):
             xobjects = (page.obj.get("/Resources") or {}).get("/XObject")
             if not xobjects:
                 continue
-            rot = _inherited_rotate(page)
             try:
-                worst, _best = _page_image_dpi(page, xobjects, rot)
+                worst, _best = _page_image_dpi(page, xobjects)
             except Exception:
                 logging.debug("could not measure image resolution on page %d "
                               "of %s", i + 1, path, exc_info=True)
@@ -177,7 +176,9 @@ def highest_image_dpi(path, stop_above=None):
     already-conformant file is told apart from one that still needs
     downsampling.
 
-    `stop_above` returns as soon as something exceeds it. Answering this means
+    Unlike the bounded preflight report, this scans every page: its caller
+    can skip a conversion based on the answer. `stop_above` returns as soon
+    as something exceeds it. Answering this means
     tracking the placement of every image, which means tokenising every
     content stream — 7 s on a four-page A0 poster carrying 94 MB of them. When
     the caller only wants to know *whether* anything is too fine, the first
@@ -187,18 +188,12 @@ def highest_image_dpi(path, stop_above=None):
     best = None
     with pikepdf.open(path) as pdf:
         for i, page in enumerate(pdf.pages):
-            if i >= MAX_PAGES:
-                break
             xobjects = (page.obj.get("/Resources") or {}).get("/XObject")
             if not xobjects:
                 continue
-            try:
-                _worst, page_best = _page_image_dpi(
-                    page, xobjects, _inherited_rotate(page))
-            except Exception:
-                logging.debug("could not measure image resolution on page %d "
-                              "of %s", i + 1, path, exc_info=True)
-                continue
+            # This answer can skip PDF/X conversion. A failed or partial scan
+            # must not be mistaken for proof that no image needs downsampling.
+            _worst, page_best = _page_image_dpi(page, xobjects)
             if page_best is not None:
                 best = page_best if best is None else max(best, page_best)
                 if stop_above is not None and best > stop_above:
@@ -206,7 +201,7 @@ def highest_image_dpi(path, stop_above=None):
     return best
 
 
-def _page_image_dpi(page, xobjects, rot):
+def _page_image_dpi(page, xobjects):
     """(lowest, highest) effective dpi of the images `page` draws, or (None, None).
 
     Effective resolution is pixels divided by the size the image is *placed*
@@ -214,39 +209,57 @@ def _page_image_dpi(page, xobjects, rot):
     import pikepdf
     # A PDF unit is 1/72 inch, so an image drawn across `w` units at `px`
     # pixels wide is px / (w / 72) dpi.
-    ctm = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-    stack = []
     worst = best = None
-    for instruction in pikepdf.parse_content_stream(page, "q Q cm Do"):
-        op = str(instruction.operator)
-        if op == "q":
-            stack.append(ctm)
-        elif op == "Q":
-            ctm = stack.pop() if stack else ctm
-        elif op == "cm":
-            a, b, c, d, e, f = (float(v) for v in instruction.operands)
-            m = ctm
-            ctm = (a * m[0] + b * m[2], a * m[1] + b * m[3],
-                   c * m[0] + d * m[2], c * m[1] + d * m[3],
-                   e * m[0] + f * m[2] + m[4], e * m[1] + f * m[3] + m[5])
-        elif op == "Do":
-            name = str(instruction.operands[0])
-            obj = xobjects.get(name)
-            if obj is None or obj.get("/Subtype") != pikepdf.Name("/Image"):
+    def multiply(left, right):
+        a, b, c, d, e, f = left
+        m = right
+        return (a * m[0] + b * m[2], a * m[1] + b * m[3],
+                c * m[0] + d * m[2], c * m[1] + d * m[3],
+                e * m[0] + f * m[2] + m[4], e * m[1] + f * m[3] + m[5])
+
+    def walk(stream, objects, initial, ancestors):
+        nonlocal worst, best
+        ctm, stack = initial, []
+        for instruction in pikepdf.parse_content_stream(stream, "q Q cm Do"):
+            op = str(instruction.operator)
+            if op == "q":
+                stack.append(ctm)
+                continue
+            if op == "Q":
+                ctm = stack.pop() if stack else ctm
+                continue
+            if op == "cm":
+                ctm = multiply(tuple(float(v) for v in instruction.operands), ctm)
+                continue
+            obj = objects.get(str(instruction.operands[0]))
+            if obj is None:
+                continue
+            subtype = obj.get("/Subtype")
+            if subtype == pikepdf.Name("/Form"):
+                key = obj.objgen
+                if key in ancestors or len(ancestors) >= 64:
+                    raise ValueError("cyclic or excessively nested PDF form")
+                matrix = tuple(float(v) for v in obj.get("/Matrix", (1, 0, 0, 1, 0, 0)))
+                resources = obj.get("/Resources")
+                nested = (resources.get("/XObject") or {}) if resources is not None else objects
+                walk(obj, nested, multiply(matrix, ctm), ancestors | {key})
+                continue
+            if subtype != pikepdf.Name("/Image"):
                 continue
             # The drawn width and height are the lengths of the unit square's
             # edges under the CTM, which is what "placed size" means for an
             # image however it is rotated or sheared.
             drawn_w = (ctm[0] ** 2 + ctm[1] ** 2) ** 0.5
             drawn_h = (ctm[2] ** 2 + ctm[3] ** 2) ** 0.5
-            if drawn_w < 1.0 or drawn_h < 1.0:
+            if drawn_w <= 0.0 or drawn_h <= 0.0:
                 continue
-            if rot in (90, 270):
-                drawn_w, drawn_h = drawn_h, drawn_w
+            # Page rotation turns both the image and its axes; it cannot alter
+            # effective dpi, even when the image is not square.
             dpi = min(int(obj.Width) / (drawn_w / 72.0),
                       int(obj.Height) / (drawn_h / 72.0))
             worst = dpi if worst is None else min(worst, dpi)
             best = dpi if best is None else max(best, dpi)
+    walk(page, xobjects, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), set())
     return worst, best
 
 
