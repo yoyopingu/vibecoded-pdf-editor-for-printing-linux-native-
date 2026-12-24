@@ -763,7 +763,10 @@ class PageViewerPanel(QWidget):
             # page may still need it after this tab is gone.
             try:
                 from tools.pdf_access import discard_unlocked_copy
-                discard_unlocked_copy(w.pdf_path)
+                if not any(i != idx and isinstance(self.tabs.widget(i), PdfTab)
+                           and self.tabs.widget(i).pdf_path == w.pdf_path
+                           for i in range(self.tabs.count())):
+                    discard_unlocked_copy(w.pdf_path)
             except Exception:
                 logging.debug("close: removing the decrypted copy failed",
                               exc_info=True)

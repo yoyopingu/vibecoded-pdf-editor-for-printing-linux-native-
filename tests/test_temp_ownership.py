@@ -142,3 +142,26 @@ def test_copied_unlocked_page_survives_tab_cleanup_until_shutdown():
         finally:
             ManagePanel._shared_clipboard = []
             access.discard_all_unlocked_copies()
+
+
+def test_unlocked_source_survives_closing_another_tab_with_the_same_path():
+    from tools.viewer.panel import PageViewerPanel
+
+    with tempfile.TemporaryDirectory() as root:
+        path = _unlocked_fixture(root)
+        viewer = PageViewerPanel()
+        try:
+            viewer.open_file(path)
+            viewer.open_file(path)
+            assert viewer.tabs.count() == 2
+            viewer._close_tab(0)
+            assert os.path.isfile(path)
+            with pikepdf.open(path) as pdf:
+                assert len(pdf.pages) == 1
+            viewer._close_tab(0)
+            assert not os.path.exists(path)
+        finally:
+            viewer.close()
+            viewer.deleteLater()
+            _app.processEvents()
+            access.discard_all_unlocked_copies()
