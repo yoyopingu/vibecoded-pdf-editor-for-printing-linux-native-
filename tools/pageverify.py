@@ -28,6 +28,8 @@ from tools.render.document_cache import open_document as _open_pdf
 
 VERIFY_SCALE   = 0.30    # ~180 px across an A4 page — enough to see a blackout
 BLACKOUT_LIMIT = 0.004   # 0.4 % of the page turning solid black is already wrong
+# Allow rounding in PDF rewrites but never normalize a different sheet to fit.
+PAGE_SIZE_TOLERANCE_PT = 0.1
 
 
 def conversion_damage(ref_l, got_l):
@@ -78,6 +80,14 @@ def verify_range(src, cand, indices, scale=VERIFY_SCALE, on_page=None):
             if on_page is not None:
                 on_page(i)
             try:
+                # Resizing candidate pixels is useful for raster rounding, but
+                # can otherwise hide an altered CropBox or physical page size.
+                ref_size = src_doc.get_page_size(i)
+                got_size = cand_doc.get_page_size(i)
+                if any(abs(a - b) > PAGE_SIZE_TOLERANCE_PT
+                       for a, b in zip(ref_size, got_size)):
+                    bad[i] = "unverified"
+                    continue
                 ref = src_doc[i].render(scale=scale).to_pil().convert("L")
                 got = cand_doc[i].render(scale=scale).to_pil().convert("L")
                 blacked, vanished = conversion_damage(ref, got)

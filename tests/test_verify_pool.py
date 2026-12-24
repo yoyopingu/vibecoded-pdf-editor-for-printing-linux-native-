@@ -160,6 +160,17 @@ def test_damage_is_blamed_on_the_right_page_in_a_sparse_selection():
     return f"damage on {sorted(damaged)} reported as {sorted(pooled)}"
 
 
+def test_verification_rejects_changed_visible_page_geometry():
+    src, cand = _pair(2, name='vp_changed_size')
+    with pikepdf.open(cand, allow_overwriting_input=True) as pdf:
+        pdf.pages[1].CropBox = [0, 0, A4[0] - 25, A4[1]]
+        pdf.save(cand)
+    here = _verify._verify_here(src, cand, [0, 1], None, '')
+    pooled = _verify._verify_in_workers(src, cand, [0, 1], _report(), '', 2)
+    assert here == {1: 'unverified'}
+    assert pooled == here
+
+
 def test_a_broken_worker_falls_back_instead_of_passing_the_job():
     """A verification that cannot run must never look like a pass.
 

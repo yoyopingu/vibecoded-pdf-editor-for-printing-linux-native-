@@ -21,7 +21,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Render metadata and text boxes | Reviewed `region.py`, `raster.py`, `images.py`, form-appearance recovery and the full-page cache interaction. Protected page-size and character caches with a lock outside pdfium/revision locks; failed or partial character reads are retried and are not retained inside full-page bitmap cache entries. | This was a targeted pass, not an exhaustive audit of raster geometry or form appearances. A permanently malformed character can cause repeated text extraction and full-page rendering; region-render results can retain partial character boxes until the next render. |
 | Input conversion | Image orientation, dimensions and cancellation in `tools/multi_open.py`. | This was not a comprehensive audit of every input format and open path. |
 | Paper and jobs | Saved custom paper validation; bounded subprocess worker threads and timeout handling; recovery errors after cancellation. | Other settings, job lifecycle and concurrent interactions remain to be examined. |
-| Colour scan and verification | NUL-separated PDF colour operands; incomplete scans treated as unknown; verification document cleanup on open failure. | Not a complete audit of colour classification, every form/resource type or verification algorithms. |
+| Colour scan and verification | NUL-separated PDF colour operands; incomplete scans treated as unknown; verification document cleanup on open failure. Conversion verification now rejects a changed displayed page size before resizing rasters for pixel comparison. | This checks displayed width and height, not every page-box coordinate or every verification algorithm. Colour classification and form/resource coverage are not fully audited. |
 | Grayscale cancellation | Cancellation now propagates through batch and individual retries, failed retry files are removed, and assembly checks cancellation before publishing the staged output. | This was a targeted cancellation/cleanup pass; the full grayscale conversion and verification lifecycle still needs review. See the PDFium/GC follow-up below. |
 | Shell and plugins | Single-instance message framing; read-only plugin discovery. | Most shell, settings, input handling, crash reporting and plugin behavior remain unchecked. |
 | Page selection | Bounds for large page-selection ranges in `tools/viewer/model.py`. | Most of the viewer, page manager, text editor, tab and drag/drop code remains to be swept. |
@@ -73,6 +73,10 @@ tests), `tests/run.py cancel` (15 tests) and `tests/run.py hygiene` (5 tests).
 
 The print-settings restoration changes passed `tests/run.py printing_prefs`
 (12 tests across isolated modules) and `tests/run.py hygiene` (5 tests).
+
+The conversion-geometry verification change passed `tests/run.py verify_pool`
+(15 tests), `tests/run.py tools_colour` (41 tests), `tests/run.py tools_misc`
+(22 tests), and `tests/run.py hygiene` (5 tests).
 
 ## Follow-up findings from the page-manager pass
 
