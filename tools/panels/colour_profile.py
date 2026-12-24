@@ -47,7 +47,8 @@ class ColourProfilePanel(BasePanel):
 
     def _inspect(self):
         try: src=self.require_pdf()
-        except ValueError as e: self.log.log(str(e),error=True); return
+        except (ValueError, RuntimeError, OSError) as e:
+            self.log.log(str(e), error=True); return
         try:
             import pikepdf
             # Presentation only — the scanning is tools/colorspace.py, shared

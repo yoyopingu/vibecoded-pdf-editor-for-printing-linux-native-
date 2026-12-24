@@ -138,6 +138,19 @@ def test_stopped_greyscale_scan_can_be_started_again():
         _dispose(panel)
 
 
+def test_colour_inspection_and_greyscale_scan_report_snapshot_failure():
+    for cls, action in ((ColourProfilePanel, "_inspect"), (GrayscalePanel, "_scan")):
+        panel = cls()
+        messages = []
+        panel.log.log = lambda message, **kwargs: messages.append((str(message), kwargs))
+        panel.require_pdf = lambda: (_ for _ in ()).throw(RuntimeError("snapshot failed"))
+        try:
+            getattr(panel, action)()
+            assert messages == [("snapshot failed", {"error": True})]
+        finally:
+            _dispose(panel)
+
+
 def test_preflight_sees_a_tiny_colour_mark():
     """Preflight exists to stop a job going to press wrong, so its colour check
     must not miss a half-point mark. It squashed every page to 64×64 first, which
