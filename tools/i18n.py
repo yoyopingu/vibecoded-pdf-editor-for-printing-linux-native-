@@ -46,6 +46,10 @@ def tr(text: str) -> str:
 
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
+    "Ein Papierformat braucht einen Namen.": "A paper size needs a name.",
+    "Papiernamen dürfen nicht mit „Custom.“ beginnen.": "Paper names must not start with ‘Custom.’.",
+    "{p0} ist bereits ein mitgeliefertes Format.": "{p0} is already a built-in size.",
+    "Die Blattmaße müssen zwischen 1 und 5000 mm liegen.": "Sheet dimensions must be between 1 and 5000 mm.",
     "Bitte zuerst Formularfelder laden.": "Please load the form fields first.",
     "Die Auswahlwerte des Formularfelds „{p0}“ konnten nicht gelesen werden.":
         "The choices for form field “{p0}” could not be read.",

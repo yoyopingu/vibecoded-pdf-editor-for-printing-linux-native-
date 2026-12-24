@@ -138,6 +138,12 @@ def test_the_shop_cannot_break_the_list_by_accident():
                 raise AssertionError(f"{bad_name!r} was accepted as a name")
             except ValueError:
                 pass
+        for bad_name in ("Custom.stock", "Custom.320x450mm"):
+            try:
+                paper.add_custom(bad_name, 100, 100)
+                raise AssertionError(f"reserved name {bad_name!r} was accepted")
+            except ValueError:
+                pass
         try:
             paper.add_custom("A4", 100, 100)
             raise AssertionError("a built-in name was allowed to be shadowed")
@@ -157,6 +163,15 @@ def test_the_shop_cannot_break_the_list_by_accident():
     finally:
         _clean()
     return "no nameless, no shadowing, no impossible sheets, no duplicates"
+
+
+def test_legacy_reserved_paper_names_remain_visible_and_removable():
+    entries = ["Custom.stock:300:400"]
+    with patch.object(paper, '_read_list', return_value=entries), \
+            patch.object(paper, '_write_list') as write:
+        assert paper.custom_sizes() == {"Custom.stock": (300, 400)}
+        paper.remove_custom("Custom.stock")
+        write.assert_called_once_with(paper._CUSTOM_KEY, [])
 
 
 def test_the_built_in_list_covers_what_a_print_shop_runs():

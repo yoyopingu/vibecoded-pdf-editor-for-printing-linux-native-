@@ -253,6 +253,36 @@ def test_queue_only_paper_size_keeps_its_measured_dimensions():
         dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
 
 
+def test_queue_stock_does_not_inherit_same_named_shop_dimensions():
+    from PyQt6.QtPrintSupport import QPrinterInfo
+    from PyQt6.QtCore import QSizeF
+    from unittest.mock import patch
+    import tools.paper as paper
+
+    class VendorPage:
+        def id(self): return -1
+        def name(self): return "VendorStock"
+        def size(self, _unit): return QSizeF(182, 257)
+
+    class Info:
+        def isNull(self): return False
+        def supportedPageSizes(self): return [VendorPage()]
+
+    tab, dlg = _print_dialog(1, "colliding_vendor_paper.pdf")
+    try:
+        with patch.object(QPrinterInfo, 'printerInfo', return_value=Info()), \
+                patch.object(paper, 'custom_sizes', return_value={"VendorStock": (900, 1200)}):
+            dlg.printer_combo.blockSignals(True)
+            dlg.printer_combo.clear()
+            dlg.printer_combo.addItem("office", "office")
+            dlg.printer_combo.blockSignals(False)
+            dlg._on_printer_changed()
+            assert dlg.paper_combo.findData("Custom.182x257mm") >= 0
+            assert dlg.paper_combo.findData("VendorStock") < 0
+    finally:
+        dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()
+
+
 def test_imposed_modes_require_explicit_resolvable_paper():
     from tools.printing.dialog import PDF_PRINTER
 

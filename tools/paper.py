@@ -20,6 +20,8 @@ millimetres are for the people reading them.
 import logging
 import math
 
+from tools.i18n import tr
+
 try:
     from PyQt6.QtCore import QSettings
 except ImportError:
@@ -183,11 +185,15 @@ def add_custom(name, w_mm, h_mm):
     """Add or replace one of the shop's own sizes. Returns the name used."""
     name = (name or "").strip()
     if not name:
-        raise ValueError("a paper size needs a name")
+        raise ValueError(tr("Ein Papierformat braucht einen Namen."))
+    # This namespace is used for dimensions supplied by CUPS. A shop label
+    # here would be interpreted as those dimensions instead of its own size.
+    if name.startswith("Custom."):
+        raise ValueError(tr("Papiernamen dürfen nicht mit „Custom.“ beginnen."))
     if any(name == n for n, _w, _h in _BUILTIN):
-        raise ValueError(f"{name} is already a built-in size")
+        raise ValueError(tr("{p0} ist bereits ein mitgeliefertes Format.").format(p0=name))
     if not (1.0 <= w_mm <= 5000.0 and 1.0 <= h_mm <= 5000.0):
-        raise ValueError("a sheet has to measure between 1 and 5000 mm")
+        raise ValueError(tr("Die Blattmaße müssen zwischen 1 und 5000 mm liegen."))
     kept = [e for e in _read_list(_CUSTOM_KEY)
             if e.rsplit(":", 2)[0] != name]
     kept.append(f"{name}:{w_mm * MM_TO_PT:.4f}:{h_mm * MM_TO_PT:.4f}")

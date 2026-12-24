@@ -1916,11 +1916,17 @@ class PrintDialog(QDialog):
                 try:
                     supported = info.supportedPageSizes()
                     if supported:
+                        from tools.paper import custom_sizes
+                        shop_sizes = custom_sizes()
                         seen = set()
                         for ps in supported:
                             key = _qt_to_lp.get(ps.id(), ps.name())
                             mm = ps.size(QPageSize.Unit.Millimeter)
-                            if paper_size_pt(key) is None and \
+                            # A queue can use the same label as a shop size
+                            # for different stock. Its measured dimensions,
+                            # not the local label, describe this queue entry.
+                            if (paper_size_pt(key) is None or
+                                    (ps.id() not in _qt_to_lp and key in shop_sizes)) and \
                                     mm.width() > 0 and mm.height() > 0:
                                 from tools.printing.spool import custom_paper_key
                                 key = custom_paper_key(round(mm.width(), 1),
