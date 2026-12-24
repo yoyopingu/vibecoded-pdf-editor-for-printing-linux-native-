@@ -519,6 +519,14 @@ writer cleanup as well. `tests/run.py manage merge_preview crop_draw export
 hygiene` passed 107 tests. Other PDF-writing paths, including forms and print
 subsets, still need their own lifetime audit.
 
+Form filling now holds its source reader and output writer in explicit scopes,
+and rejects an empty field set before opening or copying the PDF. The print
+subset writer is closed on cancellation and other exits, alongside its source
+readers. Cancellation tests check both closures. `tests/run.py tools_misc
+printing_spool printing_forms printing_imposition hygiene` passed 88 tests.
+This focused ownership pass does not establish print-output correctness for
+all printers or uncommon form structures.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

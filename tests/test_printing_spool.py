@@ -6,6 +6,32 @@ from tests.support import FX, _TMP
 from tests.printing_support import _lp_options, _stub_queue
 
 
+def test_cancelled_print_subset_closes_writer():
+    from unittest.mock import patch
+    from pypdf import PdfWriter
+    from tools.jobs import Cancelled
+    from tools.printing.spool import write_subset_pdf
+    from tools.viewer.model import PageModel
+
+    class Stopped:
+        def check(self): raise Cancelled()
+
+    original_close = PdfWriter.close
+    closed = []
+    def close(writer):
+        closed.append(writer)
+        original_close(writer)
+    with patch.object(PdfWriter, 'close', close):
+        try:
+            write_subset_pdf(FX['single'], PageModel(1), [0],
+                             os.path.join(_TMP, 'cancelled_subset.pdf'), progress=Stopped())
+        except Cancelled:
+            pass
+        else:
+            raise AssertionError('cancelled subset continued')
+    assert len(closed) == 1
+
+
 def test_unticking_two_sided_says_one_sided():
     """Saying nothing is not the same as saying no.
 

@@ -573,6 +573,10 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None,
         with open(dest_path, "wb") as f:
             writer.write(f)
     finally:
+        try:
+            writer.close()
+        except Exception:
+            logging.debug("print subset: could not close writer", exc_info=True)
         for r in readers.values():
             try: r.close()
             except Exception: pass   # inside a finally: anything raised here would

@@ -974,6 +974,8 @@ def test_form_flatten_failure_preserves_existing_destination():
 
 
 def test_form_cancellation_before_publication_preserves_destination():
+    from unittest.mock import patch
+    from pypdf import PdfWriter
     from tools.jobs import Cancelled
     from tools.panels import forms
 
@@ -988,12 +990,19 @@ def test_form_cancellation_before_publication_preserves_destination():
         c.showPage(); c.save()
         with open(out, "wb") as file:
             file.write(b"existing output")
-        try:
-            forms._fill_form(src, out, {"name": "test"}, False, Stopped())
-        except Cancelled:
-            pass
-        else:
-            raise AssertionError("cancelled form was published")
+        original_close = PdfWriter.close
+        closed = []
+        def close(writer):
+            closed.append(writer)
+            original_close(writer)
+        with patch.object(PdfWriter, 'close', close):
+            try:
+                forms._fill_form(src, out, {"name": "test"}, False, Stopped())
+            except Cancelled:
+                pass
+            else:
+                raise AssertionError("cancelled form was published")
+        assert len(closed) == 1
         with open(out, "rb") as file:
             assert file.read() == b"existing output"
 

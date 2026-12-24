@@ -3,6 +3,7 @@ Formulare / Reduzieren — fill form fields and flatten them, and the
 annotations with them, into the page content.
 """
 import os, shutil, gc
+from contextlib import closing
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from PyQt6.QtWidgets import (QVBoxLayout, QPushButton, QLineEdit, QGroupBox,
                              QCheckBox, QComboBox, QScrollArea, QWidget, QFrame)
@@ -286,11 +287,8 @@ def _read_fields(src, report):
 
 def _fill_form(src, out, data, flatten, report):
     """Write `src` with `data` filled in, optionally flattened. Plain data only."""
-    import tempfile
     from pypdf import PdfReader, PdfWriter
-    from pypdf.generic import NameObject, TextStringObject
     report(tr("Schreibe Datei …"))
-    reader = PdfReader(src, strict=False); writer = PdfWriter(); writer.append(reader)
     if not data:
         # No fields were loaded, so there is nothing to fill in. pypdf answers
         # this with "No /AcroForm dictionary in PDF of PdfWriter Object", which
@@ -299,6 +297,15 @@ def _fill_form(src, out, data, flatten, report):
         raise ValueError(tr(
             "Diese PDF enthält keine Formularfelder.\n"
             "\"Felder laden\" zeigt, was ausfüllbar ist."))
+    with PdfReader(src, strict=False) as reader, closing(PdfWriter()) as writer:
+        writer.append(reader)
+        return _fill_open_form(reader, writer, out, data, flatten, report)
+
+
+def _fill_open_form(reader, writer, out, data, flatten, report):
+    """Fill and publish while the source and destination objects are owned."""
+    import tempfile
+    from pypdf.generic import NameObject, TextStringObject
     # pypdf paints a combo's /V literally, but /Opt can give that export
     # value a different display label. Paint the label, then restore /V so
     # both the printed appearance and the machine-readable value are right.
