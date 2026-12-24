@@ -82,6 +82,37 @@ def _unlocked_fixture(root):
         return access.unlock_to_temp(source, "secret")
 
 
+def test_unlock_writes_the_private_file_descriptor_and_removes_partial_output():
+    with tempfile.TemporaryDirectory() as root:
+        path = _unlocked_fixture(root)
+        try:
+            if os.name == "posix":
+                assert os.stat(path).st_mode & 0o777 == 0o600
+            with pikepdf.open(path) as pdf:
+                assert len(pdf.pages) == 1
+        finally:
+            access.discard_unlocked_copy(path)
+
+        source = os.path.join(root, "source.pdf")
+        observed = []
+
+        def partial_save(_pdf, stream, *_args, **_kwargs):
+            observed.append(hasattr(stream, "fileno"))
+            stream.write(b"partial decrypted data")
+            raise OSError("disk full")
+
+        with patch.object(access, "unlocked_dir", return_value=root), \
+             patch.object(pikepdf.Pdf, "save", partial_save):
+            try:
+                access.unlock_to_temp(source, "secret")
+            except OSError:
+                pass
+            else:
+                raise AssertionError("partial decrypted output was accepted")
+        assert observed == [True]
+        assert sorted(os.listdir(root)) == ["source.pdf"]
+
+
 def test_unlocked_source_survives_tab_cleanup_until_background_job_finishes():
     class Panel(base.BasePanel):
         def build_ui(self, _layout):

@@ -88,13 +88,13 @@ def unlock_to_temp(path, password):
     import pikepdf
     out_dir = unlocked_dir()
     os.makedirs(out_dir, exist_ok=True)
-    # mkstemp creates with 0600 already, and creating it before pikepdf writes
-    # leaves no moment where the decrypted bytes exist under a wider mode.
+    # Keep the 0600 file descriptor for the whole write. Saving by pathname
+    # could replace the file before a later chmod and briefly expose bytes.
     fd, dest = tempfile.mkstemp(prefix=owned_prefix("unlocked"), suffix=".pdf", dir=out_dir)
-    os.close(fd)
     try:
-        with pikepdf.open(path, password=password) as pdf:
-            pdf.save(dest)
+        with os.fdopen(fd, "w+b") as stream:
+            with pikepdf.open(path, password=password) as pdf:
+                pdf.save(stream)
     except Exception:
         try:
             os.remove(dest)
@@ -102,10 +102,6 @@ def unlock_to_temp(path, password):
             logging.debug("could not remove incomplete decrypted copy %s", dest,
                           exc_info=True)
         raise
-    try:
-        os.chmod(dest, 0o600)      # pikepdf may have replaced the file
-    except OSError:
-        logging.debug("could not restrict %s", dest, exc_info=True)
     with _UNLOCKED_LOCK:
         _UNLOCKED_COPIES.add(dest)
     return dest

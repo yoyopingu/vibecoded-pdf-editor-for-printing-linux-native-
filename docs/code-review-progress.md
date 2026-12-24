@@ -220,6 +220,11 @@ rendering and cancellation while print preparation is running.
 
 The ICC catalog correction passed `tests/run.py pdfx tools_colour` (79 tests).
 
+Decryption now writes through the original private temporary-file descriptor,
+avoiding a pathname replacement followed by a best-effort permission change.
+It passed `tests/run.py temp_ownership` (13 tests) and two focused app tests
+for private unlocked copies and password handling, using a private TMPDIR.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
