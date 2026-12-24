@@ -165,3 +165,66 @@ def test_unlocked_source_survives_closing_another_tab_with_the_same_path():
             viewer.deleteLater()
             _app.processEvents()
             access.discard_all_unlocked_copies()
+
+
+def test_unlocked_source_survives_export_split_and_orientation_workers():
+    from tools.export import export_formats
+    from tools.viewer.panel import PageViewerPanel
+
+    for mode in ("export", "split", "orientation"):
+        started, release = threading.Event(), threading.Event()
+        reads = []
+        with tempfile.TemporaryDirectory() as root:
+            path = _unlocked_fixture(root)
+            viewer = PageViewerPanel()
+
+            def work(*_args, **_kwargs):
+                started.set()
+                if release.wait(5):
+                    with pikepdf.open(path) as pdf:
+                        reads.append(len(pdf.pages))
+                return []
+
+            try:
+                viewer.open_file(path)
+                tab = viewer.tabs.currentWidget()
+                if mode == "export":
+                    fmt = next(item for item in export_formats() if item.key == "pdf")
+                    with patch("tools.viewer.panel.export_document", side_effect=work):
+                        viewer._export_current(tab, os.path.join(root, "out.pdf"), fmt)
+                        assert started.wait(2)
+                        job = tab._export_job
+                        viewer._close_tab(0)
+                        assert os.path.exists(path)
+                        release.set()
+                        assert job._done.wait(5)
+                elif mode == "split":
+                    viewer._toggle_manage()
+                    panel = tab._manage_panel
+                    with patch("tools.viewer.manage.export_pdf_parts", side_effect=work):
+                        panel._split_to_files(root, 1, "part")
+                        assert started.wait(2)
+                        job = tab._export_job
+                        viewer._close_tab(0)
+                        assert os.path.exists(path)
+                        release.set()
+                        assert job._done.wait(5)
+                else:
+                    viewer._toggle_manage()
+                    panel = tab._manage_panel
+                    with patch("tools.viewer.manage._pages_with_orientation", side_effect=work):
+                        panel._select_orientation(True)
+                        assert started.wait(2)
+                        job = panel._orientation_job
+                        viewer._close_tab(0)
+                        assert os.path.exists(path)
+                        release.set()
+                        assert job._done.wait(5)
+                assert reads == [1]
+                assert not os.path.exists(path)
+            finally:
+                release.set()
+                viewer.close()
+                viewer.deleteLater()
+                _app.processEvents()
+                access.discard_all_unlocked_copies()

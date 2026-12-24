@@ -17,7 +17,8 @@ from tools.export import export_pdf_parts
 from tools.i18n import tr
 from tools.jobs import Cancelled, Progress, submit
 from tools.pagebox import displayed_size, write_view_pages
-from tools.pdf_access import retain_unlocked_copy
+from tools.pdf_access import (lease_unlocked_copies, release_unlocked_copies,
+                              retain_unlocked_copy)
 from tools.scrollbar import use_slim_scrollbars
 from tools.theme import _TV, _register_themed
 from tools.viewer.model import _parse_positions, _positions_to_str
@@ -349,8 +350,16 @@ class ManagePanel(QWidget):
             self._orientation_job = None
             self.status.setText(tr('Fehler: {p0}').format(p0=exc))
 
-        job = submit(lambda task: _pages_with_orientation(task, sources, portrait),
-                     owner=self, name="select-page-orientation", on_done=done, on_error=error)
+        leases = ()
+        try:
+            leases = lease_unlocked_copies(path for _, path, _, _ in sources)
+            job = submit(lambda task: _pages_with_orientation(task, sources, portrait),
+                         owner=self, name="select-page-orientation", on_done=done, on_error=error,
+                         on_cleanup=lambda: release_unlocked_copies(leases))
+        except Exception:
+            release_unlocked_copies(leases)
+            self.status.clear()
+            raise
         self._orientation_job = job
 
     def _snapshot(self):
@@ -791,9 +800,17 @@ class ManagePanel(QWidget):
                 progress.close()
                 progress.deleteLater()
 
-        job = submit(lambda task: export_pdf_parts(parts, targets, protected, Progress(task)),
-                     owner=self.tab, name='split-pdf', on_done=done, on_error=error,
-                     on_finished=finished)
+        leases = ()
+        try:
+            leases = lease_unlocked_copies(source for source, _, _ in sources)
+            job = submit(lambda task: export_pdf_parts(parts, targets, protected, Progress(task)),
+                         owner=self.tab, name='split-pdf', on_done=done, on_error=error,
+                         on_finished=finished,
+                         on_cleanup=lambda: release_unlocked_copies(leases))
+        except Exception:
+            release_unlocked_copies(leases)
+            finished()
+            raise
         self.tab._export_job = job
         progress.canceled.connect(job.cancel)
 

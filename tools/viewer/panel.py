@@ -15,6 +15,7 @@ from tools.app_state import AppState
 from tools.i18n import tr
 from tools.export import export_formats, resolve_export, output_paths, export_document
 from tools.jobs import Cancelled, Progress, submit
+from tools.pdf_access import lease_unlocked_copies, release_unlocked_copies
 from tools.render.caches import _FullPageCache, _ThumbnailCache, _set_active
 from tools.render.document_cache import release
 from tools.viewer.document_tabs import DocumentTabs
@@ -1128,11 +1129,19 @@ class PageViewerPanel(QWidget):
             if alive():
                 progress.setLabelText(message)
 
-        tab._export_job = submit(
-            lambda job: export_document(sources, path, fmt, Progress(job), dpi or 300,
-                                        quality=quality, compression=compression),
-            owner=tab, name='export-document', on_done=done, on_error=error,
-            on_progress=report, on_finished=finished)
+        leases = ()
+        try:
+            leases = lease_unlocked_copies(source for source, _, _ in sources)
+            tab._export_job = submit(
+                lambda job: export_document(sources, path, fmt, Progress(job), dpi or 300,
+                                            quality=quality, compression=compression),
+                owner=tab, name='export-document', on_done=done, on_error=error,
+                on_progress=report, on_finished=finished,
+                on_cleanup=lambda: release_unlocked_copies(leases))
+        except Exception:
+            release_unlocked_copies(leases)
+            finished()
+            raise
         progress.canceled.connect(tab._export_job.cancel)
 
     def _retarget_tab(self, tab, path):
