@@ -225,7 +225,7 @@ def test_enter_prints_instead_of_turning_the_preview_page():
 
 def test_enter_on_a_focused_cancel_still_cancels():
     """Cancel keeps its own Enter. A focused Cancel that prints instead is how
-    a copyshop finds out it has run a hundred sheets nobody asked for — and
+    a print shop finds out it has run a hundred sheets nobody asked for — and
     every other button gave Enter up precisely so this one could keep it."""
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest

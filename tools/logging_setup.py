@@ -12,13 +12,13 @@ wrong, and it has to survive the two failures that matter most:
     about exactly such a crash. Python logging cannot report those at all,
     because there is no exception and no interpreter left to run a handler;
     faulthandler, which writes from a signal handler using a fd it opened in
-    advance, can. That is what copyshop-crash.log is for.
+    advance, can. That is what folio-crash.log is for.
 
 Third-party libraries are held at WARNING. At DEBUG, PIL narrates every PNG
 chunk it decodes and img2pdf every image it converts — together most of the
 file, which is how a real traceback becomes impossible to find.
 
-Set COPYSHOP_LOG_DIR to redirect all of it; the test suite does, so that
+Set FOLIO_LOG_DIR to redirect all of it; the test suite does, so that
 running the tests cannot bury the user's real log under fixture noise.
 """
 
@@ -33,8 +33,8 @@ import threading
 import time
 import traceback
 
-_LOG_NAME   = "copyshop.log"
-_CRASH_NAME = "copyshop-crash.log"
+_LOG_NAME   = "folio.log"
+_CRASH_NAME = "folio-crash.log"
 
 # One day of ordinary use came to roughly a megabyte, so this keeps about a
 # week without the file ever being one an editor struggles to open.
@@ -95,9 +95,9 @@ def _notify(kind, exc_type, exc_value, text):
 
 
 def log_dir():
-    """The directory the log files live in — COPYSHOP_LOG_DIR when set, else
+    """The directory the log files live in — FOLIO_LOG_DIR when set, else
     the XDG data directory, else the temp directory if neither can be made."""
-    override = os.environ.get("COPYSHOP_LOG_DIR")
+    override = os.environ.get("FOLIO_LOG_DIR")
     if override:
         try:
             os.makedirs(override, exist_ok=True)
@@ -106,7 +106,7 @@ def log_dir():
             pass    # fall through to the default rather than lose the log
     base = os.path.join(
         os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")),
-        "copyshop_pdf_suite")
+        "folio")
     try:
         os.makedirs(base, exist_ok=True)
         return base

@@ -61,12 +61,12 @@ class AppState(QObject):
                 self.preview_overlay_changed.emit(None)
 
     def show_page_boxes(self):
-        return QSettings("CopyShop", "PDFSuite").value(
+        return QSettings("Folio", "Folio").value(
             "appearance/page_boxes", False, type=bool)
 
     def set_show_page_boxes(self, enabled):
         if enabled != self.show_page_boxes():
-            QSettings("CopyShop", "PDFSuite").setValue("appearance/page_boxes", enabled)
+            QSettings("Folio", "Folio").setValue("appearance/page_boxes", enabled)
             self.page_boxes_changed.emit(enabled)
 
     @classmethod

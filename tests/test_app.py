@@ -54,7 +54,7 @@ _EXIT_SCRIPT = '''
 import sys, os, time
 sys.path.insert(0, {repo!r})
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-sys.argv = ["copyshop", {src!r}]
+sys.argv = ["folio", {src!r}]
 import tools.app as MAIN
 import tools.shell.instance as INSTANCE
 INSTANCE._IPC_KEY = {key!r}   # own socket, so a real running app is untouched
@@ -101,7 +101,7 @@ def test_app_exits_without_crashing():
     script = os.path.join(_TMP, "exit_host.py")
     with open(script, "w") as f:
         f.write(_EXIT_SCRIPT.format(repo=repo, src=FX["normal"],
-                                    key=f"copyshop_exit_{os.getpid()}"))
+                                    key=f"folio_exit_{os.getpid()}"))
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     runs = []
     for _ in range(3):          # the crash was racy — one clean run proves little
@@ -159,7 +159,7 @@ def test_forwarded_launch_does_not_sweep_live_instance_files():
              patch.object(MAIN, "load_language", side_effect=StopAfterSweep), \
              patch.object(base, "snapshot_dir", return_value=view_dir), \
              patch.object(access, "unlocked_dir", return_value=unlock_dir), \
-             patch.object(MAIN.sys, "argv", ["copyshop"]):
+             patch.object(MAIN.sys, "argv", ["folio"]):
             with patch.object(MAIN, "_forward_to_running_instance", return_value=True):
                 MAIN.main()
             assert os.path.isfile(view) and os.path.isfile(unlocked)
@@ -184,7 +184,7 @@ def test_single_instance_forwards_files():
     script = os.path.join(_TMP, "ipc_host.py")
     # A private key: the developer's own copy of the app may well be running,
     # and it would answer on the production socket.
-    key = f"copyshop_test_{os.getpid()}"
+    key = f"folio_test_{os.getpid()}"
     # Patched where it is read: _forward_to_running_instance resolves
     # _IPC_KEY in its own module, so rebinding main's copy would leave the
     # test talking to the production socket — and to the developer's own
@@ -452,7 +452,7 @@ def test_a_forwarded_file_survives_a_garbage_collection():
         def __init__(self): self.got = []
         def open_paths(self, paths, token=""): self.got.append((list(paths), token))
 
-    key = f"copyshop_gc_{os.getpid()}"
+    key = f"folio_gc_{os.getpid()}"
     real_key, INSTANCE._IPC_KEY = INSTANCE._IPC_KEY, key
     win = _Win()
     server = INSTANCE._listen_for_open_requests(win)
@@ -492,7 +492,7 @@ def test_forwarded_request_waits_for_all_newline_terminated_chunks():
         def __init__(self): self.got = []
         def open_paths(self, paths, token=""): self.got.append((paths, token))
 
-    key = f"copyshop_chunks_{os.getpid()}"
+    key = f"folio_chunks_{os.getpid()}"
     original, INSTANCE._IPC_KEY = INSTANCE._IPC_KEY, key
     win = Window()
     server = INSTANCE._listen_for_open_requests(win)

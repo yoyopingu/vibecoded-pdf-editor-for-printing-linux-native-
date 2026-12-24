@@ -765,7 +765,7 @@ def test_opening_a_bad_file_reports_instead_of_crashing():
         assert vp.tabs.count() == 0, "a cancelled password prompt opened a tab"
 
         # a failed open must not become the file reopened at next startup
-        s = QSettings("CopyShop", "PDFSuite")
+        s = QSettings("Folio", "Folio")
         s.setValue("general/last_file", "SENTINEL")
         vp.open_file(broken); _app.processEvents()
         assert s.value("general/last_file") == "SENTINEL", \
@@ -1017,7 +1017,7 @@ def test_closing_a_merge_tab_deletes_its_conversion_directory():
     vp = PageViewerPanel(); vp.resize(900, 700); vp.show()
     try:
         w = MergeOrderWidget([FX["normal"], FX["single"]])
-        w.tmp_dir = tempfile.mkdtemp(prefix="copyshop_test_")
+        w.tmp_dir = tempfile.mkdtemp(prefix="folio_test_")
         with open(os.path.join(w.tmp_dir, "converted.pdf"), "w") as fh:
             fh.write("x")
         idx = vp.tabs.addTab(w, "merge")

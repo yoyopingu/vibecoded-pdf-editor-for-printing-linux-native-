@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Run CopyShop from a checkout: `python3 main.py [datei.pdf]`.
+Run Folio from a checkout: `python3 main.py [datei.pdf]`.
 
 The application itself is tools/app.py. This is here because the README has
 always documented running the repository this way, and because a top-level

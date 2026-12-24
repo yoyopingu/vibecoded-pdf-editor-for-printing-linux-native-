@@ -365,7 +365,7 @@ def crop_page_file(src_path, index, extra_rotation, fractions):
     if raw[2] - raw[0] <= 1 or raw[3] - raw[1] <= 1:
         raise ValueError(tr("Der Ausschnitt ist zu klein."))
     page.cropbox = RectangleObject(raw)
-    fd, dest = tempfile.mkstemp(prefix="copyshop_quickcrop_", suffix=".pdf")
+    fd, dest = tempfile.mkstemp(prefix="folio_quickcrop_", suffix=".pdf")
     try:
         with os.fdopen(fd, "wb") as file:
             out.write(file)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ================================================================
-#  CopyShop PDF Suite v3 — Installer
+#  Folio v3 — Installer
 #  Unterstützte Distributionen:
 #    Arch / CachyOS / Manjaro / EndeavourOS
 #    Ubuntu / Debian / Mint / Pop!_OS
@@ -32,12 +32,12 @@ fail() { echo -e "${RED}  ✗  ${NC}$1"; exit 1; }
 step() { echo ""; echo -e "${BOLD}[$1] $2${NC}"; echo ""; }
 
 # ── Pfade ────────────────────────────────────────────────────────
-INSTALL_DIR="$HOME/.local/share/copyshop_pdf_suite"
+INSTALL_DIR="$HOME/.local/share/folio"
 VENV_DIR="$INSTALL_DIR/venv"
 BIN_DIR="$HOME/.local/bin"
-LAUNCHER="$BIN_DIR/copyshop-pdf"
+LAUNCHER="$BIN_DIR/folio"
 DESKTOP_DIR="$HOME/.local/share/applications"
-DESKTOP_FILE="$DESKTOP_DIR/copyshop-pdf-suite.desktop"
+DESKTOP_FILE="$DESKTOP_DIR/folio.desktop"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_SRC="$SCRIPT_DIR"
 
@@ -48,13 +48,13 @@ APP_SRC="$SCRIPT_DIR"
 # ── Banner ───────────────────────────────────────────────────────
 echo ""
 echo -e "${BOLD}╔══════════════════════════════════════════════════╗${NC}"
-echo -e "${BOLD}║      CopyShop PDF Suite v3  —  Installer         ║${NC}"
+echo -e "${BOLD}║      Folio v3  —  Installer         ║${NC}"
 echo -e "${BOLD}╚══════════════════════════════════════════════════╝${NC}"
 echo ""
 
 # ── Update-Erkennung ─────────────────────────────────────────────
 if [ -f "$INSTALL_DIR/main.py" ]; then
-    echo -e "  ${YELLOW}CopyShop PDF Suite ist bereits installiert.${NC}"
+    echo -e "  ${YELLOW}Folio ist bereits installiert.${NC}"
     # "|| REPLY=J": ohne interaktives Terminal (z. B. aus dem Dateimanager
     # gestartet) liefert read EOF und würde unter 'set -e' sonst still abbrechen.
     read -rp "  Jetzt aktualisieren / neu installieren? [J/n] " REPLY || REPLY="J"
@@ -291,7 +291,7 @@ step "4/5" "Starter und Desktop-Symbol einrichten"
 mkdir -p "$BIN_DIR"
 cat > "$LAUNCHER" << LAUNCHER_SCRIPT
 #!/usr/bin/env bash
-# CopyShop PDF Suite — Launcher (generiert von install.sh)
+# Folio — Launcher (generiert von install.sh)
 exec "$VENV_DIR/bin/python" "$INSTALL_DIR/main.py" "\$@"
 LAUNCHER_SCRIPT
 chmod +x "$LAUNCHER"
@@ -302,7 +302,7 @@ if [[ ":${PATH}:" != *":$BIN_DIR:"* ]]; then
     for rcfile in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
         if [ -f "$rcfile" ]; then
             echo '' >> "$rcfile"
-            echo '# CopyShop: add ~/.local/bin to PATH' >> "$rcfile"
+            echo '# Folio: add ~/.local/bin to PATH' >> "$rcfile"
             echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$rcfile"
         fi
     done
@@ -324,7 +324,7 @@ try:
     d.rounded_rectangle([4, 4, 252, 252], radius=40, fill="#e94560")
     # Smaller red rectangle for depth
     d.rounded_rectangle([24, 24, 232, 232], radius=30, fill="#c73652")
-    # White "CS" lettering
+    # White "F" lettering
     font = None
     for fpath in [
         "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
@@ -337,7 +337,7 @@ try:
             break
     if font is None:
         font = ImageFont.load_default()
-    d.text((128, 128), "CS", fill="white", font=font, anchor="mm")
+    d.text((128, 128), "F", fill="white", font=font, anchor="mm")
     img.save(path)
     print(f"  → {path}")
 except Exception as e:
@@ -359,16 +359,16 @@ cat > "$DESKTOP_FILE" << DESKTOP_ENTRY
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=CopyShop PDF Suite
+Name=Folio
 GenericName=PDF-Editor
-Comment=Professionelles PDF-Werkzeug für Copyshops und Druckvorstufe
+Comment=Professionelles PDF-Werkzeug für Druckereien und Druckvorstufe
 Exec=$LAUNCHER %F
 Icon=$ICON_FIELD
 Terminal=false
 Categories=Office;Graphics;
 MimeType=application/pdf;
 StartupNotify=true
-Keywords=PDF;Drucken;Copyshop;Druckvorstufe;CMYK;
+Keywords=PDF;Drucken;Folio;Druckvorstufe;CMYK;
 DESKTOP_ENTRY
 chmod +x "$DESKTOP_FILE"
 ok "App-Menü-Eintrag erstellt"
@@ -376,10 +376,10 @@ ok "App-Menü-Eintrag erstellt"
 # Desktop shortcut (tries German and English folder names)
 for DESK in "$HOME/Desktop" "$HOME/Schreibtisch"; do
     if [ -d "$DESK" ]; then
-        cp "$DESKTOP_FILE" "$DESK/copyshop-pdf-suite.desktop"
-        chmod +x "$DESK/copyshop-pdf-suite.desktop"
+        cp "$DESKTOP_FILE" "$DESK/folio.desktop"
+        chmod +x "$DESK/folio.desktop"
         # Mark as trusted on KDE/GNOME so the icon is clickable immediately
-        gio set "$DESK/copyshop-pdf-suite.desktop" \
+        gio set "$DESK/folio.desktop" \
             metadata::trusted true 2>/dev/null || true
         ok "Desktop-Symbol erstellt: $DESK/"
         break
@@ -442,17 +442,17 @@ echo -e "${BOLD}╔════════════════════�
 echo -e "${BOLD}║  ${GREEN}  Installation abgeschlossen!${NC}${BOLD}                 ║${NC}"
 echo -e "${BOLD}╚══════════════════════════════════════════════════╝${NC}"
 echo ""
-echo -e "  Terminal:     ${BOLD}copyshop-pdf${NC}"
-echo -e "  App-Menü:     Office → CopyShop PDF Suite"
+echo -e "  Terminal:     ${BOLD}folio${NC}"
+echo -e "  App-Menü:     Office → Folio"
 echo -e "  Desktop:      Doppelklick auf das Icon"
-echo -e "  Datei öffnen: ${BOLD}copyshop-pdf datei.pdf${NC}"
+echo -e "  Datei öffnen: ${BOLD}folio datei.pdf${NC}"
 echo -e "  Entfernen:    ${BOLD}bash uninstall.sh${NC}"
 echo ""
 
 read -rp "  Jetzt starten? [J/n] " REPLY || REPLY="J"
 REPLY="${REPLY:-J}"
 if [[ "$REPLY" =~ ^[JjYy]$ ]]; then
-    info "Starte CopyShop PDF Suite..."
+    info "Starte Folio..."
     nohup "$LAUNCHER" &>/dev/null &
     ok "Gestartet!"
 fi

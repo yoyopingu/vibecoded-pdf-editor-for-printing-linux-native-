@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "copyshop-pdf-suite"
+name = "folio"
 version = "3.0.0"
-description = "PDF viewer, page manager and prepress toolkit for copy shops"
+description = "PDF viewer, page manager and prepress toolkit for print shops"
 readme = "README.md"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
@@ -30,7 +30,7 @@ dependencies = [
 ocr = ["ocrmypdf>=15.0"]
 
 [project.scripts]
-copyshop-pdf = "tools.app:main"
+folio = "tools.app:main"
 
 [tool.setuptools.packages.find]
 # tools and every subpackage under it. An explicit list names one package and

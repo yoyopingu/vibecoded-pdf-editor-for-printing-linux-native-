@@ -545,7 +545,7 @@ class ManagePanel(QWidget):
         write_view_pages(writer, sources, rotations)
         count = len(writer.pages)
         tmp = tempfile.NamedTemporaryFile(
-            suffix=".pdf", delete=False, prefix="copyshop_sel_")
+            suffix=".pdf", delete=False, prefix="folio_sel_")
         try:
             with tmp:
                 writer.write(tmp)
@@ -627,7 +627,7 @@ class ManagePanel(QWidget):
             # Use a tiny foreign source, so inserting a blank never copies
             # the entire document or invalidates its rendered pages.
             if _blank_sources is None:
-                _blank_sources = tempfile.TemporaryDirectory(prefix="copyshop_blank_")
+                _blank_sources = tempfile.TemporaryDirectory(prefix="folio_blank_")
             writer = PdfWriter()
             writer.add_blank_page(pw, ph)
             with tempfile.NamedTemporaryFile(dir=_blank_sources.name, suffix=".pdf",
@@ -663,7 +663,7 @@ class ManagePanel(QWidget):
         try:
             from pypdf import PdfReader
             if _inserted_sources is None:
-                _inserted_sources = tempfile.TemporaryDirectory(prefix="copyshop_insert_")
+                _inserted_sources = tempfile.TemporaryDirectory(prefix="folio_insert_")
             folder = tempfile.mkdtemp(dir=_inserted_sources.name)
             ins_sources = []
             copies = {}

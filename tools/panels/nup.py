@@ -271,7 +271,7 @@ def write_nup(src, out, pages, representative, settings, report):
                  for sheet in range(_nup_sheet_count(len(pages), cells, settings.order))
                  for i in _nup_sheet_pages(len(pages), cells, settings.order, sheet,
                                            settings.cols)]
-    with tempfile.TemporaryDirectory(prefix=".copyshop-nup-",
+    with tempfile.TemporaryDirectory(prefix=".folio-nup-",
                                      dir=os.path.dirname(os.path.abspath(out))) as temp:
         staged = os.path.join(temp, "layout.pdf")
         _, summary = _build_nup(src, staged, positions, layout.params, cells, report,

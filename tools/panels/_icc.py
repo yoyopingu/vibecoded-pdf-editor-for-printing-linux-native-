@@ -8,7 +8,7 @@ and neither can drift into naming a profile the other does not know.
 
 The .icc files themselves are not shipped: ISO Coated v2, PSO Coated v3 and
 the rest are ECI and IDEAlliance downloads with their own licences. Drop them
-in ~/.local/share/copyshop_pdf_suite/icc/ and the matching entry starts using
+in ~/.local/share/folio/icc/ and the matching entry starts using
 the real profile; without the file the entry still converts, generically.
 
 The identifier on each row is what PDF/X writes into the output intent as
@@ -49,7 +49,7 @@ CMYK_PROFILES = [
         "U.S. sheetfed offset printing, GRACoL 2006 coated #1"),
 ]
 
-ICC_DIR = os.path.expanduser("~/.local/share/copyshop_pdf_suite/icc/")
+ICC_DIR = os.path.expanduser("~/.local/share/folio/icc/")
 
 # Ghostscript ships a generic CMYK profile. It characterises nothing in
 # particular, but PDF/X requires *an* embedded output intent profile, and a

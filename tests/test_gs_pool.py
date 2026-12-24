@@ -121,7 +121,7 @@ def test_worker_failure_does_not_start_queued_commands():
     if os.path.exists(marker):
         os.unlink(marker)
     try:
-        report.run_many([['/nonexistent/copyshop-command'],
+        report.run_many([['/nonexistent/folio-command'],
                          ['touch', marker]], max_workers=1)
     except FileNotFoundError:
         pass
@@ -148,7 +148,7 @@ def test_stopping_kills_every_child_not_just_one():
     three cores busy on work nobody will collect."""
     job = _FakeJob()
     report = Progress(job)
-    marker = "copyshop_run_many_victim"
+    marker = "folio_run_many_victim"
     started = time.time()
     threading.Timer(0.5, lambda: setattr(job, "cancelled", True)).start()
     try:

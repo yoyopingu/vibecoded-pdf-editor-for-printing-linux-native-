@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CopyShop regression suite — runs without pytest.
+Folio regression suite — runs without pytest.
 
     python3 tests/run.py               everything, one process per module
     python3 tests/run.py zoom render   modules matching either name

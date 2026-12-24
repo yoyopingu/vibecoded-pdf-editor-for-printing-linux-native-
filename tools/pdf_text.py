@@ -32,7 +32,7 @@ _sources = None
 
 def run_text_edit(job, source, region=None, replacement=None, expected=None, size=None, formats=None):
     path, index, rotation = source
-    with tempfile.TemporaryDirectory(prefix="copyshop_text_work_") as directory:
+    with tempfile.TemporaryDirectory(prefix="folio_text_work_") as directory:
         work = Path(directory)
         (work / "request.json").write_text(json.dumps({
             "source": (os.path.abspath(path), index, rotation),
@@ -48,7 +48,7 @@ def run_text_edit(job, source, region=None, replacement=None, expected=None, siz
         response = json.loads(result.stdout)
         if response["status"] == "edited":
             # Keep ownership with the result until the GUI accepts the edit.
-            pending = tempfile.TemporaryDirectory(prefix="copyshop_text_pending_")
+            pending = tempfile.TemporaryDirectory(prefix="folio_text_pending_")
             os.replace(work / "edited.pdf", Path(pending.name) / "page.pdf")
             response["pending"] = pending
         return response
@@ -58,7 +58,7 @@ def keep_edited_page(pending, source):
     # A page can be copied to another tab, which can outlive the editing tab.
     global _sources
     if _sources is None:
-        _sources = tempfile.TemporaryDirectory(prefix="copyshop_text_pages_")
+        _sources = tempfile.TemporaryDirectory(prefix="folio_text_pages_")
     path = os.path.join(_sources.name, f"{uuid4().hex}.pdf")
     os.replace(os.path.join(pending.name, "page.pdf"), path)
     register_content_source(path, *source[:2])
@@ -208,7 +208,7 @@ def _restore_logical_text(fitz, page, regions):
     forms = {xref: (parent, bounds) for xref, _, parent, bounds in page.get_xobjects()}
     doc = page.parent
     for form in forms:
-        kind, text = doc.xref_get_key(form, "CopyShopLogicalText")
+        kind, text = doc.xref_get_key(form, "FolioLogicalText")
         if kind != "string":
             continue
         top = form
@@ -538,7 +538,7 @@ def _mark_shaped_text(scratch, text):
         stream = doc.xref_stream(xref)
         doc.update_stream(xref, b"/Span << /ActualText <FEFF" + actual + b"> >> BDC\n"
                           + stream + b"\nEMC")
-        doc.xref_set_key(xref, "CopyShopLogicalText", "<FEFF" + actual.decode("ascii") + ">")
+        doc.xref_set_key(xref, "FolioLogicalText", "<FEFF" + actual.decode("ascii") + ">")
 
 
 def _remove_region(fitz, page, region, blocks):

@@ -15,7 +15,7 @@ def _colour_histogram(pil_rgb):
     away: a 1 pt red dot on A4 came out as a distance of 19 instead of 255, so at
     the default threshold of 20 it was invisible and the page was silently
     converted to grey. Losing a red stamp or a coloured logo that way is exactly
-    the mistake a copy shop pays for. Pillow does the work in C, so reading every
+    the mistake a print shop pays for. Pillow does the work in C, so reading every
     pixel is also faster than the old Python loop over the thumbnail."""
     from PIL import ImageChops
     r, g, b = pil_rgb.split()

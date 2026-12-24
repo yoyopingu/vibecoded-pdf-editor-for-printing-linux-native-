@@ -1,4 +1,4 @@
-# CopyShop PDF Suite — runtime dependencies
+# Folio — runtime dependencies
 #
 # Derived by scanning every `import` in main.py and tools/*.py, not from prose.
 # Versions are the floors the code is known to work against (what it is

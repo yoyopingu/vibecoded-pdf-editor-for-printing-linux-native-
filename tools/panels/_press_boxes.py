@@ -318,7 +318,7 @@ def write_press_boxes(src, out, positions, margins, media_target, crop_target, s
                          and not replace(preparation, boxes=replace(
                              settings, trim=(0, 0, 0, 0))).changes_page)
     directory = os.path.dirname(os.path.abspath(out))
-    with tempfile.TemporaryDirectory(prefix=".copyshop-boxes-", dir=directory) as stage:
+    with tempfile.TemporaryDirectory(prefix=".folio-boxes-", dir=directory) as stage:
         staged = os.path.join(stage, "layout.pdf")
         if not preparation.changes_page:
             # Opening and saving through QPDF rewrites even a job that

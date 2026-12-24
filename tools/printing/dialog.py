@@ -122,7 +122,7 @@ _LOADING_PRINTER_DEFAULTS = "Drucker-Standardeinstellungen werden geladen…"
 
 # Not a CUPS queue. Acrobat's "Adobe PDF": it sits in the printer list, and
 # Drucken writes the job to a PDF file instead of sending it to lp.
-PDF_PRINTER = "copyshop-pdf"
+PDF_PRINTER = "folio"
 _PRINTER_LIST_CACHE = None   # (names:list[str], default:str) — last enumeration seen.
                              # Only ever a head start: every dialog open
                              # re-enumerates and replaces it if it has changed.
@@ -1059,7 +1059,7 @@ class PrintDialog(QDialog):
 
         # Acrobat's "Comments & Forms": which of the interactive layer goes
         # on paper. Default is "Dokument" — the page and the filled-in
-        # fields, no review comments — which is what a copy shop almost
+        # fields, no review comments — which is what a print shop almost
         # always wants, and what Acrobat itself opens on. It sits here, with
         # the sheet options, rather than up in the printer grid: the same
         # slot the colour-space dropdown had.
@@ -1206,7 +1206,7 @@ class PrintDialog(QDialog):
         Cleared on every button and granted back to these two, rather than
         named button by button, so a control added to the sidebar or the
         preview later cannot quietly take Enter over again. Cancel keeps it
-        because a focused Cancel that prints on Enter is how a copyshop
+        because a focused Cancel that prints on Enter is how a print shop
         discovers it has printed a hundred sheets it did not want.
         """
         for btn in self.findChildren(QPushButton):
@@ -2304,7 +2304,7 @@ class PrintDialog(QDialog):
 
                     if job.cancelled:
                         return      # stopped before any temp file existed
-                    impose_dir = tempfile.TemporaryDirectory(prefix="copyshop-impose-")
+                    impose_dir = tempfile.TemporaryDirectory(prefix="folio-impose-")
                     sub, prep, imposed = (os.path.join(impose_dir.name, name)
                                           for name in ("subset.pdf", "prepared.pdf", "sheets.pdf"))
                     # The subset's unreadable pages never reach the sheet;

@@ -1,6 +1,6 @@
-# CopyShop PDF Suite
+# Folio
 
-A desktop PDF viewer, page manager and prepress toolkit built for copy shops —
+A desktop PDF viewer, page manager and prepress toolkit built for print shops —
 the jobs you do before something goes on paper: reorder and rotate pages, merge
 files, impose a booklet, check a document is printable, and send it to a
 printer.
@@ -8,7 +8,7 @@ printer.
 Written in Python with PyQt6. The interface ships in German and English
 (Einstellungen ▸ Sprache).
 
-![CopyShop PDF Suite](docs/screenshot.png)
+![Folio](docs/screenshot.png)
 
 > **Screenshot placeholder** — drop a PNG at `docs/screenshot.png` and this
 > renders. Nothing else depends on it.
@@ -140,7 +140,7 @@ pip install ocrmypdf
 ### As a package
 
 ```bash
-pip install .            # provides a `copyshop-pdf` command
+pip install .            # provides a `folio` command
 pip install '.[ocr]'     # …with the optional OCR back end
 ```
 
@@ -180,14 +180,14 @@ these are the only record:
 
 | File | What it holds |
 |---|---|
-| `copyshop.log` | Everything Python-level: errors, warnings, Qt's own diagnostics, and an unhandled exception from any thread. Rotates at 2 MB, three kept. |
-| `copyshop-crash.log` | Native crashes — a segfault takes the interpreter out with no exception to report, so this is written by `faulthandler` from the signal handler itself. |
+| `folio.log` | Everything Python-level: errors, warnings, Qt's own diagnostics, and an unhandled exception from any thread. Rotates at 2 MB, three kept. |
+| `folio-crash.log` | Native crashes — a segfault takes the interpreter out with no exception to report, so this is written by `faulthandler` from the signal handler itself. |
 
-Both live in `${XDG_DATA_HOME:-~/.local/share}/copyshop_pdf_suite/`. Set
-`COPYSHOP_LOG_DIR` to put them somewhere else.
+Both live in `${XDG_DATA_HOME:-~/.local/share}/folio/`. Set
+`FOLIO_LOG_DIR` to put them somewhere else.
 
 A session that logged `starting` and never logged `exiting cleanly` is one that
-died rather than quit — check `copyshop-crash.log` for the same timestamp.
+died rather than quit — check `folio-crash.log` for the same timestamp.
 
 ---
 

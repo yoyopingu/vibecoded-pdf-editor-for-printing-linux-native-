@@ -159,7 +159,7 @@ def test_the_shop_cannot_break_the_list_by_accident():
     return "no nameless, no shadowing, no impossible sheets, no duplicates"
 
 
-def test_the_built_in_list_covers_what_a_copyshop_runs():
+def test_the_built_in_list_covers_what_a_print_shop_runs():
     """It reached A3 on the printing side and A0 in the tools, with no SRA or
     RA anywhere — the oversized stock a job is imposed on and trimmed back."""
     names = paper.builtin_names()

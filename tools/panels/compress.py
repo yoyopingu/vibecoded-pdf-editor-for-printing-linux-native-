@@ -73,7 +73,7 @@ def _compress(src, out, gs_setting, use_gs, report):
 
     # Both backends can fail while writing. Keep the existing destination
     # until conversion and verification have completed on its filesystem.
-    with tempfile.TemporaryDirectory(prefix=".copyshop-compress-",
+    with tempfile.TemporaryDirectory(prefix=".folio-compress-",
                                      dir=os.path.dirname(os.path.abspath(out))) as stage:
         candidate = os.path.join(stage, "result.pdf")
         _, before, after = _compress_staged(src, candidate, gs_setting, use_gs, report)

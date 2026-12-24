@@ -136,7 +136,7 @@ def test_every_installed_image_encoder_and_multipage_tiff():
             if fmt.per_page:
                 with Image.open(paths[1]) as second:
                     assert second.size == (90, 120), fmt.key
-        assert not list(Path(folder).glob('.copyshop-export-*'))
+        assert not list(Path(folder).glob('.folio-export-*'))
 
 
 def test_text_web_vector_and_postscript_converters():
@@ -184,7 +184,7 @@ def test_failure_cancellation_and_missing_program_leave_existing_output_intact()
             else:
                 raise AssertionError('cancellation ignored')
         assert Path(out).read_bytes() == b'original'
-        assert not list(Path(folder).glob('.copyshop-export-*'))
+        assert not list(Path(folder).glob('.folio-export-*'))
 
 
 def test_image_export_does_not_reuse_a_previous_page_render():
@@ -430,7 +430,7 @@ def test_failed_export_rollback_preserves_backups_and_restores_other_pages():
         def replace(src, dst):
             if dst == targets[2]:
                 raise OSError('third page could not be published')
-            if dst == targets[1] and '.copyshop-export-backup-' in str(src):
+            if dst == targets[1] and '.folio-export-backup-' in str(src):
                 raise OSError('second page could not be restored')
             return real_replace(src, dst)
 
@@ -444,7 +444,7 @@ def test_failed_export_rollback_preserves_backups_and_restores_other_pages():
                 raise AssertionError('failed rollback was ignored')
         assert Path(targets[0]).read_bytes() == b'original-0'
         assert Path(targets[2]).read_bytes() == b'original-2'
-        backup_dirs = list(Path(folder).glob('.copyshop-export-backup-*'))
+        backup_dirs = list(Path(folder).glob('.folio-export-backup-*'))
         assert len(backup_dirs) == 1
         backup = backup_dirs[0] / ('00001-' + os.path.basename(targets[1]))
         assert backup.read_bytes() == b'original-1'
@@ -464,7 +464,7 @@ def test_cancelling_during_multi_file_publish_restores_existing_pages():
 
         def replace(src, dst):
             result = real_replace(src, dst)
-            if dst == targets[0] and '.copyshop-export-backup-' not in str(src):
+            if dst == targets[0] and '.folio-export-backup-' not in str(src):
                 report._job.cancelled = True
             return result
 
@@ -477,7 +477,7 @@ def test_cancelling_during_multi_file_publish_restores_existing_pages():
             else:
                 raise AssertionError('cancelled publication completed')
         assert [Path(path).read_bytes() for path in targets] == [b'original-0', b'original-1']
-        assert not list(Path(folder).glob('.copyshop-export-backup-*'))
+        assert not list(Path(folder).glob('.folio-export-backup-*'))
 
 
 def test_snapshot_preserves_crop_box_and_form_values():

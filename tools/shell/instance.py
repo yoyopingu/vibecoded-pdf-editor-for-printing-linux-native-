@@ -11,7 +11,7 @@ except ImportError:                       # QtNetwork not installed
     QLocalServer = QLocalSocket = None
 
 
-_IPC_KEY = "copyshop_pdf_suite_single_instance"
+_IPC_KEY = "folio_single_instance"
 _IPC_TOKEN_PREFIX = "\x01token="
 
 

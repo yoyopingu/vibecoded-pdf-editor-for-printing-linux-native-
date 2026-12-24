@@ -111,7 +111,7 @@ def _release_source_paths(leases):
 
 def snapshot_dir():
     """Where the flattened copies live."""
-    return os.path.join(tempfile.gettempdir(), "copyshop_view")
+    return os.path.join(tempfile.gettempdir(), "folio_view")
 
 
 def discard_snapshots_for(base_path):
@@ -918,14 +918,14 @@ class BasePanel(QWidget):
         for ch in " äöüßàáâãèéêëìíîïòóôõùúûü./\\:()→":
             slug = slug.replace(ch, "_")
         slug = slug.strip("_")[:30]
-        tmp_dir = os.path.join(tempfile.gettempdir(), "copyshop_output")
+        tmp_dir = os.path.join(tempfile.gettempdir(), "folio_output")
         os.makedirs(tmp_dir, exist_ok=True)
         return os.path.join(tmp_dir, f"{stem}_{slug}_{uuid.uuid4().hex[:6]}.pdf")
 
     def save_dir(self) -> str:
         src = AppState.get().current_pdf
         stem = os.path.splitext(os.path.basename(src))[0] if src else "output"
-        tmp_dir = os.path.join(tempfile.gettempdir(), "copyshop_output", f"{stem}_{uuid.uuid4().hex[:6]}")
+        tmp_dir = os.path.join(tempfile.gettempdir(), "folio_output", f"{stem}_{uuid.uuid4().hex[:6]}")
         os.makedirs(tmp_dir, exist_ok=True)
         return tmp_dir
 

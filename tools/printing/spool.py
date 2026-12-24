@@ -4,7 +4,7 @@ Sending a document to paper.
 Ghostscript and lp where they exist, Qt where they do not. Kept apart from the
 dialog because none of it is about widgets: it takes a path, a page model and
 the settings that were chosen, and it is the part that has to be right when the
-copy shop is billing for the output.
+print shop is billing for the output.
 """
 import logging
 import math
@@ -943,7 +943,7 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
             src = placed_tmp
 
         fd, staged_tmp = tempfile.mkstemp(
-            prefix=".copyshop-print-", suffix=".pdf",
+            prefix=".folio-print-", suffix=".pdf",
             dir=os.path.dirname(os.path.abspath(dest_path)))
         os.close(fd)
         shutil.copyfile(src, staged_tmp)
@@ -974,7 +974,7 @@ def write_raster_pdf(rendered, dest_path, dpi, *, pages=(), page_progress=None,
     from reportlab.lib.utils import ImageReader
     points_per_pixel = 72.0 / float(dpi or 72)
     fd, staged = tempfile.mkstemp(
-        prefix=".copyshop-print-", suffix=".pdf",
+        prefix=".folio-print-", suffix=".pdf",
         dir=os.path.dirname(os.path.abspath(dest_path)))
     os.close(fd)
     published = False

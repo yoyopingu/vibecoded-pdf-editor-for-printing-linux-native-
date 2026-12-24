@@ -81,10 +81,10 @@ fine — `xgettext` writes those as adjacent quoted strings.
 
 ```
 locales/
-  copyshop.pot            extracted, regenerated, never hand-edited
-  de/LC_MESSAGES/copyshop.po
-  en/LC_MESSAGES/copyshop.po
-  */LC_MESSAGES/copyshop.mo     compiled at build time, not committed
+  folio.pot            extracted, regenerated, never hand-edited
+  de/LC_MESSAGES/folio.po
+  en/LC_MESSAGES/folio.po
+  */LC_MESSAGES/folio.mo     compiled at build time, not committed
 ```
 
 ### Loading
@@ -92,7 +92,7 @@ locales/
 `tools/i18n.py` keeps its public surface — `tr`, `get_language`,
 `load_language`, `set_language` — so no call site changes. `load_language()`
 becomes roughly: read the language from QSettings as now, then
-`gettext.translation("copyshop", localedir, languages=[lang], fallback=True)`
+`gettext.translation("folio", localedir, languages=[lang], fallback=True)`
 and bind its `gettext` method to the module. `tr` becomes that bound method.
 
 `fallback=True` is what ships, so a missing `.mo` degrades to German rather
@@ -109,14 +109,14 @@ Mechanical, and worth writing as a throwaway script rather than by hand:
 
 1. Parse `_EN` with `ast` — it is a plain literal dict, so
    `ast.literal_eval` is enough.
-2. Emit `en/LC_MESSAGES/copyshop.po`: each key becomes `msgid`, each value
+2. Emit `en/LC_MESSAGES/folio.po`: each key becomes `msgid`, each value
    `msgstr`, with `#, python-brace-format` on the 125 entries containing
    `{`. Escape newlines; `xgettext`'s own conventions for long strings are
    easiest to match by writing the file and then normalising it with
    `msgcat`.
-3. Emit `de/LC_MESSAGES/copyshop.po` with `msgstr ""` throughout — the null
+3. Emit `de/LC_MESSAGES/folio.po` with `msgstr ""` throughout — the null
    translation.
-4. Run `xgettext` over `tools/` to produce `copyshop.pot`, then `msgmerge`
+4. Run `xgettext` over `tools/` to produce `folio.pot`, then `msgmerge`
    the generated `en.po` against it. This is where the audit becomes
    automatic: `msgmerge` marks the 209 unused entries obsolete (`#~`) and
    flags the 2 missing ones as untranslated.

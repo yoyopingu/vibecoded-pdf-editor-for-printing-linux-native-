@@ -1,7 +1,7 @@
 """
 Folio — the entry point.
 
-Starten:  copyshop-pdf              (installed)
+Starten:  folio                 (installed)
           python3 main.py           (from the repository)
           python3 -m tools.app
           … any of them, with a file:  … datei.pdf

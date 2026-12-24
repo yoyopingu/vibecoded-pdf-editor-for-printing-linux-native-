@@ -25,7 +25,7 @@ import logging
 from PyQt6.QtCore import QSettings
 
 # The same store the rest of the app uses.
-_ORG, _APP = "CopyShop", "PDFSuite"
+_ORG, _APP = "Folio", "Folio"
 _LAST_PRINTER = "printing/last_printer"
 _BY_PRINTER = "printing/by_printer"
 

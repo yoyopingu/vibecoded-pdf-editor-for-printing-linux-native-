@@ -38,7 +38,7 @@ class ColourProfilePanel(BasePanel):
         cl.addLayout(row(tr("CMYK-Profil:"), self.profile_combo))
         cl.addWidget(make_label(tr(
             "Benannte Profile nutzen die passende .icc-Datei aus "
-            "~/.local/share/copyshop_pdf_suite/icc/ — fehlt sie, wird generisch "
+            "~/.local/share/folio/icc/ — fehlt sie, wird generisch "
             "konvertiert."), dim=True))
         gs_ok = bool(ghostscript_binary())
         status = tr("✓  Ghostscript verfuegbar") if gs_ok else tr("✗  Ghostscript fehlt  →  sudo pacman -S ghostscript")
@@ -144,7 +144,7 @@ def _to_cmyk(src, out, icc, report):
 
     # Conversion, damaged-page recovery and verification can all fail after
     # writing bytes. Publish only the verified result, on the same filesystem.
-    with tempfile.TemporaryDirectory(prefix=".copyshop-cmyk-",
+    with tempfile.TemporaryDirectory(prefix=".folio-cmyk-",
                                      dir=os.path.dirname(os.path.abspath(out))) as stage:
         candidate = os.path.join(stage, "result.pdf")
         _, damaged, found_rgb, verified = _to_cmyk_staged(src, candidate, icc, report)

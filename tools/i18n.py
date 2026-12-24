@@ -19,7 +19,7 @@ def load_language() -> None:
     global _CURRENT_LANG
     if QSettings is None:
         return
-    lang = QSettings("CopyShop", "PDFSuite").value("locale/language", "de")
+    lang = QSettings("Folio", "Folio").value("locale/language", "de")
     _CURRENT_LANG = lang if lang in ("de", "en") else "de"
 
 
@@ -32,7 +32,7 @@ def set_language(lang: str) -> None:
     lang = lang if lang in ("de", "en") else "de"
     if QSettings is None:
         return
-    s = QSettings("CopyShop", "PDFSuite")
+    s = QSettings("Folio", "Folio")
     s.setValue("locale/language", lang)
     s.sync()
 
@@ -777,8 +777,8 @@ _EN: dict[str, str] = {
     "Auf Format zuschneiden / skalieren": "Crop / scale to format",
     "  Felder laden": "  Load fields",
     "CMYK-Profil:": "CMYK profile:",
-    "Benannte Profile nutzen die passende .icc-Datei aus ~/.local/share/copyshop_pdf_suite/icc/ — fehlt sie, wird generisch konvertiert.":
-        "Named profiles use the matching .icc file from ~/.local/share/copyshop_pdf_suite/icc/ — if it is missing, a generic conversion is used.",
+    "Benannte Profile nutzen die passende .icc-Datei aus ~/.local/share/folio/icc/ — fehlt sie, wird generisch konvertiert.":
+        "Named profiles use the matching .icc file from ~/.local/share/folio/icc/ — if it is missing, a generic conversion is used.",
     "Rand oben": "Top margin",
     "unten": "bottom",
     "Rand links": "Left margin",
@@ -1002,8 +1002,8 @@ _EN: dict[str, str] = {
         'The output profile records which printing condition the file was separated for. It is embedded as an output intent — the print shop reads it to tell whether the file suits their press.',
     'Ausgabeprofil:':
         'Output profile:',
-    'Benannte Profile nutzen die passende .icc-Datei aus ~/.local/share/copyshop_pdf_suite/icc/ — fehlt sie, wird ein generisches CMYK-Profil eingebettet und im Bericht vermerkt.':
-        'Named profiles use the matching .icc file from ~/.local/share/copyshop_pdf_suite/icc/ — without it a generic CMYK profile is embedded and the report says so.',
+    'Benannte Profile nutzen die passende .icc-Datei aus ~/.local/share/folio/icc/ — fehlt sie, wird ein generisches CMYK-Profil eingebettet und im Bericht vermerkt.':
+        'Named profiles use the matching .icc file from ~/.local/share/folio/icc/ — without it a generic CMYK profile is embedded and the report says so.',
     'Die Ausgabe traegt keine PDF/X-Kennung.':
         'The output carries no PDF/X identifier.',
     'Die Ausgabe hat keinen Output-Intent.':
@@ -1443,8 +1443,8 @@ _EN: dict[str, str] = {
     "OCR abgeschlossen — Text gespeichert ({p0})": "OCR complete — text saved ({p0})",
     "Seite {p0}: max={p1}, farbig={p2}%": "Page {p0}: max={p1}, color={p2}%",
     "Seite {p0}: {p1:.0f}x{p2:.0f}pt != {p3:.0f}x{p4:.0f}pt": "Page {p0}: {p1:.0f}x{p2:.0f}pt != {p3:.0f}x{p4:.0f}pt",
-    "⚠  Profil '{p0}' nicht installiert — generische CMYK-Konvertierung verwendet.\n   .icc-Datei nach ~/.local/share/copyshop_pdf_suite/icc/ legen.":
-        "⚠  Profile '{p0}' not installed — using generic CMYK conversion.\n   Place the .icc file in ~/.local/share/copyshop_pdf_suite/icc/.",
+    "⚠  Profil '{p0}' nicht installiert — generische CMYK-Konvertierung verwendet.\n   .icc-Datei nach ~/.local/share/folio/icc/ legen.":
+        "⚠  Profile '{p0}' not installed — using generic CMYK conversion.\n   Place the .icc file in ~/.local/share/folio/icc/.",
 
     # ── Settings dialog ───────────────────────────────────────────────────────
     "Leistung": "Performance",
@@ -1726,8 +1726,8 @@ _EN: dict[str, str] = {
     "uebersprungen": "skipped",
 
     # ── About dialog ──────────────────────────────────────────────────────────
-    "Professionelles PDF-Werkzeug für Copyshops und Druckvorstufe.":
-        "Professional PDF tool for copy shops and print pre-press.",
+    "Professionelles PDF-Werkzeug für Druckereien und Druckvorstufe.":
+        "Professional PDF tool for print shops and print pre-press.",
     "Entwickelt mit Python · PyQt6 · pypdfium2 · pikepdf · pypdf":
         "Built with Python · PyQt6 · pypdfium2 · pikepdf · pypdf",
     "open source": "open source",

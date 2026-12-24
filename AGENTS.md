@@ -1,6 +1,6 @@
-# AGENTS.md — CopyShop PDF Suite
+# AGENTS.md — Folio
 
-A desktop PDF viewer, page manager and prepress toolkit for copy shops.
+A desktop PDF viewer, page manager and prepress toolkit for print shops.
 Python 3.9+ (PyQt6), shells out to Ghostscript, poppler, tesseract,
 LibreOffice and CUPS. German is the source language; English is a translation
 layer. License is GPL-3.0-only (PyQt6 requires it) — do not weaken it.
@@ -508,7 +508,7 @@ some PASS lines and before its summary. Rules:
   it separately from assertion failures and rerun that module to see whether
   it repeats. PASS lines before a crash do not make the run green. Investigate
   a repeatable crash or FAIL rather than attributing it to the old heap fault.
-- `tests/support.py` sets `COPYSHOP_LOG_DIR` to a temp dir before importing
+- `tests/support.py` sets `FOLIO_LOG_DIR` to a temp dir before importing
   the app. Do not point test logs at the user's real log.
 
 ## Project layout

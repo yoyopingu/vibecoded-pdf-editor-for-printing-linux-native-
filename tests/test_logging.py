@@ -20,7 +20,7 @@ def _run(body, log_dir, expect_crash=False):
     text. A child, because faulthandler and the exception hooks are process
     state — installing them in the test process would outlive the test."""
     env = dict(os.environ,
-               COPYSHOP_LOG_DIR=log_dir,
+               FOLIO_LOG_DIR=log_dir,
                PYTHONPATH=REPO,
                QT_QPA_PLATFORM="offscreen")
     src = "import os\nimport tools.app\n" + body
@@ -31,7 +31,7 @@ def _run(body, log_dir, expect_crash=False):
         assert p.returncode != 0, "the child was supposed to die, and did not"
     else:
         assert p.returncode == 0, f"child failed: {p.stderr[-2000:]}"
-    path = os.path.join(log_dir, "copyshop.log")
+    path = os.path.join(log_dir, "folio.log")
     return open(path, encoding="utf-8").read() if os.path.exists(path) else ""
 
 
@@ -49,7 +49,7 @@ def test_a_native_crash_leaves_a_traceback_behind():
     """
     d = tempfile.mkdtemp(dir=_TMP)
     _run("import ctypes; ctypes.string_at(0)", d, expect_crash=True)
-    crash = os.path.join(d, "copyshop-crash.log")
+    crash = os.path.join(d, "folio-crash.log")
     assert os.path.exists(crash), "a segfault left no crash file at all"
     txt = open(crash, encoding="utf-8").read()
     assert "Fatal Python error" in txt, f"no native traceback recorded: {txt!r}"
@@ -145,11 +145,11 @@ def test_the_test_suite_does_not_write_to_the_real_log():
     imports it. Pointed at the installed location, a day of test runs buried
     the user's actual tracebacks under a megabyte of /tmp fixture paths."""
     from tools.logging_setup import log_dir
-    assert os.environ.get("COPYSHOP_LOG_DIR"), \
+    assert os.environ.get("FOLIO_LOG_DIR"), \
         "tests/support.py no longer redirects the log"
     real = os.path.join(
         os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")),
-        "copyshop_pdf_suite")
+        "folio")
     assert os.path.abspath(log_dir()) != os.path.abspath(real), \
         "the suite is logging into the installed app's own log directory"
 

@@ -41,7 +41,7 @@ print("@@" + json.dumps(shown))
 
 def _dialogs(body, log_dir, expect_crash=False):
     """Run `body` under the harness; return the list of dialogs it raised."""
-    env = dict(os.environ, COPYSHOP_LOG_DIR=log_dir, PYTHONPATH=REPO,
+    env = dict(os.environ, FOLIO_LOG_DIR=log_dir, PYTHONPATH=REPO,
                QT_QPA_PLATFORM="offscreen")
     p = subprocess.run([sys.executable, "-c", _HARNESS.format(body=body)],
                        env=env, capture_output=True, text=True,
@@ -57,7 +57,7 @@ def _dialogs(body, log_dir, expect_crash=False):
 
 def _crash(log_dir):
     """Segfault a child, leaving a native crash for the next start to find."""
-    env = dict(os.environ, COPYSHOP_LOG_DIR=log_dir, PYTHONPATH=REPO,
+    env = dict(os.environ, FOLIO_LOG_DIR=log_dir, PYTHONPATH=REPO,
                QT_QPA_PLATFORM="offscreen")
     p = subprocess.run(
         [sys.executable, "-c", "import tools.app, ctypes; ctypes.string_at(0)"],
@@ -127,7 +127,7 @@ def test_the_same_fault_repeating_shows_one_dialog():
         "for _ in range(6):\n"
         "    again(); app.processEvents()\n", d)
     assert len(shown) == 1, f"{len(shown)} dialogs for one repeating fault"
-    log = open(os.path.join(d, "copyshop.log"), encoding="utf-8").read()
+    log = open(os.path.join(d, "folio.log"), encoding="utf-8").read()
     assert log.count("same every time") >= 6, \
         "suppressing the dialog also suppressed the log entries"
 
@@ -254,7 +254,7 @@ def test_a_failing_reporter_cannot_swallow_the_log_entry():
     working. A reporter that raises — no display, Qt torn down mid-quit —
     must not take the record down with it."""
     d = tempfile.mkdtemp(dir=_TMP)
-    env = dict(os.environ, COPYSHOP_LOG_DIR=d, PYTHONPATH=REPO,
+    env = dict(os.environ, FOLIO_LOG_DIR=d, PYTHONPATH=REPO,
                QT_QPA_PLATFORM="offscreen")
     p = subprocess.run([sys.executable, "-c",
         "import sys\n"
@@ -265,5 +265,5 @@ def test_a_failing_reporter_cannot_swallow_the_log_entry():
         "except ValueError: sys.excepthook(*sys.exc_info())\n"],
         env=env, capture_output=True, text=True, errors="replace", timeout=180)
     assert p.returncode == 0, f"a broken reporter took the app down: {p.stderr[-800:]}"
-    log = open(os.path.join(d, "copyshop.log"), encoding="utf-8").read()
+    log = open(os.path.join(d, "folio.log"), encoding="utf-8").read()
     assert "MUST-STILL-BE-LOGGED" in log, "the log entry was lost"

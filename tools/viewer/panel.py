@@ -597,7 +597,7 @@ class PageViewerPanel(QWidget):
         """Convert one input with the shared input converter."""
         import tempfile
         from tools.multi_open import convert_to_pdf
-        tmp_dir = tempfile.mkdtemp(prefix="copyshop_")
+        tmp_dir = tempfile.mkdtemp(prefix="folio_")
         try:
             converted = convert_to_pdf(path, tmp_dir)
         except Exception as e:
@@ -679,7 +679,7 @@ class PageViewerPanel(QWidget):
             return
         try:
             from PyQt6.QtCore import QSettings
-            QSettings("CopyShop", "PDFSuite").setValue("general/last_file", path)
+            QSettings("Folio", "Folio").setValue("general/last_file", path)
         except Exception:
             logging.debug("could not record the last opened file", exc_info=True)
 
@@ -828,7 +828,7 @@ class PageViewerPanel(QWidget):
         # One conversion directory per tab. A single panel-wide one was wiped by
         # whichever merge tab was cancelled first, taking the output another tab
         # was still using with it.
-        widget.tmp_dir = tempfile.mkdtemp(prefix="copyshop_")
+        widget.tmp_dir = tempfile.mkdtemp(prefix="folio_")
         idx = self.tabs.addTab(widget, tr("  📂  Dateien oeffnen  "), index=index)
         self.tabs.setCurrentIndex(idx)
         self._manage_btn.setEnabled(False)

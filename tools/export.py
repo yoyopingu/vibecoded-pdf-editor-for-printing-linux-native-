@@ -338,7 +338,7 @@ def _publish(staged, destinations, report):
             if os.path.lexists(destination):
                 if backup_dir is None:
                     backup_dir = tempfile.mkdtemp(
-                        prefix='.copyshop-export-backup-',
+                        prefix='.folio-export-backup-',
                         dir=os.path.dirname(os.path.abspath(destination)))
                 backup = os.path.join(backup_dir, f'{i:05d}-{os.path.basename(destination)}')
                 try:
@@ -384,7 +384,7 @@ def export_pdf_parts(parts, destinations, protected_sources, report):
     protected = {os.path.realpath(path) for path in protected_sources}
     if any(os.path.realpath(path) in protected for path in destinations):
         raise ValueError(tr('Wählen Sie für den Export einen anderen Dateinamen.'))
-    with tempfile.TemporaryDirectory(prefix='.copyshop-export-',
+    with tempfile.TemporaryDirectory(prefix='.folio-export-',
                                      dir=os.path.dirname(os.path.abspath(destinations[0]))) as stage:
         staged = []
         for index, part in enumerate(parts):
@@ -421,7 +421,7 @@ def export_document(sources, path, fmt, report, dpi=300, *, quality=95, compress
     inputs = {os.path.realpath(source) for source, _, _ in sources}
     if any(os.path.realpath(destination) in inputs for destination in destinations):
         raise ValueError(tr('Wählen Sie für den Export einen anderen Dateinamen.'))
-    with tempfile.TemporaryDirectory(prefix='.copyshop-export-', dir=os.path.dirname(os.path.abspath(path))) as stage:
+    with tempfile.TemporaryDirectory(prefix='.folio-export-', dir=os.path.dirname(os.path.abspath(path))) as stage:
         src = os.path.join(stage, 'document.pdf')
         report.check()
         _snapshot(sources, src, report, crop_to_visible=fmt.key != 'pdf')

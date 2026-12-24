@@ -226,7 +226,7 @@ def _build_impose(src, out, sheets, sheet_w, sheet_h, fit, report, summary, *,
 
     # A failed save or cancellation must leave an existing destination intact.
     # Keep staging on the destination filesystem for the final atomic rename.
-    with tempfile.TemporaryDirectory(prefix=".copyshop-booklet-",
+    with tempfile.TemporaryDirectory(prefix=".folio-booklet-",
                                      dir=os.path.dirname(os.path.abspath(out))) as stage:
         candidate = os.path.join(stage, "result.pdf")
         _, message = _build_impose_staged(

@@ -318,7 +318,7 @@ def _fill_form(src, out, data, flatten, report):
             field.indirect_reference.get_object()[NameObject("/V")] = TextStringObject(data[name])
     # Verify a staged result before replacing the destination. Flattening
     # can fail after writing its PDF, and must not destroy an existing file.
-    with tempfile.TemporaryDirectory(prefix=".copyshop-form-",
+    with tempfile.TemporaryDirectory(prefix=".folio-form-",
                                      dir=os.path.dirname(os.path.abspath(out))) as stage:
         filled = os.path.join(stage, "filled.pdf")
         candidate = os.path.join(stage, "result.pdf")

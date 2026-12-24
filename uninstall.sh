@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ================================================================
-#  CopyShop PDF Suite v3 — Deinstallation
+#  Folio v3 — Deinstallation
 #  Entfernt alle vom Installer (install.sh) angelegten Dateien.
 #
 #  System-Pakete (ghostscript, cups, tesseract, poppler, python)
@@ -22,25 +22,25 @@ info() { echo -e "${BLUE}  →  ${NC}$1"; }
 warn() { echo -e "${YELLOW}  !  ${NC}$1"; }
 
 # ── Pfade (müssen mit install.sh übereinstimmen) ─────────────────
-INSTALL_DIR="$HOME/.local/share/copyshop_pdf_suite"
+INSTALL_DIR="$HOME/.local/share/folio"
 BIN_DIR="$HOME/.local/bin"
-LAUNCHER="$BIN_DIR/copyshop-pdf"
+LAUNCHER="$BIN_DIR/folio"
 DESKTOP_DIR="$HOME/.local/share/applications"
-DESKTOP_FILE="$DESKTOP_DIR/copyshop-pdf-suite.desktop"
-CONFIG_DIR="$HOME/.config/CopyShop"
-LEGACY_LOG="$HOME/copyshop_crash.log"   # alter Log-Ort (vor der Umstellung)
+DESKTOP_FILE="$DESKTOP_DIR/folio.desktop"
+CONFIG_DIR="$HOME/.config/Folio"
+LEGACY_LOG="$HOME/folio_crash.log"   # alter Log-Ort (vor der Umstellung)
 
 DESKTOP_ICONS=(
-    "$HOME/Desktop/copyshop-pdf-suite.desktop"
-    "$HOME/Schreibtisch/copyshop-pdf-suite.desktop"
+    "$HOME/Desktop/folio.desktop"
+    "$HOME/Schreibtisch/folio.desktop"
 )
 RC_FILES=("$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile")
-PATH_MARKER="# CopyShop: add ~/.local/bin to PATH"
+PATH_MARKER="# Folio: add ~/.local/bin to PATH"
 
 # ── Banner ───────────────────────────────────────────────────────
 echo ""
 echo -e "${BOLD}╔══════════════════════════════════════════════════╗${NC}"
-echo -e "${BOLD}║     CopyShop PDF Suite v3  —  Deinstallation     ║${NC}"
+echo -e "${BOLD}║     Folio v3  —  Deinstallation     ║${NC}"
 echo -e "${BOLD}╚══════════════════════════════════════════════════╝${NC}"
 echo ""
 
@@ -63,7 +63,7 @@ done
 
 if [ "$found_any" -eq 0 ]; then
     echo ""
-    ok "Nichts gefunden — CopyShop scheint bereits deinstalliert zu sein."
+    ok "Nichts gefunden — Folio scheint bereits deinstalliert zu sein."
     exit 0
 fi
 
@@ -82,7 +82,7 @@ fi
 echo ""
 
 # ── Laufende Instanz beenden ─────────────────────────────────────
-if pkill -f "copyshop_pdf_suite/main.py" 2>/dev/null; then
+if pkill -f "folio/main.py" 2>/dev/null; then
     info "Laufende Instanz beendet."
     sleep 1
 fi
@@ -129,6 +129,6 @@ echo -e "${BOLD}╔════════════════════�
 echo -e "${BOLD}║  ${GREEN}Deinstallation abgeschlossen.${NC}${BOLD}                   ║${NC}"
 echo -e "${BOLD}╚══════════════════════════════════════════════════╝${NC}"
 echo ""
-echo -e "  Falls ${BOLD}~/.local/bin${NC} nur wegen CopyShop im PATH war, wirkt die"
+echo -e "  Falls ${BOLD}~/.local/bin${NC} nur wegen Folio im PATH war, wirkt die"
 echo -e "  Änderung nach einem Terminal-Neustart."
 echo ""

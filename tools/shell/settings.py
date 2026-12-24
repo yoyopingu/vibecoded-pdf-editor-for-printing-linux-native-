@@ -73,7 +73,7 @@ class AppSettings:
         return cls._inst
 
     def __init__(self):
-        self._qs = QSettings("CopyShop", "PDFSuite")
+        self._qs = QSettings("Folio", "Folio")
 
     # Appearance
     def theme(self) -> str:

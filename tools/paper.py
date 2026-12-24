@@ -32,7 +32,7 @@ MM_TO_PT = 72.0 / 25.4
 # low-level list depend on the window layer, and the graph says what that is:
 # tools.shell.settings -> panels._prepress -> panels._shared -> tools.paper,
 # a cycle. tools/printing/prefs.py keeps its own keys for the same reason.
-_ORG, _APP = "CopyShop", "PDFSuite"
+_ORG, _APP = "Folio", "Folio"
 
 # Ordered as an operator thinks of them: the ISO series first, then the
 # oversized stock that gets trimmed back, then the American sizes.

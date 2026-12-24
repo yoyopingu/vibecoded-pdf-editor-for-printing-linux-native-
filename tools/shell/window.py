@@ -380,7 +380,7 @@ class MainWindow(QMainWindow):
             self,
             tr("Über Folio"),
             "<b>Folio</b><br><br>"
-            + tr("Professionelles PDF-Werkzeug für Copyshops und Druckvorstufe.") + "<br><br>"
+            + tr("Professionelles PDF-Werkzeug für Druckereien und Druckvorstufe.") + "<br><br>"
             + tr("Entwickelt mit Python · PyQt6 · pypdfium2 · pikepdf · pypdf") + "<br><br>"
             "<i>" + tr("open source") + "</i>"
         )

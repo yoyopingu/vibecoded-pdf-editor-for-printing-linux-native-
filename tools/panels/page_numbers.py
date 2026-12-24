@@ -158,7 +158,7 @@ def _number_pages(src, out, settings, report):
 
     report.check()
     # A failed or cancelled write must not truncate an existing destination.
-    with tempfile.TemporaryDirectory(prefix=".copyshop-numbers-",
+    with tempfile.TemporaryDirectory(prefix=".folio-numbers-",
                                      dir=os.path.dirname(os.path.abspath(out))) as stage:
         candidate = os.path.join(stage, "result.pdf")
         with open(candidate, "wb") as f:

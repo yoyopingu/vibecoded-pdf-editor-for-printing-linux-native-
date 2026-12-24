@@ -67,7 +67,7 @@ _UNLOCKED_RETAINED: set = set()
 
 def unlocked_dir():
     """Where decrypted copies live."""
-    return os.path.join(tempfile.gettempdir(), "copyshop_unlocked")
+    return os.path.join(tempfile.gettempdir(), "folio_unlocked")
 
 
 def unlock_to_temp(path, password):

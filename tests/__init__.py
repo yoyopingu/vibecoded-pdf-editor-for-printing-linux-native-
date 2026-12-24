@@ -15,6 +15,6 @@ The regression suite, grouped by subject.
     test_render           caches, the document cache, and background jobs
     test_app              the window, single instance, theming
 
-Every test body here is the one it had in tests/test_copyshop.py, which was one
+Every test body here is the one it had in tests/test_folio.py, which was one
 file of 3,296 lines; only where they live changed.
 """

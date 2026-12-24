@@ -16,8 +16,8 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 # logging. Left unset, every test run appended its fixture chatter to the log
 # the user's real installation writes to — a day of runs buried the actual
 # tracebacks under a megabyte of /tmp paths.
-os.environ.setdefault("COPYSHOP_LOG_DIR",
-                      os.path.join(tempfile.gettempdir(), "copyshop_test_logs"))
+os.environ.setdefault("FOLIO_LOG_DIR",
+                      os.path.join(tempfile.gettempdir(), "folio_test_logs"))
 # The settings store, for the same reason as the log dir above — and forced,
 # not defaulted, so a real XDG_CONFIG_HOME in the environment cannot leak the
 # user's store back into the run. The print dialog remembers its last printer
@@ -26,7 +26,7 @@ os.environ.setdefault("COPYSHOP_LOG_DIR",
 # tab, which is how one module's print broke another's booklet test. A
 # per-process config dir keeps every module hermetic and the real store
 # untouched. Set before any QSettings exists: i18n reads the locale at import.
-os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="copyshop_test_config_")
+os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="folio_test_config_")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PyQt6.QtCore import QCoreApplication, QEvent
@@ -58,7 +58,7 @@ import tools.app as MAIN                                            # noqa: F401
 MM = 2.8346456693
 
 
-_TMP = tempfile.mkdtemp(prefix="copyshop_tests_")
+_TMP = tempfile.mkdtemp(prefix="folio_tests_")
 
 
 def _make_fixtures():
