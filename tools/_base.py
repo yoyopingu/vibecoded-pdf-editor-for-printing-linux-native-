@@ -763,10 +763,11 @@ class BasePanel(QWidget):
         button appears beside it, and both are restored afterwards. Call this
         from _run_action and ``return None``.
         """
-        job = getattr(self, "_async_job", None)
-        if job is not None and not job.is_finished:
+        if getattr(self, "_async_running", False):
             raise RuntimeError(tr("Vorgang läuft bereits — bitte warten."))
 
+        token = object()
+        self._async_token = token
         self._async_running = True
         prev_label = None
         if hasattr(self, "run_btn"):
@@ -779,7 +780,16 @@ class BasePanel(QWidget):
             self.stop_btn.setVisible(True)
         self._busy_changed(True)
 
+        restored = False
+        job = None
+
         def _restore():
+            nonlocal restored
+            # done/error and finished are separate queued signals. A done
+            # callback may start a new job before the old finished arrives.
+            if restored or self._async_token is not token:
+                return
+            restored = True
             self._async_running = False
             self._busy_changed(False)
             if hasattr(self, "run_btn"):
@@ -792,18 +802,22 @@ class BasePanel(QWidget):
             # deliberately emits no error — stopping is not a failure — so the
             # only place that reliably runs after a stop is `finished`. Without
             # this the log ended on "Wird abgebrochen …" and never said it had.
-            job = getattr(self, "_async_job", None)
             if job is not None and job.cancelled:
                 self.log.log(tr("Abgebrochen — es wurde nichts geschrieben."))
 
         def _progress(msg):
-            (on_progress or self.log.log)(msg)
+            if self._async_token is token and not restored:
+                (on_progress or self.log.log)(msg)
 
         def _done(result):
+            if self._async_token is not token or restored:
+                return
             _restore()
             on_done(result)
 
         def _error(exc):
+            if self._async_token is not token or restored:
+                return
             _restore()
             if on_error:
                 on_error(exc)
@@ -816,11 +830,16 @@ class BasePanel(QWidget):
         # has returned. _restore is also hung off `finished`, so a cancelled job
         # still gives the button back.
         from tools.jobs import Progress, submit
-        self._async_job = submit(
-            lambda job: work_fn(Progress(job)),
-            owner=self, name=type(self).__name__,
-            on_progress=_progress, on_done=_done, on_error=_error,
-            on_finished=_restore)
+        try:
+            job = submit(
+                lambda job: work_fn(Progress(job)),
+                owner=self, name=type(self).__name__,
+                on_progress=_progress, on_done=_done, on_error=_error,
+                on_finished=_restore)
+        except Exception:
+            _restore()
+            raise
+        self._async_job = job
 
     def _busy_changed(self, busy):
         """A job started or ended, for controls that must not change meanwhile."""

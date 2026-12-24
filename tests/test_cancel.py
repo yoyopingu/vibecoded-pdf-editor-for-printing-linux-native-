@@ -217,3 +217,75 @@ def test_stopping_when_nothing_runs_is_harmless():
     finally:
         panel.deleteLater(); _app.processEvents()
     return "returns False, does nothing"
+
+
+def test_finished_signal_from_previous_job_does_not_restore_new_job():
+    import threading
+    from tools._base import BasePanel
+
+    class Panel(BasePanel):
+        def build_ui(self, layout):
+            pass
+
+    panel = Panel()
+    release = threading.Event()
+    started = threading.Event()
+    completed = []
+
+    def second(report):
+        started.set()
+        release.wait(5)
+        report.check()
+        return "second"
+
+    def first_done(result):
+        assert result == "first"
+        panel.run_async(second, on_done=completed.append, busy_label="second")
+
+    try:
+        panel.run_async(lambda _report: "first", on_done=first_done, busy_label="first")
+        for _ in range(500):
+            _spin(2)
+            if started.is_set():
+                break
+        assert started.is_set(), "the follow-up job did not start"
+        # Drain the first job's finished signal while the second is blocked.
+        _spin(50)
+        assert panel._async_running and not panel.run_btn.isEnabled()
+        assert panel.stop_btn.isVisibleTo(panel)
+        assert panel.run_btn.text() == "second"
+        assert panel.stop_running(), "the new job lost its Stop control"
+        release.set()
+        for _ in range(500):
+            _spin(2)
+            if not panel._async_running:
+                break
+        assert not panel._async_running and panel.run_btn.isEnabled()
+        assert not completed, "a cancelled follow-up delivered its result"
+    finally:
+        release.set()
+        panel.deleteLater(); _app.processEvents()
+
+
+def test_failed_job_submission_restores_panel_controls():
+    from unittest.mock import patch
+    from tools._base import BasePanel
+
+    class Panel(BasePanel):
+        def build_ui(self, layout):
+            pass
+
+    panel = Panel()
+    try:
+        with patch("tools.jobs.submit", side_effect=RuntimeError("pool unavailable")):
+            try:
+                panel.run_async(lambda _report: None, on_done=lambda _result: None,
+                                busy_label="working")
+            except RuntimeError as exc:
+                assert "pool unavailable" in str(exc)
+            else:
+                raise AssertionError("submission failure was hidden")
+        assert not panel._async_running and panel.run_btn.isEnabled()
+        assert not panel.stop_btn.isVisibleTo(panel)
+    finally:
+        panel.deleteLater(); _app.processEvents()
