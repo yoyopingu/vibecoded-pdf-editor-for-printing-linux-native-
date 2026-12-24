@@ -49,6 +49,8 @@ _EN: dict[str, str] = {
     "Formularfeld „{p0}“ kommt in mehreren Dateien vor. Bitte vor dem Zusammenführen umbenennen oder reduzieren.": "Form field ‘{p0}’ occurs in multiple files. Rename or flatten it before merging.",
     "Die Formularstruktur konnte nicht sicher gelesen werden.": "The form structure could not be read safely.",
     "Datei: {p0}\nPlugins werden beim Start geladen.": "File: {p0}\nPlugins are loaded on startup.",
+    "Zu jeder Schnittbox muss eine BleedBox angegeben werden.": "Each trim box must have a bleed box.",
+    "Für Passkreuze rund um die BleedBox mindestens 1,2 mm Platz lassen.": "Leave at least 1.2 mm around the bleed box for registration crosses.",
     "Text auf Seite {p0} konnte nicht geprüft werden: {p1}": "Could not check text on page {p0}: {p1}",
     "OCR für Seite {p0} hat nicht genau eine Seite erzeugt.": "OCR for page {p0} did not produce exactly one page.",
     "Die Exportziele sind unvollständig oder mehrfach angegeben.": "Export destinations are incomplete or duplicated.",

@@ -485,6 +485,32 @@ def test_crop_mark_geometry():
     assert d_corner < d_each, "centre marks must be closer to corners than to each other"
 
 
+def test_crop_marks_accept_iterators_and_reject_missing_bleed_rectangles():
+    rects = [(0, 0, 100, 100), (120, 0, 220, 100)]
+    assert _crop_mark_segments(iter(rects)) == _crop_mark_segments(rects)
+    try:
+        _crop_mark_segments(rects, bleed_rects=[rects[0]])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('missing bleed rectangle silently dropped marks')
+
+
+def test_registration_marks_refuse_stock_that_only_fits_corner_ticks():
+    from tools.panels._cropmarks import _trim_mark_segments
+
+    piece = (0, 0, 100, 100)
+    stock = (-2, -2, 102, 102)
+    try:
+        _trim_mark_segments(piece, piece, stock, 'registration')
+    except ValueError as exc:
+        assert 'Passkreuze' in str(exc)
+    else:
+        raise AssertionError('missing registration crosses were accepted')
+    # Imposition may omit tight piece marks to keep neighbouring artwork clear.
+    assert len(_trim_mark_segments(piece, piece, stock, 'registration', strict=False)) == 8
+
+
 def _qpix_to_pil(pm):
     from PyQt6.QtGui import QImage
     img = pm.toImage().convertToFormat(QImage.Format.Format_RGB32)

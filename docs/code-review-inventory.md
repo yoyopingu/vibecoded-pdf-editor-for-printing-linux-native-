@@ -68,7 +68,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/panels/__init__.py`
 - [ ] `tools/panels/_colour.py`
 - [ ] `tools/panels/_crop_controls.py`
-- [ ] `tools/panels/_cropmarks.py`
+- [x] `tools/panels/_cropmarks.py` — 2026-12-24; see placeholder and crop-mark pass in progress record.
 - [ ] `tools/panels/_icc.py`
 - [ ] `tools/panels/_images.py`
 - [ ] `tools/panels/_imposition.py`
@@ -107,7 +107,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/render/document_cache.py`
 - [ ] `tools/render/form_appearances.py`
 - [ ] `tools/render/images.py`
-- [ ] `tools/render/placeholder.py`
+- [x] `tools/render/placeholder.py` — 2026-12-24; see placeholder and crop-mark pass in progress record.
 - [ ] `tools/render/queue.py`
 - [ ] `tools/render/raster.py`
 - [ ] `tools/render/region.py`

@@ -9,7 +9,7 @@ import pikepdf
 from tools.i18n import tr
 from tools.pagebox import _display_matrix, _mat_mul, _visible_size, transform_rect
 from tools.panels._cropmarks import (DEFAULT_TRIM_MARK_PATTERN, _crop_mark_segments,
-                                   _crop_mark_stream, _trim_mark_segments)
+                                   _crop_mark_stream, _mark_clear, _trim_mark_segments)
 from tools.panels._imposition import (_slot_placement, _flatten_annots,
                                       form_factory, full_scale_problem,
                                       require_source_page)
@@ -170,15 +170,8 @@ class NUpLayout:
             segments = _trim_mark_segments(piece.trim, piece.bleed, stock,
                                            self.mark_pattern, strict=False, obstacles=others)
             for segment in segments:
-                x0, y0, x1, y1 = segment
-                left, right = sorted((x0, x1))
-                bottom, top = sorted((y0, y1))
-                if left < .25 or bottom < .25 or right > width - .25 or top > height - .25:
-                    continue
-                if any(left < r + .25 and right > l - .25
-                       and bottom < t + .25 and top > b - .25 for l, b, r, t in others):
-                    continue
-                marks.append(segment)
+                if _mark_clear(segment, stock, others):
+                    marks.append(segment)
         return (*self.sheet_marks, *marks)
 
 

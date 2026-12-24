@@ -29,11 +29,17 @@ def _trim_mark_segments(trim, bleed, stock, pattern, *, strict=True, obstacles=(
         # Mid-edge targets let operators check front/back alignment against
         # transmitted light. Fit each cross in the same slug as the ticks.
         mx, my = (tx0 + tx1) / 2, (ty0 + ty1) / 2
-        for edge, limit, direction in ((bx0, sx0, -1), (bx1, sx1, 1)):
-            segments.extend(_registration_cross(edge, limit, direction, my))
-        for edge, limit, direction in ((by0, sy0, -1), (by1, sy1, 1)):
-            segments.extend((y0, x0, y1, x1) for x0, y0, x1, y1 in
-                            _registration_cross(edge, limit, direction, mx))
+        sides = ((bx0, sx0, -1, my, False), (bx1, sx1, 1, my, False),
+                 (by0, sy0, -1, mx, True), (by1, sy1, 1, mx, True))
+        for edge, limit, direction, axis, transpose in sides:
+            cross = _registration_cross(edge, limit, direction, axis)
+            if transpose:
+                cross = tuple((y0, x0, y1, x1) for x0, y0, x1, y1 in cross)
+            if cross and not all(_mark_clear(line, stock, obstacles) for line in cross):
+                cross = ()
+            if not cross and strict:
+                raise ValueError(tr("Für Passkreuze rund um die BleedBox mindestens 1,2 mm Platz lassen."))
+            segments.extend(cross)
     if pattern == "guides":
         # Reference the trim edge so the offset stays 1 mm even with bleed.
         # The guides are on the waste side and between the perpendicular cuts.
@@ -50,6 +56,18 @@ def _trim_mark_segments(trim, bleed, stock, pattern, *, strict=True, obstacles=(
             elif strict:
                 raise ValueError(tr("Für die Hilfslinien rund um die TrimBox mindestens 1,2 mm Platz lassen."))
     return segments
+
+
+def _mark_clear(segment, stock, obstacles):
+    """Keep the complete stroke inside stock and clear of other artwork."""
+    x0, y0, x1, y1 = segment
+    left, right = sorted((x0, x1))
+    bottom, top = sorted((y0, y1))
+    sx0, sy0, sx1, sy1 = stock
+    if left < sx0 + .25 or bottom < sy0 + .25 or right > sx1 - .25 or top > sy1 - .25:
+        return False
+    return not any(left < r + .25 and right > l - .25
+                   and bottom < t + .25 and top > b - .25 for l, b, r, t in obstacles)
 
 
 def _trim_outline(trim, stock, strict):
@@ -112,9 +130,14 @@ def _mark_span(edge, across, direction, axis, stock, obstacles, strict):
 
 def _crop_mark_segments(rects, length=7.0, gap=2.0, *, bleed_rects=None):
     """Fixed-length corner ticks and edge guides for legacy mark callers."""
+    # Iterators must not be consumed twice by zip, and an incomplete bleed
+    # list must not silently drop marks from the remaining pieces.
+    rects = tuple(rects)
+    bleeds = rects if bleed_rects is None else tuple(bleed_rects)
+    if len(rects) != len(bleeds):
+        raise ValueError(tr("Zu jeder Schnittbox muss eine BleedBox angegeben werden."))
     segs = []
-    for (x0, y0, x1, y1), (bl, bb, br, bt) in zip(
-            rects, rects if bleed_rects is None else bleed_rects):
+    for (x0, y0, x1, y1), (bl, bb, br, bt) in zip(rects, bleeds):
         # Corner marks (L-shaped: a horizontal + a vertical tick at each corner).
         for cx, cy, bx, by, dx, dy in ((x0, y0, bl, bb, -1, -1), (x1, y0, br, bb, 1, -1),
                                        (x0, y1, bl, bt, -1, 1), (x1, y1, br, bt, 1, 1)):

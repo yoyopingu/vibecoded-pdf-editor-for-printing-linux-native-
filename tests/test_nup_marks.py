@@ -308,3 +308,16 @@ def test_nup_shortens_corner_marks_before_the_next_piece():
                    for tick in gutter_ticks)
     finally:
         panel.close(); panel.deleteLater(); _app.processEvents()
+
+
+def test_registration_cross_is_omitted_as_a_whole_when_one_arm_is_obstructed():
+    piece = (10, 10, 110, 110)
+    stock = (0, 0, 200, 200)
+    # This neighbour intersects the vertical arm of the left cross but not
+    # its horizontal arm. A lone arm would no longer be a registration cross.
+    neighbour = (7, 61, 8, 62)
+    marks = _trim_mark_segments(piece, piece, stock, 'registration',
+                                strict=False, obstacles=(neighbour,))
+    assert len(marks) == 14
+    assert not any(min(x0, x1) < 7.5 < max(x0, x1) and y0 == y1 == 60
+                   for x0, y0, x1, y1 in marks)

@@ -79,6 +79,26 @@ isolated outer temp directory. This does not resolve the known full-app test
 hang or native heap fault; abnormal test termination can leave its private
 temporary directory behind.
 
+### Placeholder and crop-mark pass — 2026-12-24
+
+Systematically read `tools/render/placeholder.py`, traced displayed-page
+resolution into print and grayscale previews, and checked shared painter state,
+pending renders and reordered-source labels. The placeholder module is marked
+reviewed; its callers and render pipeline are not thereby considered complete.
+
+Read `tools/panels/_cropmarks.py` and traced its strict page marks, N-Up piece
+marks, stock edges and preview/export segment reuse. Legacy marks now handle a
+rectangle iterator correctly and reject mismatched rectangle lists instead of
+silently dropping marks. Strict registration marks report insufficient stock
+space instead of silently omitting crosses; non-strict N-Up piece marks retain
+their existing ability to omit marks in tight gutters. Crosses are now checked
+as pairs against stock and neighbouring artwork, so an obstructed cross is
+omitted as a whole; both N-Up and the helper share the stroke-clearance rule.
+`tools_crop`, `nup_marks`, `tools_nup`, `placeholders` and `hygiene` passed 88
+tests, and 13 targeted checks passed after consolidating the cross logic.
+The helper is marked reviewed; its upstream geometry, downstream production
+and physical cutting workflow have not been comprehensively verified.
+
 The recorded review work begins with `6e5f170` and continues through the
 entries below. Older commits may contain further reviews, but their scope has
 not been reconstructed here.
