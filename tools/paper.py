@@ -59,7 +59,7 @@ _BUILTIN = (
 )
 
 _CUSTOM_KEY = "paper/custom"     # "name:w_pt:h_pt" per entry
-_HIDDEN_KEY = "paper/hidden"     # names of built-ins the shop does not run
+_HIDDEN_KEY = "paper/hidden"     # names the shop does not offer
 
 
 def _settings():
@@ -122,19 +122,20 @@ def custom_sizes():
 
 
 def hidden_names():
-    """Built-ins the operator has switched off."""
+    """Sizes the operator has switched off."""
     return set(_read_list(_HIDDEN_KEY))
 
 
 def sizes():
     """Every size to offer, as {name: (w_pt, h_pt)}, in display order.
 
-    Hidden built-ins are left out; the shop's own sizes come after the ones
+    Hidden sizes are left out; the shop's own sizes come after the ones
     that ship. This is what every dropdown in the application is built from.
     """
     hidden = hidden_names()
     out = {name: (w, h) for name, w, h in _BUILTIN if name not in hidden}
-    out.update(custom_sizes())
+    out.update((name, size) for name, size in custom_sizes().items()
+               if name not in hidden)
     return out
 
 
@@ -201,7 +202,7 @@ def remove_custom(name):
 
 
 def set_hidden(name, hidden):
-    """Show or hide a built-in size."""
+    """Show or hide a size without changing how it resolves."""
     current = hidden_names()
     if hidden:
         current.add(name)

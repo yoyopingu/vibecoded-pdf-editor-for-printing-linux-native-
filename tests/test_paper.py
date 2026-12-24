@@ -85,6 +85,48 @@ def test_hiding_a_size_takes_it_off_the_lists_without_breaking_it():
     return "off the dropdowns, still understood"
 
 
+def test_hidden_custom_size_is_not_offered_but_still_resolves():
+    from tools.panels._shared import _paper_sizes_pt
+    _clean()
+    try:
+        paper.add_custom("Hausformat", 330, 480)
+        original = paper.size_pt("Hausformat")
+        paper.set_hidden("Hausformat", True)
+        assert "Hausformat" not in paper.sizes()
+        assert not any("Hausformat" in label for label in _paper_sizes_pt())
+        assert paper.all_sizes()["Hausformat"] == original
+        assert paper.size_pt("Hausformat") == original
+        paper.set_hidden("Hausformat", False)
+        assert paper.sizes()["Hausformat"] == original
+    finally:
+        _clean()
+
+
+def test_paper_list_rebuild_preserves_pending_visibility():
+    from PyQt6.QtCore import Qt
+    from tools.shell.settings import PrepressDialog
+    _clean()
+    dlg = PrepressDialog()
+    try:
+        def row(name):
+            return next(i for i in range(dlg._paper_list.count())
+                        if dlg._paper_list.item(i).data(Qt.ItemDataRole.UserRole) == name)
+
+        dlg._paper_list.item(row("A4")).setCheckState(Qt.CheckState.Unchecked)
+        dlg._paper_name.setText("Hausformat")
+        dlg._add_paper()
+        assert dlg._paper_list.item(row("A4")).checkState() == Qt.CheckState.Unchecked
+        dlg._paper_list.setCurrentRow(row("Hausformat"))
+        dlg._remove_paper()
+        assert dlg._paper_list.item(row("A4")).checkState() == Qt.CheckState.Unchecked
+        assert "A4" not in paper.hidden_names()
+        dlg._save_paper_visibility()
+        assert "A4" in paper.hidden_names()
+    finally:
+        dlg.close(); dlg.deleteLater(); _app.processEvents()
+        _clean()
+
+
 def test_the_shop_cannot_break_the_list_by_accident():
     """The two mistakes worth catching at the point of entry: a size with no
     name, and one that shadows a size that ships."""

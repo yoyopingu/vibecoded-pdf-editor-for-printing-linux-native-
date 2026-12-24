@@ -50,6 +50,18 @@ def _ram_percent_to_gb(percent: int) -> float:
     return _total_ram_kb() * percent / 100 / (1024 * 1024)
 
 
+def _bounded_setting(settings, key, default, minimum, maximum):
+    """Keep edited or damaged preferences within the range the UI accepts."""
+    raw = settings.value(key, default)
+    if isinstance(raw, bool) or not isinstance(raw, (str, int)):
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if minimum <= value <= maximum else default
+
+
 class AppSettings:
     """Singleton wrapper around QSettings — persists across restarts."""
     _inst = None
@@ -79,7 +91,7 @@ class AppSettings:
         self._qs.setValue("performance/prerender", bool(val))
 
     def ram_percent(self) -> int:
-        return int(self._qs.value("performance/ram_percent", 25))
+        return _bounded_setting(self._qs, "performance/ram_percent", 25, 5, 80)
 
     def set_ram_percent(self, val: int):
         self._qs.setValue("performance/ram_percent", int(val))
@@ -119,7 +131,7 @@ class AppSettings:
         or a hairline. The cost of the extra detail is size and time, both of
         which the operator can trade back here.
         """
-        return int(self._qs.value("prepress/pdfx_image_dpi", 600))
+        return _bounded_setting(self._qs, "prepress/pdfx_image_dpi", 600, 72, 2400)
 
     def set_pdfx_image_dpi(self, val: int):
         self._qs.setValue("prepress/pdfx_image_dpi", int(val))
@@ -434,23 +446,17 @@ class PrepressDialog(QDialog):
         recoverable, and a job or a queue that still names one must keep
         resolving even while it is off the dropdowns.
         """
-        import tools.paper as paper
         self._paper_list = QListWidget()
         self._paper_list.setMaximumHeight(190)
-        hidden = paper.hidden_names()
-        custom = paper.custom_sizes()
-        for name in paper.builtin_names() + sorted(custom):
-            item = QListWidgetItem(paper.label(name))
-            item.setData(Qt.ItemDataRole.UserRole, name)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Unchecked if name in hidden
-                               else Qt.CheckState.Checked)
-            if name in custom:
-                item.setToolTip(tr("Eigenes Format"))
-            self._paper_list.addItem(item)
+        self._reload_paper_list()
         return self._paper_list
 
     def _reload_paper_list(self):
+        # Visibility is saved only with the dialog, while add/remove happen
+        # immediately. Keep the pending check states across a list rebuild.
+        checks = {self._paper_list.item(i).data(Qt.ItemDataRole.UserRole):
+                  self._paper_list.item(i).checkState()
+                  for i in range(self._paper_list.count())}
         row = self._paper_list.currentRow()
         self._paper_list.clear()
         import tools.paper as paper
@@ -460,8 +466,8 @@ class PrepressDialog(QDialog):
             item = QListWidgetItem(paper.label(name))
             item.setData(Qt.ItemDataRole.UserRole, name)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Unchecked if name in hidden
-                               else Qt.CheckState.Checked)
+            item.setCheckState(checks.get(name, Qt.CheckState.Unchecked if name in hidden
+                                          else Qt.CheckState.Checked))
             if name in custom:
                 item.setToolTip(tr("Eigenes Format"))
             self._paper_list.addItem(item)

@@ -469,6 +469,29 @@ def test_forwarded_request_waits_for_all_newline_terminated_chunks():
         INSTANCE._IPC_KEY = original
 
 
+def test_invalid_numeric_settings_fall_back_to_safe_defaults():
+    from tools.shell.settings import AppSettings
+
+    class Settings:
+        value_to_return = None
+
+        def value(self, key, default):
+            return self.value_to_return
+
+    settings = AppSettings()
+    settings._qs = Settings()
+    for bad in (None, "broken", "9" * 100, -1, True, 1.5):
+        settings._qs.value_to_return = bad
+        assert settings.ram_percent() == 25
+        assert settings.pdfx_image_dpi() == 600
+    settings._qs.value_to_return = "72"
+    assert settings.ram_percent() == 72
+    assert settings.pdfx_image_dpi() == 72
+    settings._qs.value_to_return = "100"
+    assert settings.ram_percent() == 25
+    assert settings.pdfx_image_dpi() == 100
+
+
 def test_every_performance_setting_changes_something():
     """A control that does nothing is worse than no control.
 
