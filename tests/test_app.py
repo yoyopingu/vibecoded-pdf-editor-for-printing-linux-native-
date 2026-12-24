@@ -129,6 +129,49 @@ def _expect_line(proc, prefix, timeout=25.0):
     raise AssertionError(f"child never reported {prefix!r}")
 
 
+def test_forwarded_launch_does_not_sweep_live_instance_files():
+    import tempfile
+    from unittest.mock import MagicMock, patch
+    import tools._base as base
+    import tools.pdf_access as access
+
+    class StopAfterSweep(Exception):
+        pass
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        view_dir = os.path.join(root, "view")
+        unlock_dir = os.path.join(root, "unlocked")
+        os.mkdir(view_dir); os.mkdir(unlock_dir)
+        view = os.path.join(view_dir, "view_other_process.pdf")
+        unlocked = os.path.join(unlock_dir, "other_process.pdf")
+        for path in (view, unlocked):
+            with open(path, "wb") as stream:
+                stream.write(b"in use")
+
+        fake_app = MagicMock()
+        with patch.object(MAIN, "QApplication", return_value=fake_app), \
+             patch.object(MAIN, "install_qt_message_handler"), \
+             patch.object(MAIN.AppStyle, "create"), \
+             patch.object(MAIN, "install_number_field_behaviour"), \
+             patch.object(MAIN, "load_language", side_effect=StopAfterSweep), \
+             patch.object(base, "snapshot_dir", return_value=view_dir), \
+             patch.object(access, "unlocked_dir", return_value=unlock_dir), \
+             patch.object(MAIN.sys, "argv", ["copyshop"]):
+            with patch.object(MAIN, "_forward_to_running_instance", return_value=True):
+                MAIN.main()
+            assert os.path.isfile(view) and os.path.isfile(unlocked)
+
+            # A real startup still clears leftovers once forwarding fails.
+            with patch.object(MAIN, "_forward_to_running_instance", return_value=False):
+                try:
+                    MAIN.main()
+                except StopAfterSweep:
+                    pass
+                else:
+                    raise AssertionError("startup did not reach settings loading")
+            assert not os.path.exists(view) and not os.path.exists(unlocked)
+
+
 def test_single_instance_forwards_files():
     """A second launch must hand its files to the already-running window instead
     of opening another one. Driven as two real processes, which is the case that

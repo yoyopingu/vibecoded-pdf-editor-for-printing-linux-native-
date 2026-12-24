@@ -26,7 +26,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Colour scan and verification | NUL-separated PDF colour operands; incomplete scans treated as unknown; verification document cleanup on open failure. Conversion verification now rejects a changed displayed page size before resizing rasters for pixel comparison. Colour inspection reports view-snapshot preparation failures in the tool. | This checks displayed width and height, not every page-box coordinate or every verification algorithm. Colour classification and form/resource coverage are not fully audited. |
 | Prepress image resolution | Traced image-resolution reporting and PDF/X passthrough. Resolution scanning follows nested form XObjects and their placement matrices, treats page rotation as resolution-invariant, and includes sub-point placements. The PDF/X passthrough check scans every page and propagates parsing failures rather than accepting an incomplete scan. Preflight now reports a failed image scan and marks a report incomplete when bounded press checks cover only the first 200 pages. | Inline images, patterns and other less common content paths were not audited. Other press checks can still suppress malformed-resource errors; review their failure reporting separately. |
 | Grayscale cancellation | Cancellation now propagates through batch and individual retries, failed retry files are removed, and assembly checks cancellation before publishing the staged output. A cancelled scan clears its in-progress flag so the tool can scan again, and snapshot preparation failures are reported from the scan path. | This was a targeted cancellation/cleanup pass; the full grayscale conversion and verification lifecycle still needs review. See the PDFium/GC follow-up below. |
-| Shell and plugins | Single-instance message framing; read-only plugin discovery. | Most shell, settings, input handling, crash reporting and plugin behavior remain unchecked. |
+| Shell and plugins | Single-instance message framing; read-only plugin discovery. A forwarded launch now exits before sweeping shared view snapshots and decrypted PDFs belonging to the active instance. | Most shell, settings, input handling, crash reporting and plugin behavior remain unchecked. If forwarding fails while another process is alive, shared-directory orphan cleanup can still mistake that process's files for leftovers. |
 | Page selection | Bounds for large page-selection ranges in `tools/viewer/model.py`. | Most of the viewer, page manager, text editor, tab and drag/drop code remains to be swept. |
 | Page-manager opening and extraction | Traced model mutations, manager history and the two selected-page-to-tab paths; consolidated opening so a move removes pages only after the destination opens. Selected-page extraction now uses the staged tab writer and refuses to replace a source used by the current view. | This was a targeted pass, not a complete undo, save, clipboard or cross-tab audit. See follow-up findings below. |
 | Page-manager numbered split | Consolidated split-each and split-every-N into one tab-owned background job. Captures selected page sources and turns, confirms replacement, protects the current model's sources, rejects missing pages, stages every output and uses export's rollback/recovery publication. | Protection is limited to the current model's sources, not every open tab; source files can still change after the job captures their paths. |
@@ -137,6 +137,10 @@ regressions added during that run. The app module did not finish within a
 both passed when rerun outside it. One manager render-timing assertion failed
 under parallel test load and passed in the separate full manager run.
 
+The forwarded-launch cleanup ordering change passed its focused regression,
+the actual single-instance forwarding and three-exit shutdown tests outside
+the socket-restricted sandbox, and `tests/run.py hygiene` (5 tests).
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
@@ -151,9 +155,9 @@ under parallel test load and passed in the separate full manager run.
   nested call can currently re-enable GC while an outer one still needs it off.
 - Grayscale preview raster tasks use snapshots outside `BasePanel.run_async`;
   their lifetime was not covered by the new job leases. Startup orphan cleanup
-  also scans a shared temporary directory before forwarding to an existing app,
-  so audit whether another live process's snapshots or decrypted files can be
-  removed. Ordinary source files can still change after a job starts.
+  now follows the forwarding check, but if forwarding fails while another
+  process is alive, shared directories still lack cross-process ownership.
+  Ordinary source files can still change after a job starts.
 
 ## Suggested next sections
 

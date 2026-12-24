@@ -56,15 +56,23 @@ def main():
     # Click a number field and its value is selected, ready to be typed over.
     install_number_field_behaviour(app)
 
+    # Forward before sweeping shared temporary directories: their files may
+    # belong to the live instance that is about to receive this request.
+    _cli_files = [a for a in sys.argv[1:] if os.path.isfile(a)]
+    try:
+        if _forward_to_running_instance(_cli_files):
+            return
+    except Exception:
+        pass   # no running instance reachable — carry on and open normally
+
     # Stop the render worker before anything gets torn down, so a task can't
     # finish and emit into receivers we are about to delete below.
     app.aboutToQuit.connect(shutdown_render_queue)
 
     # The flattened copies the tools read from are whole documents in the temp
     # directory. Take ours with us on the way out, and clear what a run that
-    # crashed — or any version from before this existed — left behind. Both
-    # are safe: a snapshot is a cache, and ensure_view_snapshot writes another
-    # if the one it wanted has gone.
+    # crashed — or any version from before this existed — left behind. A
+    # forwarded launch returned above, before it could touch the live cache.
     from tools._base import discard_all_snapshots, sweep_orphan_snapshots
     sweep_orphan_snapshots()
     app.aboutToQuit.connect(discard_all_snapshots)
@@ -76,16 +84,6 @@ def main():
                                   sweep_orphan_unlocked_copies)
     sweep_orphan_unlocked_copies()
     app.aboutToQuit.connect(discard_all_unlocked_copies)
-
-    # Hand the files to an already-running instance and quit, before building
-    # any UI. With no files this just raises the existing window — the app is
-    # tab-based, so a second launch should never mean a second window.
-    _cli_files = [a for a in sys.argv[1:] if os.path.isfile(a)]
-    try:
-        if _forward_to_running_instance(_cli_files):
-            return
-    except Exception:
-        pass   # no running instance reachable — carry on and open normally
 
     load_language()   # must be after QApplication — QSettings needs it
 
