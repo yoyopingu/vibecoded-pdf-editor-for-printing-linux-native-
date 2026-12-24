@@ -156,6 +156,29 @@ def test_batch_conversion_propagates_cancellation():
             raise AssertionError('cancellation was reported as a conversion failure')
 
 
+def test_batch_conversion_never_returns_a_partial_result_after_cancellation():
+    class Job:
+        cancelled = False
+
+        def report(self, _message):
+            pass
+
+    for paths in (['one.png'], ['one.png', 'two.png']):
+        job = Job()
+
+        def converted(path, _out_dir, _report):
+            job.cancelled = True
+            return path + '.pdf'
+
+        with patch('tools.multi_open.convert_to_pdf', side_effect=converted):
+            try:
+                convert_files(paths, _TMP, job)
+            except Cancelled:
+                pass
+            else:
+                raise AssertionError('cancelled conversion returned partial results')
+
+
 def test_postscript_and_eps_convert_with_their_original_page_geometry():
     with tempfile.TemporaryDirectory(dir=_TMP) as folder:
         eps = Path(folder, 'test.eps')

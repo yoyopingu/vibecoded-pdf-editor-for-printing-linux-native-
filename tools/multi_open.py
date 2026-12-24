@@ -253,7 +253,7 @@ def convert_files(paths, out_dir, job=None):
     pdfs, failures = [], []
     for path in paths:
         if job is not None and job.cancelled:
-            break
+            raise Cancelled()
         if job is not None:
             job.report(tr("Verarbeite: {p0}").format(p0=os.path.basename(path)))
         try:
@@ -263,4 +263,6 @@ def convert_files(paths, out_dir, job=None):
         except Exception as e:
             failures.append((path, str(e)))
             pdfs.append(None)
+    if job is not None and job.cancelled:
+        raise Cancelled()
     return pdfs, failures
