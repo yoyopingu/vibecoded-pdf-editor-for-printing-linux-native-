@@ -203,6 +203,72 @@ def test_greyscale_never_ships_a_blacked_out_page():
     return "rescued, then refused"
 
 
+def test_greyscale_cancelled_retry_cleans_temporary_files():
+    import tempfile
+    from unittest.mock import patch
+    from tools.jobs import Cancelled
+    from tools.panels.grayscale import _grey_retry_page
+
+    class Report:
+        def run(self, *args, **kwargs): raise Cancelled()
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        original = tempfile.mkstemp
+        def tracked(*args, **kwargs):
+            kwargs['dir'] = folder
+            return original(*args, **kwargs)
+        with patch('tempfile.mkstemp', side_effect=tracked):
+            try:
+                _grey_retry_page('gs', FX['single'], 0, Report())
+            except Cancelled:
+                pass
+            else:
+                raise AssertionError('cancelled retry did not stop')
+        assert os.listdir(folder) == []
+
+
+def test_greyscale_cancellation_during_retry_or_before_publish_preserves_output():
+    import tempfile
+    from unittest.mock import patch
+    from tools.jobs import Cancelled
+
+    def fake_conversion(report, command, destination, pages, **kwargs):
+        shutil.copyfile(command(destination, 1, pages)[-1], destination)
+        return []
+
+    class Report:
+        cancelled = False
+        def __init__(self, mode): self.mode, self.after_verify = mode, 0
+        def __call__(self, message): pass
+        def check(self):
+            if self.mode == 'publish' and self.after_verify:
+                self.after_verify += 1
+                if self.after_verify == 3:
+                    raise Cancelled()
+        def run(self, *args, **kwargs):
+            raise Cancelled()
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        out = os.path.join(folder, 'existing.pdf')
+        for mode in ('retry', 'publish'):
+            with open(out, 'wb') as stream:
+                stream.write(b'old output')
+            report = Report(mode)
+            def verify(*args, **kwargs):
+                report.after_verify = 1
+                return {0: 'damaged'} if mode == 'retry' else {}
+            with patch('tools.panels.grayscale.run_chunked', side_effect=fake_conversion), \
+                 patch('tools.panels.grayscale._verify_pages_intact', side_effect=verify):
+                try:
+                    _grey_vector('gs', FX['single'], out, {0}, 1, report)
+                except Cancelled:
+                    pass
+                else:
+                    raise AssertionError(f'cancellation during {mode} was ignored')
+            with open(out, 'rb') as stream:
+                assert stream.read() == b'old output'
+
+
 def test_greyscale_subset_verify_compares_the_right_pages():
     """The subset optimization extracts only selected pages for Ghostscript.
     The verify step must compare each converted page against the ORIGINAL of

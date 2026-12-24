@@ -17,6 +17,7 @@ from tools.colorspace import is_grey_only, page_colorspaces, scan_document
 from tools.ghostscript import (failed, ghostscript_binary, page_range_flags,
                                run_chunked, unlink)
 from tools.i18n import tr
+from tools.jobs import Cancelled
 from tools.panels._colour import _colour_histogram, _hist_stats
 from tools.panels._shared import compact_number
 from tools.pageverify import BLACKOUT_LIMIT, conversion_damage
@@ -125,6 +126,7 @@ def _grey_retry_page(gs_bin, src, index, report):
     document did not. Returns a one-page PDF path, or None."""
     import tempfile, pikepdf
     one = grey = None
+    keep_grey = False
     try:
         fd, one = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
         fd, grey = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
@@ -139,12 +141,17 @@ def _grey_retry_page(gs_bin, src, index, report):
             _page_luma(src, index), _page_luma(grey, 0))
         if blacked > BLACKOUT_LIMIT or vanished > BLACKOUT_LIMIT:
             return None
+        keep_grey = True
         return grey
+    except Cancelled:
+        raise
     except Exception:
         logging.exception("grayscale: single-page retry for page %d failed", index + 1)
         return None
     finally:
         unlink(one)
+        if not keep_grey:
+            unlink(grey)
 
 
 def _grey_vector(gs_bin, src, out, selected, n_pages, report):
@@ -277,6 +284,8 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
                                     batch_repaired[orig] = pos
                             for i in batch_repaired:
                                 damaged.pop(i, None)
+                    except Cancelled:
+                        raise
                     except Exception:
                         logging.exception("grayscale: batch retry failed")
                     finally:
@@ -309,6 +318,7 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
             # stale, and Ghostscript can return fewer pages than it was given.
             n_conv = missing = 0
             for i in range(n):
+                report.check()
                 if i in selected:
                     if i in fixed_pdfs:
                         out_pdf.pages.append(fixed_pdfs[i].pages[0]); n_conv += 1
@@ -331,6 +341,7 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
             os.close(tmp_fd)
             try:
                 out_pdf.save(out_tmp)
+                report.check()
                 os.replace(out_tmp, out)
             except Exception:
                 with contextlib.suppress(OSError): os.remove(out_tmp)

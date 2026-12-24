@@ -22,6 +22,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Input conversion | Image orientation, dimensions and cancellation in `tools/multi_open.py`. | This was not a comprehensive audit of every input format and open path. |
 | Paper and jobs | Saved custom paper validation; bounded subprocess worker threads and timeout handling; recovery errors after cancellation. | Other settings, job lifecycle and concurrent interactions remain to be examined. |
 | Colour scan and verification | NUL-separated PDF colour operands; incomplete scans treated as unknown; verification document cleanup on open failure. | Not a complete audit of colour classification, every form/resource type or verification algorithms. |
+| Grayscale cancellation | Cancellation now propagates through batch and individual retries, failed retry files are removed, and assembly checks cancellation before publishing the staged output. | This was a targeted cancellation/cleanup pass; the full grayscale conversion and verification lifecycle still needs review. See the PDFium/GC follow-up below. |
 | Shell and plugins | Single-instance message framing; read-only plugin discovery. | Most shell, settings, input handling, crash reporting and plugin behavior remain unchecked. |
 | Page selection | Bounds for large page-selection ranges in `tools/viewer/model.py`. | Most of the viewer, page manager, text editor, tab and drag/drop code remains to be swept. |
 | Page-manager opening and extraction | Traced model mutations, manager history and the two selected-page-to-tab paths; consolidated opening so a move removes pages only after the destination opens. Selected-page extraction now uses the staged tab writer and refuses to replace a source used by the current view. | This was a targeted pass, not a complete undo, save, clipboard or cross-tab audit. See follow-up findings below. |
@@ -66,6 +67,9 @@ The OCR changes passed `tests/run.py tools_misc` (21 tests), a further focused
 page-render cancellation test, `tests/run.py cancel` (15 tests),
 `tests/run.py hygiene` (5 tests), and `bash -n install.sh`.
 
+The grayscale cancellation changes passed `tests/run.py tools_colour` (41
+tests), `tests/run.py cancel` (15 tests) and `tests/run.py hygiene` (5 tests).
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
@@ -73,6 +77,11 @@ page-render cancellation test, `tests/run.py cancel` (15 tests),
   are pasted or make those indexes invalid. Design a snapshot with an owned
   lifetime that also survives pasting into another tab and undo/redo; account
   for the cost of flattening large selections on the GUI thread.
+- Grayscale, preflight, forms and verification independently disable and enable
+  process-wide cyclic GC, including nested and overlapping calls. Some collect
+  outside the PDFium lock. Audit coordinated GC ownership and finalizers with
+  the documented PDFium/registry lock-order rule before changing it; one
+  nested call can currently re-enable GC while an outer one still needs it off.
 
 ## Suggested next sections
 
