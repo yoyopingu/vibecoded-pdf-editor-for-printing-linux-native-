@@ -38,6 +38,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Document export | Snapshot completeness and visible boxes; per-page render isolation; EPUB reader cleanup; overwrite confirmation for dangling symlinks; rollback, recovery and cancellation during publication. | Format-specific fidelity, uncommon filesystems, concurrent filesystem changes and other UI paths still need review. |
 | OCR | Both backends now produce a staged PDF, validate its page count and check cancellation before publication. `ocrmypdf` runs through the cancellable job runner; the Tesseract fallback renders one page at a time through cancellable `pdftoppm`, skips rendering already-searchable pages, and retains skipped form fields. Removed the unused `pdf2image` dependency. | PDF materialization and the language-list probe remain synchronous within the worker, and the PDF writer still holds accumulated output data. OCR accuracy, unusual forms and all backend-specific error cases were not exhaustively audited. |
 | Other tool output | Staged publication for forms, CMYK, compression, PDF/X and page numbering; page-count validation where fixed. | These changes reviewed specific failure paths, not the full implementation of those tools. |
+| Form field ownership | Loaded form fields are bound to the active page model and source revisions. Late reads from another view are ignored, and saving checks the context both before and after the file dialog. | The field-type and flattening algorithms were not comprehensively reviewed. A source may still change after a worker starts, and snapshot lifetime remains a shared follow-up. |
 
 The printing suite passed 120 tests during the imposition work; affected
 print-imposition and handling tests were rerun after the booklet publication
@@ -109,6 +110,10 @@ The view-snapshot revision change passed `tests/run.py manage` (32 tests),
 `tests/run.py tools_nup` (30 tests), `tests/run.py export` (24 tests), and
 `tests/run.py hygiene` (5 tests). The missing-source regression was also run
 individually after being added to the revision test.
+
+The form-field ownership change passed `tests/run.py tools_misc` (23 tests),
+`tests/run.py printing_forms` (10 tests) and `tests/run.py hygiene` (5 tests).
+The focused ownership test was rerun after adding a source-revision assertion.
 
 ## Follow-up findings from the page-manager pass
 

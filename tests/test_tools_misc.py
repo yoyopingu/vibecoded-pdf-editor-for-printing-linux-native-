@@ -301,6 +301,60 @@ def test_form_flatten_keeps_the_filled_values():
     assert "/AcroForm" not in r.trailer["/Root"], "the form was not flattened"
 
 
+def test_form_fields_remain_bound_to_the_loaded_document_view():
+    from tools.i18n import tr
+    src = os.path.join(_TMP, "form_context_src.pdf")
+    c = canvas.Canvas(src, pagesize=A4)
+    c.acroForm.textfield(name="name", x=100, y=600, width=200, height=20)
+    c.showPage(); c.save()
+    state = _open(src)
+    panel = FormsPanel(); _sync_async(panel)
+    messages = []
+    panel.log.log = lambda message, **kwargs: messages.append(message)
+    try:
+        panel._load()
+        assert "name" in panel._fields
+        context = panel._fields_context
+        model = state.page_model
+        model.rotations[model.order[0]] = 90
+        panel.save_pdf = lambda *_: (_ for _ in ()).throw(AssertionError("save dialog opened"))
+        try:
+            panel._run_action()
+        except ValueError as exc:
+            assert tr("Das Dokument wurde geändert. Bitte Formularfelder erneut laden.") in str(exc)
+        else:
+            raise AssertionError("fields from an old page view were accepted")
+
+        model.rotations.clear()
+        stat = os.stat(src)
+        os.utime(src, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+        assert not panel._context_matches(context), "a changed source revision was accepted"
+
+        # A late callback from the previous view cannot replace the fields of
+        # the currently active document.
+        _open(FX["single"])
+        panel._load_done([("wrong", "/Tx", "stale")], context)
+        assert "name" in panel._fields and "wrong" not in panel._fields
+        assert messages[-1] == tr("Das Dokument wurde geändert. Bitte Formularfelder erneut laden.")
+
+        # The file chooser runs an event loop too; switching there must stop
+        # the job before the old data is written to either document.
+        _open(src)
+        panel._load()
+        def switch_in_dialog(*_args):
+            _open(FX["single"])
+            return os.path.join(_TMP, "should_not_write.pdf")
+        panel.save_pdf = switch_in_dialog
+        try:
+            panel._run_action()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a tab switch during the save dialog was ignored")
+    finally:
+        panel.deleteLater(); _app.processEvents()
+
+
 def test_compress_refuses_a_damaged_result():
     """Compression is judged by the file getting smaller, which makes "lost
     content" indistinguishable from "worked well". The result is checked against

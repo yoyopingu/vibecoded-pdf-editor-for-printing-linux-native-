@@ -6,6 +6,8 @@ import os, shutil, gc
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from PyQt6.QtWidgets import QVBoxLayout, QPushButton, QLineEdit, QGroupBox, QCheckBox, QScrollArea, QWidget, QFrame
 from tools._base import BasePanel
+from tools._base import _model_signature
+from tools.app_state import AppState
 from tools.i18n import tr
 from tools.panels._shared import row
 
@@ -83,6 +85,7 @@ class FormsPanel(BasePanel):
 
     def build_ui(self, layout):
         self._fields = {}
+        self._fields_context = None
         lb=QPushButton(tr("  Felder laden")); lb.setObjectName("secondaryBtn")
         lb.clicked.connect(self._load); layout.addWidget(lb)
         grp=QGroupBox(tr("FORMULARFELDER")); grp_vl=QVBoxLayout(grp); grp_vl.setContentsMargins(4,4,4,4)
@@ -101,16 +104,42 @@ class FormsPanel(BasePanel):
         # heavy one. Only the read goes to the worker: building QCheckBox/
         # QLineEdit widgets from the result has to stay on the GUI thread, so
         # that part happens in _load_done once the read comes back.
-        try: src = self.require_pdf()
-        except ValueError as e: self.log.log(str(e), error=True); return
+        try:
+            src = self.require_pdf()
+            context = self._current_context()
+        except (ValueError, RuntimeError, OSError) as e:
+            self.log.log(str(e), error=True); return
         self.log.clear_log()
         self.run_async(
             lambda report: _read_fields(src, report),
-            on_done=self._load_done,
+            on_done=lambda fields: self._load_done(fields, context),
             busy_label="Felder werden geladen …",
         )
 
-    def _load_done(self, fields):
+    def _current_context(self):
+        """The visible document and revisions the loaded field values belong to."""
+        state = AppState.get()
+        path, model = state.current_pdf, state.page_model
+        if model is not None:
+            return (model, _model_signature(model, path))
+        stat = os.stat(path)
+        return (None, path, stat.st_dev, stat.st_ino, stat.st_size,
+                stat.st_mtime_ns, stat.st_ctime_ns)
+
+    def _context_matches(self, context):
+        try:
+            return context is not None and context == self._current_context()
+        except (OSError, ValueError):
+            return False
+
+    def _load_done(self, fields, context):
+        # A tab switch or page edit while the worker was reading must not put
+        # the previous document's fields into the currently displayed form.
+        if not self._context_matches(context):
+            self.log.log(tr("Das Dokument wurde geändert. Bitte Formularfelder erneut laden."),
+                         error=True)
+            return
+        self._fields_context = context
         self._fields.clear()
         while self.form_vbox.count():
             item = self.form_vbox.takeAt(0)
@@ -135,8 +164,16 @@ class FormsPanel(BasePanel):
     def _run_action(self):
         # Read widget values here; writing and optional flattening go to a worker.
         src = self.require_pdf()
+        if self._fields_context is None:
+            raise ValueError(tr("Bitte zuerst Formularfelder laden."))
+        if not self._context_matches(self._fields_context):
+            raise ValueError(tr("Das Dokument wurde geändert. Bitte Formularfelder erneut laden."))
         out = self.save_pdf("Ausgefuelltes Formular speichern als")
         if not out: raise ValueError(tr("Kein Ausgabepfad."))
+        # A native file dialog processes events; the active document may have
+        # changed while the operator chose the destination.
+        if not self._context_matches(self._fields_context):
+            raise ValueError(tr("Das Dokument wurde geändert. Bitte Formularfelder erneut laden."))
         data = {name: ("/Yes" if (isinstance(w, QCheckBox) and w.isChecked()) else
                        "/Off" if isinstance(w, QCheckBox) else w.text())
                 for name, w in self._fields.items()}
