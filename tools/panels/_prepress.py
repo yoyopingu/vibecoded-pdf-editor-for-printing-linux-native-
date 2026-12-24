@@ -322,28 +322,55 @@ def transparent_pages(path):
     """
     import pikepdf
     found = []
+
+    def contains_transparency(obj, resources, seen, depth=0):
+        if depth > 64:
+            raise ValueError("resource nesting exceeds 64 levels")
+        soft_mask = obj.get("/SMask")
+        if soft_mask is not None and str(soft_mask) != "/None":
+            return True
+        group = obj.get("/Group")
+        if group is not None and str(group.get("/S", "")) == "/Transparency":
+            return True
+        if resources is None:
+            return False
+        resource_id = getattr(resources, "objgen", (0, 0))
+        if resource_id != (0, 0):
+            if resource_id in seen:
+                return False
+            seen.add(resource_id)
+        for state in (resources.get("/ExtGState") or {}).values():
+            soft = state.get("/SMask")
+            if soft is not None and str(soft) != "/None":
+                return True
+            if (float(state.get("/ca", 1)) < 1.0
+                    or float(state.get("/CA", 1)) < 1.0):
+                return True
+        nested_objects = list((resources.get("/XObject") or {}).values())
+        nested_objects += list((resources.get("/Pattern") or {}).values())
+        for nested in nested_objects:
+            obj_id = getattr(nested, "objgen", (0, 0))
+            if obj_id != (0, 0):
+                if obj_id in seen:
+                    continue
+                seen.add(obj_id)
+            if contains_transparency(nested, nested.get("/Resources"), seen, depth + 1):
+                return True
+        return False
+
     with pikepdf.open(path) as pdf:
         for i, page in enumerate(pdf.pages):
             if i >= MAX_PAGES:
                 break
             try:
-                group = page.obj.get("/Group")
-                if group is not None and str(group.get("/S", "")) == "/Transparency":
+                if contains_transparency(page.obj, page.obj.get("/Resources"), set()):
                     found.append(i + 1)
-                    continue
-                states = (page.obj.get("/Resources") or {}).get("/ExtGState")
-                for state in (states or {}).values():
-                    soft = state.get("/SMask")
-                    if soft is not None and str(soft) != "/None":
-                        found.append(i + 1)
-                        break
-                    if (float(state.get("/ca", 1)) < 1.0
-                            or float(state.get("/CA", 1)) < 1.0):
-                        found.append(i + 1)
-                        break
-            except Exception:
+            except Exception as exc:
                 logging.debug("could not read transparency on page %d of %s",
                               i + 1, path, exc_info=True)
+                raise RuntimeError(tr(
+                    "Transparenz auf Seite {p0} konnte nicht geprüft werden.")
+                    .format(p0=i + 1)) from exc
     return found
 
 

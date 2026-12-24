@@ -165,8 +165,14 @@ def _press_readiness(src, checks, min_dpi, report, page_count):
 
     if checks.get("trans"):
         report(tr("Transparenz …"))
-        pages = _prepress.transparent_pages(src)
-        if not pages:
+        try:
+            pages = _prepress.transparent_pages(src)
+        except RuntimeError as exc:
+            issues.append(str(exc))
+            pages = None
+        if pages is None:
+            pass
+        elif not pages:
             oks.append(tr("Keine Transparenz — Vektoren bleiben Vektoren"))
         elif flattens:
             # Only a problem under X-3, which is PDF 1.3 and has no

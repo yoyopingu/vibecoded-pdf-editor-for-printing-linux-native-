@@ -622,9 +622,15 @@ def _export_pdfx_staged(src, out, icc, oci, condition, dpi, standard, report):
         # renders whole pages to pixels and is minutes on a large sheet, and a
         # progress line that only says "converting" makes that look like a
         # hang rather than the one unavoidable cost of PDF/X.
+        try:
+            has_transparency = flattens and transparent_pages(src)
+        except RuntimeError:
+            # This scan only chooses a progress message. Ghostscript still
+            # processes the document; an unreadable advisory scan must not
+            # be reported as proof that no transparency exists.
+            has_transparency = False
         report(tr("Transparenz wird reduziert — das dauert bei grossen Seiten …")
-               if flattens and transparent_pages(src) else
-               tr("Ghostscript: PDF/X-Konvertierung …"))
+               if has_transparency else tr("Ghostscript: PDF/X-Konvertierung …"))
         with pikepdf.open(gs_input) as _i:
             n_input = len(_i.pages)
         # Only X-3 is split across processes. Its cost is rasterising whole

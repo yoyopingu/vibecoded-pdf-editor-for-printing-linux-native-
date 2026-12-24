@@ -584,6 +584,33 @@ def test_unembedded_fonts_are_found_inside_nested_form_resources():
     assert unembedded_fonts(path) == ["Courier"]
 
 
+def test_preflight_finds_nested_transparency_and_reports_unreadable_states():
+    from tools.i18n import tr
+    from tools.panels._prepress import transparent_pages
+    from tools.panels.preflight import _press_readiness
+
+    path = os.path.join(_TMP, "preflight_nested_transparency.pdf")
+    broken = os.path.join(_TMP, "preflight_invalid_transparency.pdf")
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page()
+    form = pdf.make_stream(b"")
+    form.Type = Name("/XObject")
+    form.Subtype = Name("/Form")
+    form.BBox = Array([0, 0, 10, 10])
+    form.Resources = Dictionary(ExtGState=Dictionary(GS=Dictionary(ca=0.5)),
+                                XObject=Dictionary(Self=form))
+    page.Resources = Dictionary(XObject=Dictionary(Fm=form))
+    pdf.save(path)
+    form.Resources.ExtGState.GS.ca = String("not a number")
+    pdf.save(broken)
+    pdf.close()
+
+    assert transparent_pages(path) == [1]
+    issues, oks = _press_readiness(broken, {"trans": True}, 300, null_progress(), 1)
+    assert tr("Transparenz auf Seite {p0} konnte nicht geprüft werden.").format(p0=1) in issues
+    assert tr("Keine Transparenz — Vektoren bleiben Vektoren") not in oks
+
+
 def _vector_fixture():
     """A page of pure vector artwork — no images, no transparency."""
     path = os.path.join(_TMP, "pdfx_src_vector.pdf")
