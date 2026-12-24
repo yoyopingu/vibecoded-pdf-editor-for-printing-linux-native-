@@ -46,6 +46,55 @@ def test_cancel_stops_the_job_and_hands_the_dialog_back():
         _app.processEvents()
 
 
+def test_cancelled_print_worker_retains_its_unlocked_source():
+    import tempfile
+    import pikepdf
+    import tools.pdf_access as access
+    from tools.printing.dialog import PDF_PRINTER, PrintDialog
+    from tools.viewer.tab import PdfTab
+
+    started, release = threading.Event(), threading.Event()
+    reads = []
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        encrypted = os.path.join(root, "encrypted.pdf")
+        with pikepdf.new() as pdf:
+            pdf.add_blank_page()
+            pdf.save(encrypted, encryption=pikepdf.Encryption(user="secret", owner="secret"))
+        with mock.patch.object(access, "unlocked_dir", return_value=root):
+            path = access.unlock_to_temp(encrypted, "secret")
+        tab = PdfTab(path)
+        dlg = PrintDialog(path, tab.model, tab)
+
+        def delayed(*_args, **_kwargs):
+            started.set()
+            if release.wait(5):
+                with pikepdf.open(path) as pdf:
+                    reads.append(len(pdf.pages))
+            return []
+
+        try:
+            assert _wait_for(dlg._preview.ready_for_print)
+            dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData(PDF_PRINTER))
+            dlg._ask_print_pdf_path = lambda: os.path.join(root, "output.pdf")
+            with mock.patch("tools.printing.spool.build_print_pdf", side_effect=delayed):
+                dlg._do_print()
+                assert _wait_for(started.is_set)
+                job = dlg._print_job
+                dlg._cancel_print_job()
+                access.discard_unlocked_copy(path)
+                assert os.path.exists(path)
+                release.set()
+                assert _wait_for(lambda: job.is_finished)
+            assert reads == [1]
+        finally:
+            release.set()
+            dlg.close()
+            dlg.deleteLater()
+            tab.deleteLater()
+            _app.processEvents()
+            access.discard_all_unlocked_copies()
+
+
 def test_the_popup_cancel_button_stops_the_job():
     """The popup used to be a dead end: window-modal, no close button, and
     the dialog disabled until the job ended on its own. Its Abbrechen button

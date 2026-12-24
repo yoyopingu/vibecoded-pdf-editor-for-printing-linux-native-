@@ -111,17 +111,41 @@ def unlock_to_temp(path, password):
     return dest
 
 
-def lease_unlocked_copies(paths):
+def lease_unlocked_copies(paths, *, require_existing=True):
     """Keep decrypted inputs until their background readers actually finish."""
     with _UNLOCKED_LOCK:
         unique = tuple(dict.fromkeys(paths))
-        for path in unique:
-            if not os.path.isfile(path):
-                raise FileNotFoundError(path)
+        if require_existing:
+            for path in unique:
+                if not os.path.isfile(path):
+                    raise FileNotFoundError(path)
         leased = tuple(path for path in unique if path in _UNLOCKED_COPIES)
         for path in leased:
             _UNLOCKED_LEASES[path] = _UNLOCKED_LEASES.get(path, 0) + 1
         return leased
+
+
+def submit_with_unlocked_sources(submitter, work, paths, **kwargs):
+    """Keep decrypted sources alive until a submitted job leaves its worker.
+
+    Missing ordinary files remain the worker's responsibility: callers such
+    as print preview report errors per page rather than rejecting a whole job.
+    """
+    leases = lease_unlocked_copies(paths, require_existing=False)
+    cleanup = kwargs.pop("on_cleanup", None)
+
+    def finish():
+        try:
+            if cleanup is not None:
+                cleanup()
+        finally:
+            release_unlocked_copies(leases)
+
+    try:
+        return submitter(work, on_cleanup=finish, **kwargs)
+    except Exception:
+        release_unlocked_copies(leases)
+        raise
 
 
 def retain_unlocked_copy(path):

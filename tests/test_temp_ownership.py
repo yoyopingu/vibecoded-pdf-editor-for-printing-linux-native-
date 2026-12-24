@@ -314,3 +314,97 @@ def test_sheet_preview_thumbnail_tasks_retain_unlocked_sources():
                 panel.deleteLater()
                 _app.processEvents()
                 access.discard_all_unlocked_copies()
+
+
+def test_print_preview_geometry_retains_unlocked_source():
+    from pypdf import PdfReader
+    from tools.printing.preview import _PrintPreview
+    from tools.viewer.model import PageModel
+
+    started, release = threading.Event(), threading.Event()
+    with tempfile.TemporaryDirectory() as root:
+        path = _unlocked_fixture(root)
+
+        def delayed_reader(*args, **kwargs):
+            started.set()
+            assert release.wait(5)
+            return PdfReader(*args, **kwargs)
+
+        preview = None
+        try:
+            with patch("pypdf.PdfReader", side_effect=delayed_reader):
+                preview = _PrintPreview(path, PageModel(1))
+                job = preview._render_job
+                assert started.wait(2)
+                access.discard_unlocked_copy(path)
+                assert os.path.exists(path)
+                release.set()
+                assert job._done.wait(5)
+                assert not os.path.exists(path)
+        finally:
+            release.set()
+            if preview is not None:
+                preview.cancel_pending()
+                preview.close()
+                preview.deleteLater()
+            _app.processEvents()
+            access.discard_all_unlocked_copies()
+
+
+def test_print_preview_render_retains_unlocked_source():
+    from tools.printing.preview import _PrintPreview
+    from tools.viewer.model import PageModel
+
+    started, release = threading.Event(), threading.Event()
+    reads = []
+    with tempfile.TemporaryDirectory() as root:
+        path = _unlocked_fixture(root)
+        preview = None
+
+        def delayed(source, *_args, **_kwargs):
+            started.set()
+            if release.wait(5):
+                with pikepdf.open(source) as pdf:
+                    reads.append(len(pdf.pages))
+            raise RuntimeError("finish test render")
+
+        try:
+            with patch("tools.printing.preview.prepare_print_page", side_effect=delayed):
+                preview = _PrintPreview(path, PageModel(1))
+                deadline = time.monotonic() + 5
+                while not started.is_set() and time.monotonic() < deadline:
+                    _app.processEvents()
+                    time.sleep(.005)
+                assert started.is_set()
+                job = preview._render_job
+                access.discard_unlocked_copy(path)
+                assert os.path.exists(path)
+                release.set()
+                assert job._done.wait(5)
+                assert reads == [1]
+                assert not os.path.exists(path)
+        finally:
+            release.set()
+            if preview is not None:
+                preview.cancel_pending()
+                preview.close()
+                preview.deleteLater()
+            _app.processEvents()
+            access.discard_all_unlocked_copies()
+
+
+def test_unlocked_job_lease_released_when_submission_fails():
+    with tempfile.TemporaryDirectory() as root:
+        path = _unlocked_fixture(root)
+
+        def fail(*_args, **_kwargs):
+            raise RuntimeError("pool unavailable")
+
+        try:
+            access.submit_with_unlocked_sources(fail, lambda _job: None, (path,))
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("submission failure was hidden")
+        access.discard_unlocked_copy(path)
+        assert not os.path.exists(path)

@@ -20,6 +20,7 @@ from PyQt6.QtGui import (QPageLayout, QPixmap, QPainter, QPen, QColor,
                          QIcon, QPainterPath)
 from tools.i18n import tr
 from tools.jobs import Cancelled, cancel_owner, submit
+from tools.pdf_access import submit_with_unlocked_sources
 from tools.printing.preview import _PrintPreview
 from tools.printing.progress import PageProgress, page_update
 from tools.render.images import pil_to_qpixmap
@@ -1417,7 +1418,8 @@ class PrintDialog(QDialog):
             if obj is not None and not _is_gone(obj) and not obj._closing:
                 obj._on_fonts_checked(*result)
 
-        self._font_job = submit(check_fonts, owner=self, name="font-check", on_done=deliver)
+        self._font_job = submit_with_unlocked_sources(
+            submit, check_fonts, (path,), owner=self, name="font-check", on_done=deliver)
 
     def _on_fonts_checked(self, names, differs):
         self._unembedded = list(names)
@@ -2520,7 +2522,14 @@ class PrintDialog(QDialog):
                 if impose_dir is not None:
                     impose_dir.cleanup()
 
-        self._print_job = submit(_bg, owner=self, name="print-job", on_data=deliver)
+        try:
+            source_paths = tuple(model.page_source(model.order[pos], pdf_path)[0]
+                                 for pos in pages_to_print)
+            self._print_job = submit_with_unlocked_sources(
+                submit, _bg, source_paths, owner=self, name="print-job", on_data=deliver)
+        except Exception as exc:
+            logging.exception("could not start print preparation")
+            self._on_print_failed(tr("Druckfehler:") + "\n" + str(exc))
 
     def _show_print_progress(self):
         # Keep job progress visible while the second bar follows the current page.

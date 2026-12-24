@@ -18,6 +18,7 @@ from PyQt6.QtCore import Qt, pyqtSignal, QRectF, QTimer, QLineF
 from PyQt6.QtGui import QPixmap, QColor, QPainter, QPen, QTransform
 from tools.i18n import tr
 from tools.jobs import Cancelled, submit
+from tools.pdf_access import submit_with_unlocked_sources
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from tools.theme import _TV
 from tools.render.document_cache import open_document as _open_pdf
@@ -418,8 +419,9 @@ class _PrintPreview(QWidget):
 
             self._geometry_pending = True
             self._geometry_positions = self._pages
-            self._render_job = submit(
-                geometry, owner=self, name="print-preview-geometry",
+            self._render_job = submit_with_unlocked_sources(
+                submit, geometry, (source[0] for source in missing_geometry.values()),
+                owner=self, name="print-preview-geometry",
                 on_done=geometry_done,
                 on_error=lambda exc: geometry_done(({}, dict.fromkeys(missing_geometry, str(exc)))))
             self._pixmap = None
@@ -504,8 +506,9 @@ class _PrintPreview(QWidget):
                 finally:
                     unlink(prepared)
 
-        self._render_job = submit(render, owner=self, name="print-preview-render",
-                                  on_data=render_done)
+        self._render_job = submit_with_unlocked_sources(
+            submit, render, (source[0] for source in sources.values()),
+            owner=self, name="print-preview-render", on_data=render_done)
         self._update_availability()
 
     def _on_geometry_done(self, token, sizes, errors):
