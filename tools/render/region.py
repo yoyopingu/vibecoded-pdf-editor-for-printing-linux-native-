@@ -44,7 +44,7 @@ import logging
 import math
 import threading
 
-from tools.render.caches import _revision as _cached_revision
+from tools.render.caches import _character_bytes, _revision as _cached_revision
 from tools.render.document_cache import open_page, page_document
 
 
@@ -185,6 +185,19 @@ def render_region(path, page_index, scale, px0, py0, w, h, rotation=0,
 # region render happens for every pan, and that loop is pure Python.
 _unit_chars: "dict" = {}
 _UNIT_CHARS_MAX = 32
+_UNIT_CHARS_BYTES_MAX = 32 * 1024 * 1024
+
+
+def _remember_unit_chars(key, chars):
+    """Keep frequently reused text geometry within a separate byte budget."""
+    size = _character_bytes(chars)
+    with _metadata_lock:
+        _unit_chars.pop(key, None)
+        if size <= _UNIT_CHARS_BYTES_MAX:
+            _unit_chars[key] = (size, chars)
+        while (len(_unit_chars) > _UNIT_CHARS_MAX or
+               sum(item[0] for item in _unit_chars.values()) > _UNIT_CHARS_BYTES_MAX):
+            _unit_chars.pop(next(iter(_unit_chars)))
 
 
 def _rotate_char_boxes(chars, rot, w, h):
@@ -214,7 +227,8 @@ def page_chars(path, page_index, scale, rotation=0, *, with_status=False):
     top-left. With `with_status`, also return whether extraction completed."""
     key = (_revision(path), page_index)
     with _metadata_lock:
-        unit = _unit_chars.get(key)
+        cached = _unit_chars.get(key)
+        unit = cached[1] if cached is not None else None
     complete = True
     if unit is None:
         unit = []
@@ -245,7 +259,7 @@ def page_chars(path, page_index, scale, rotation=0, *, with_status=False):
         # A transient failure must be retried, not cached as an empty or
         # incomplete page until the file changes or the cache evicts it.
         if complete:
-            _remember(_unit_chars, key, unit, _UNIT_CHARS_MAX)
+            _remember_unit_chars(key, unit)
 
     scaled = [(ch, x0 * scale, y0 * scale, x1 * scale, y1 * scale)
               for ch, x0, y0, x1, y1 in unit]

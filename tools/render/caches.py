@@ -59,16 +59,20 @@ def _image_bytes(image):
         return max(1, image.width() * image.height() * 4)
 
 
-def _full_page_bytes(entry):
-    """Account for retained character geometry as well as the raster.
+def _character_bytes(chars):
+    """Estimate the Python storage retained by a list of character boxes.
 
     Character strings may be shared or interned, so counting each reference
     can overestimate memory. Under-counting dense text pages lets the cache
     grow well past the operator's budget, however.
     """
-    image, _width, _height, _scale, chars = entry
-    return (_image_bytes(image) + sys.getsizeof(chars) +
+    return (sys.getsizeof(chars) +
             sum(sys.getsizeof(box) + sum(map(sys.getsizeof, box)) for box in chars))
+
+
+def _full_page_bytes(entry):
+    image, _width, _height, _scale, chars = entry
+    return _image_bytes(image) + _character_bytes(chars)
 
 
 def _revision(path):

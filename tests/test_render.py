@@ -983,6 +983,27 @@ def test_page_cache_budget_includes_character_geometry():
         _FullPageCache.set_max_bytes(previous)
 
 
+def test_unit_character_cache_evicts_by_bytes_and_skips_oversized_pages():
+    from unittest.mock import patch
+    from tools.render import region
+    from tools.render.caches import _character_bytes
+
+    chars = [("a", float(i), 0.0, 1.0, 2.0) for i in range(100)]
+    budget = _character_bytes(chars) + 1
+    with region._metadata_lock:
+        region._unit_chars.clear()
+    try:
+        with patch.object(region, "_UNIT_CHARS_BYTES_MAX", budget):
+            region._remember_unit_chars(("first", 0), chars)
+            region._remember_unit_chars(("second", 0), chars)
+            assert list(region._unit_chars) == [("second", 0)]
+            region._remember_unit_chars(("oversized", 0), chars * 2)
+            assert list(region._unit_chars) == [("second", 0)]
+    finally:
+        with region._metadata_lock:
+            region._unit_chars.clear()
+
+
 def test_the_page_cache_is_bounded_by_memory_not_by_a_page_count():
     """How many pages stay rendered depends on how big they are.
 

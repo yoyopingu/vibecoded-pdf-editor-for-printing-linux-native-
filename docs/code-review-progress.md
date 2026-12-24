@@ -448,6 +448,13 @@ oversized entry for the current page. `tests/run.py render viewer_zoom hygiene`
 passed 58 tests. Other retained objects and the end-to-end file revision race
 remain outside this focused accounting change.
 
+The separate unscaled text-geometry cache in `render/region.py` was bounded by
+32 pages rather than bytes. It now shares the character-size estimate and has
+a 32 MiB budget as well as the existing entry limit. An oversized page is not
+retained, so repeatedly requesting its text can require re-extraction. A test
+covers byte eviction and that oversized case; `tests/run.py render viewer_zoom
+hygiene` passed 59 tests. This budget is separate from the page-image slider.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
