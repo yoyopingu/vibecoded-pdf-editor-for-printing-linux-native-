@@ -31,7 +31,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Page-manager numbered split | Consolidated split-each and split-every-N into one tab-owned background job. Captures selected page sources and turns, confirms replacement, protects the current model's sources, rejects missing pages, stages every output and uses export's rollback/recovery publication. | Protection is limited to the current model's sources, not every open tab; source files can still change after the job captures their paths. |
 | Page-manager insertion and IDs | File insertion now copies and validates inserted PDFs before changing the model, retains their source files across tab and undo lifetimes, and preserves existing page IDs and sources. Manager undo/redo never reuses a previously allocated ID, protecting single-page edit commands. | Inserted PDF copies are retained until process exit and are copied synchronously on the GUI thread; large imports and disk usage need further work. |
 | Page-manager and single-page history | Single-page crop/text source changes now update the source mapping in manager undo and redo snapshots, including temporarily deleted pages. This prevents a manager undo from resurrecting or erasing an independently undone or redone page edit. | This addresses source mapping conflicts; guide history, save/rebase interactions and other history branches were not exhaustively audited. |
-| Shared tool view snapshots | Traced `ensure_view_snapshot` failures and empty page-manager views: a failed snapshot or empty view now stops the operation instead of returning the unedited source; incomplete snapshot files are removed. | This does not resolve snapshot lifetime across overlapping jobs or source-file changes; see the follow-up below. |
+| Shared tool view snapshots | Traced `ensure_view_snapshot` failures and empty page-manager views: a failed snapshot or empty view now stops the operation instead of returning the unedited source; incomplete snapshot files are removed. Cache signatures include revisions of the base and referenced foreign files, and assembly fails if a revision changes during the write. | This does not resolve snapshot lifetime across overlapping jobs or changes after a snapshot is handed to a worker; see the follow-up below. Source revisions use file metadata rather than content hashes. |
 | File-card tab drops | Traced file-card and page-card tab drops plus tab insertion. File-card transfers now require all selected files to be available and the destination to open before removing anything from the source; a failed move leaves its selection/history in place. | Other tab interactions, shortcut routing and file changes after the destination opens still require review. |
 | Print settings restoration | Reviewed per-printer preferences and the queue restore path. Malformed tray values and out-of-range numeric fields are ignored safely; incomplete custom-stock dimensions no longer select a guessed sheet. | This is limited to restoring stored preferences; printer discovery, capabilities, preview, output geometry and spool handoff still need a systematic pass. |
 | Booklet and N-up imposition | Mixed-size unscaled booklet geometry, annotation flattening checks, and staged booklet publication. | Geometry, marks, all ordering modes and the wider crop/scale pipeline have not received a complete review. |
@@ -104,6 +104,11 @@ The view-snapshot failure change passed `tests/run.py manage` (31 tests),
 and `tests/run.py hygiene` (5 tests). One manager rendering timing assertion
 failed when the modules ran concurrently; it passed alone and in the full
 manager module when rerun separately.
+
+The view-snapshot revision change passed `tests/run.py manage` (32 tests),
+`tests/run.py tools_nup` (30 tests), `tests/run.py export` (24 tests), and
+`tests/run.py hygiene` (5 tests). The missing-source regression was also run
+individually after being added to the revision test.
 
 ## Follow-up findings from the page-manager pass
 

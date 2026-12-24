@@ -46,6 +46,8 @@ def tr(text: str) -> str:
 
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
+    "Eine Quelldatei wurde während der Vorbereitung geändert.":
+        "A source file changed while the page view was being prepared.",
     "Bildauflösung auf Seite {p0} konnte nicht geprüft werden.":
         "Image resolution on page {p0} could not be checked.",
     "Druckvorstufenprüfungen nur auf den ersten {p0} von {p1} Seiten durchgeführt.":

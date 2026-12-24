@@ -111,11 +111,19 @@ def sweep_orphan_snapshots():
 
 def _model_signature(model, base_path):
     """Everything about a PageModel that changes the document a tool should see."""
+    paths = {base_path}
+    paths.update(model.foreign_src[uid][0] for uid in model.order
+                 if uid in model.foreign_src)
+    revisions = []
+    for path in sorted(paths):
+        stat = os.stat(path)
+        revisions.append((path, stat.st_dev, stat.st_ino, stat.st_size,
+                          stat.st_mtime_ns, stat.st_ctime_ns))
     return (base_path,
             tuple(model.order),
             tuple(sorted(model.src.items())),
             tuple(sorted((u, r) for u, r in model.rotations.items() if r)),
-            tuple(sorted(model.foreign_src.items())))
+            tuple(sorted(model.foreign_src.items())), tuple(revisions))
 
 
 def ensure_view_snapshot(base_path: str) -> str:
@@ -177,6 +185,11 @@ def ensure_view_snapshot(base_path: str) -> str:
         out = os.path.join(tmp_dir, f"view_{uuid.uuid4().hex[:8]}.pdf")
         with open(out, "wb") as f:
             writer.write(f)
+        # A file changed during assembly can otherwise leave a mixed or stale
+        # view cached under the revision that existed when writing began.
+        if _model_signature(model, base_path) != sig:
+            raise RuntimeError(tr(
+                "Eine Quelldatei wurde während der Vorbereitung geändert."))
     except Exception as exc:
         if out is not None:
             try:

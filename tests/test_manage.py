@@ -111,6 +111,67 @@ def test_snapshot_failure_never_falls_back_to_the_unedited_file():
         raise AssertionError("an empty view was replaced by the original pages")
 
 
+def test_snapshot_tracks_source_revisions_and_rejects_changes_during_write():
+    import tempfile
+    from unittest.mock import patch
+    from pypdf import PdfWriter
+    import tools._base as base
+
+    tab, _panel = _manage(2, "snapshot_revision.pdf")
+    model = tab.model
+    model.order.reverse()
+    src = tab.pdf_path
+
+    def write_labels(path, labels):
+        candidate = path + ".new"
+        c = canvas.Canvas(candidate, pagesize=A4)
+        for label in labels:
+            c.drawString(100, 400, label)
+            c.showPage()
+        c.save()
+        os.replace(candidate, path)
+
+    first = base.ensure_view_snapshot(src)
+    assert _page_labels(first) == ["P2", "P1"]
+    write_labels(src, ["P3", "P4"])
+    second = base.ensure_view_snapshot(src)
+    assert second != first and _page_labels(second) == ["P4", "P3"]
+
+    foreign = os.path.join(_TMP, "snapshot_revision_foreign.pdf")
+    write_labels(foreign, ["P5"])
+    model.foreign_src[model.order[0]] = (foreign, 0)
+    third = base.ensure_view_snapshot(src)
+    assert _page_labels(third) == ["P5", "P3"]
+    write_labels(foreign, ["P6"])
+    fourth = base.ensure_view_snapshot(src)
+    assert fourth != third and _page_labels(fourth) == ["P6", "P3"]
+
+    original_write = PdfWriter.write
+    def change_source(writer, stream):
+        result = original_write(writer, stream)
+        write_labels(foreign, ["P7"])
+        return result
+
+    model.rotations[model.order[0]] = 90
+    with tempfile.TemporaryDirectory() as folder:
+        with patch.object(base, "snapshot_dir", return_value=folder), \
+             patch.object(PdfWriter, "write", change_source):
+            try:
+                base.ensure_view_snapshot(src)
+            except RuntimeError as exc:
+                assert "geändert" in str(exc)
+            else:
+                raise AssertionError("a source changed during snapshot assembly")
+        assert os.listdir(folder) == []
+    os.remove(foreign)
+    try:
+        base.ensure_view_snapshot(src)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("a missing source was hidden by a cached snapshot")
+
+
 def test_rotation_reaches_the_preview():
     """The single-page view turns the bitmap but used to keep the page's original
     width and height, so a rotated page was fitted into a portrait box, measured
