@@ -409,6 +409,21 @@ After the shared ownership and queue changes, the isolated-module suite passed
 This does not replace physical-printer testing or close the intermittent native
 crash and other lifetime investigations documented above and below.
 
+The paper settings and queue enumeration pass found two namespace collisions.
+New shop sizes cannot use the `Custom.` prefix reserved for CUPS dimension
+keys; old entries remain visible and removable, but must be renamed to print
+reliably. Validation messages now use the translation layer. A queue-reported
+stock with the same name as a shop size now keeps the queue's measured
+dimensions instead of inheriting the shop dimensions. `tests/run.py paper
+printing_paper hygiene` passed 30 tests. Physical queue behavior and legacy
+reserved-name migration still need verification.
+
+The shared subprocess watcher now stops and reaps a child when communication
+raises an unexpected exception as well as on timeout or cancellation. A test
+uses a real child and simulates a communication failure. `tests/run.py cancel
+gs_pool hygiene` passed 45 tests. This does not resolve bounded shutdown or
+subprocess descendants outside the direct child's ownership.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

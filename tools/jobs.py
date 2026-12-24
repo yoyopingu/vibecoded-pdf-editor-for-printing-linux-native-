@@ -324,6 +324,11 @@ def _watch(proc, cmd, timeout, should_stop, poll_interval=0.2):
             return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
         except subprocess.TimeoutExpired:
             pass
+        except BaseException:
+            # Communication can fail for reasons other than a timeout (for
+            # example decoding output). The job still owns the live child.
+            _stop_process(proc)
+            raise
 
 
 def _stop_process(proc):

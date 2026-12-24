@@ -100,6 +100,29 @@ def test_subprocess_timeout_shorter_than_poll_interval_is_honoured():
         raise AssertionError("a process finishing after the deadline was accepted")
 
 
+def test_communication_failure_stops_and_reaps_the_child():
+    from unittest.mock import patch
+    from tools.jobs import _watch
+
+    proc = subprocess.Popen(["sleep", "30"], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
+    try:
+        with patch.object(proc, "communicate", side_effect=ValueError("bad output")):
+            try:
+                _watch(proc, proc.args, None, lambda: False)
+            except ValueError as exc:
+                assert str(exc) == "bad output"
+            else:
+                raise AssertionError("communication failure was swallowed")
+        assert proc.poll() is not None, "child survived the failed job"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        proc.stdout.close()
+        proc.stderr.close()
+
+
 def test_cancelled_job_reports_a_failed_file_recovery():
     from tools.jobs import Job, RecoveryError
 
