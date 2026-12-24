@@ -176,6 +176,7 @@ _CACHE_MAX = 4096    # pages; a frozenset of a few short strings each
 # between pages is inflated and searched once. See _content_key.
 _stream_cache: "dict" = {}
 _STREAM_CACHE_MAX = 2048
+_PDF_DELIMITERS = frozenset(b"\x00\t\n\f\r ()<>[]{}/%")
 
 
 def document_revision(path):
@@ -221,6 +222,23 @@ def _scan(obj, found, pikepdf, rev, depth=0, seen=None):
     def _name_of(cs):
         return str(cs[0]) if isinstance(cs, pikepdf.Array) else str(cs)
 
+    def _shading(shading):
+        # A shading's colour space lives on the shading dictionary, not in
+        # the page's /ColorSpace table or a device-colour operator.
+        cs = shading.get("/ColorSpace")
+        found.add(_name_of(cs) if cs is not None else _UNKNOWN)
+
+    def _visit(child):
+        try:
+            key = child.objgen
+        except Exception:
+            key = None
+        if not key or key == (0, 0):
+            key = id(child)
+        if key not in seen:
+            seen.add(key)
+            _scan(child, found, pikepdf, rev, depth + 1, seen)
+
     res = obj.get("/Resources")
     if res is not None:
         cs_dict = res.get("/ColorSpace")
@@ -241,16 +259,28 @@ def _scan(obj, found, pikepdf, rev, depth=0, seen=None):
                         if cs is not None:
                             found.add(_name_of(cs))
                     elif subtype == pikepdf.Name("/Form"):
-                        try:
-                            key = v.objgen
-                        except Exception:
-                            key = id(v)
-                        if key not in seen:      # a form may refer to itself
-                            seen.add(key)
-                            _scan(v, found, pikepdf, rev, depth + 1, seen)
+                        _visit(v)                # a form may refer to itself
                 except Exception:
                     logging.debug("colorspace: bad /XObject entry", exc_info=True)
                     found.add(_UNKNOWN)
+        for shading in (res.get("/Shading") or {}).values():
+            try:
+                _shading(shading)
+            except Exception:
+                logging.debug("colorspace: bad /Shading entry", exc_info=True)
+                found.add(_UNKNOWN)
+        for pattern in (res.get("/Pattern") or {}).values():
+            try:
+                kind = pattern.get("/PatternType")
+                if kind == 1:
+                    _visit(pattern)
+                elif kind == 2:
+                    _shading(pattern["/Shading"])
+                else:
+                    found.add(_UNKNOWN)
+            except Exception:
+                logging.debug("colorspace: bad /Pattern entry", exc_info=True)
+                found.add(_UNKNOWN)
 
     # Always, not only when the resources gave nothing: vector fills live here
     # and nowhere else.
@@ -326,7 +356,21 @@ def _content_names(obj, pikepdf, rev):
         hit = _stream_cache.get((rev, key))
         if hit is not None:
             return hit
-    names = frozenset(colour_operators(_content_bytes(obj, pikepdf)))
+    data = _content_bytes(obj, pikepdf)
+    names = colour_operators(data)
+    # Inline images put their colour space in the content stream instead of
+    # /XObject resources. Until those dictionaries are parsed, do not let an
+    # accompanying gray operator classify an RGB inline image as gray-only.
+    # The conservative token search can also match text and binary bytes.
+    pos = data.find(b"BI")
+    while pos >= 0:
+        end = pos + 2
+        if ((pos == 0 or data[pos - 1] in _PDF_DELIMITERS) and
+                (end == len(data) or data[end] in _PDF_DELIMITERS)):
+            names.add(_UNKNOWN)
+            break
+        pos = data.find(b"BI", end)
+    names = frozenset(names)
     if key is not None:
         _remember_in(_stream_cache, (rev, key), names, _STREAM_CACHE_MAX)
     return names

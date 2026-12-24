@@ -615,6 +615,53 @@ def test_colour_scan_reads_resources_and_content_stream():
     assert describe(names) == "RGB + CMYK"
 
 
+def test_colour_scan_follows_patterns_and_shadings():
+    import pikepdf
+    from tools.colorspace import is_grey_only, page_colorspaces
+
+    path = os.path.join(_TMP, "colour_patterns_shading.pdf")
+    with pikepdf.new() as pdf:
+        for kind in ("tiling", "shading", "shading_pattern"):
+            page = pdf.add_blank_page(page_size=(200, 200))
+            page.obj["/Contents"] = pikepdf.Stream(pdf, b"0 g 0 0 20 20 re f")
+            resources = pikepdf.Dictionary()
+            page.obj["/Resources"] = resources
+            shading = pikepdf.Dictionary(ShadingType=2,
+                                         ColorSpace=pikepdf.Name("/DeviceCMYK"))
+            if kind == "tiling":
+                pattern = pikepdf.Stream(pdf, b"1 0 0 rg 0 0 20 20 re f")
+                pattern["/PatternType"] = 1
+                pattern["/Resources"] = pikepdf.Dictionary()
+                resources["/Pattern"] = pikepdf.Dictionary(P0=pattern)
+            elif kind == "shading":
+                resources["/Shading"] = pikepdf.Dictionary(S0=shading)
+            else:
+                resources["/Pattern"] = pikepdf.Dictionary(P0=pikepdf.Dictionary(
+                    PatternType=2, Shading=shading))
+        pdf.save(path)
+
+    for index, expected in enumerate(("/DeviceRGB", "/DeviceCMYK", "/DeviceCMYK")):
+        names = page_colorspaces(path, index)
+        assert expected in names, names
+        assert not is_grey_only(names), names
+
+
+def test_inline_images_are_not_assumed_grey_from_other_page_content():
+    import pikepdf
+    from tools.colorspace import is_grey_only, page_colorspaces
+
+    path = os.path.join(_TMP, "colour_inline_image.pdf")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(200, 200))
+        page.obj["/Contents"] = pikepdf.Stream(
+            pdf, b"0 g 0 0 20 20 re f\nBI /W 1 /H 1 /CS /RGB /BPC 8 "
+                 b"ID \xff\x00\x00 EI")
+        pdf.save(path)
+    names = page_colorspaces(path, 0)
+    assert "/DeviceGray" in names
+    assert not is_grey_only(names), names
+
+
 def test_an_unreadable_page_is_not_called_grey():
     """Nothing found means the page could not be read. Treating that as grey
     would make the greyscale tool skip converting it."""
