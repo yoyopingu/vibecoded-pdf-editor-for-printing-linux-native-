@@ -25,6 +25,7 @@ and goes the same way.
 import logging
 import os
 import tempfile
+import threading
 
 from tools.i18n import tr
 from tools.temp_ownership import abandoned_by_dead_process, owned_prefix
@@ -58,6 +59,10 @@ def is_locked(path):
 
 
 _UNLOCKED_COPIES: set = set()   # decrypted files this run wrote
+_UNLOCKED_LOCK = threading.Lock()
+_UNLOCKED_LEASES: dict = {}
+_UNLOCKED_RETIRED: set = set()
+_UNLOCKED_RETAINED: set = set()
 
 
 def unlocked_dir():
@@ -73,7 +78,8 @@ def unlock_to_temp(path, password):
 
     The copy is the document without the protection its owner put on it, so
     it is written readable only by the user running the application and is
-    deleted again when the tab closes or the application quits. It used to be
+    deleted when the tab closes and its readers finish, or when the application
+    quits if copied pages still refer to it. It used to be
     written with whatever the umask gave — 0644 on this machine — into a
     directory every account on the machine can read, and then left there for
     good: a customer's protected file, unprotected, on the counter's shared
@@ -100,15 +106,34 @@ def unlock_to_temp(path, password):
         os.chmod(dest, 0o600)      # pikepdf may have replaced the file
     except OSError:
         logging.debug("could not restrict %s", dest, exc_info=True)
-    _UNLOCKED_COPIES.add(dest)
+    with _UNLOCKED_LOCK:
+        _UNLOCKED_COPIES.add(dest)
     return dest
 
 
-def discard_unlocked_copy(path):
-    """Delete one decrypted copy, if it is one of ours."""
-    if not path or path not in _UNLOCKED_COPIES:
-        return
+def lease_unlocked_copies(paths):
+    """Keep decrypted inputs until their background readers actually finish."""
+    with _UNLOCKED_LOCK:
+        unique = tuple(dict.fromkeys(paths))
+        for path in unique:
+            if not os.path.isfile(path):
+                raise FileNotFoundError(path)
+        leased = tuple(path for path in unique if path in _UNLOCKED_COPIES)
+        for path in leased:
+            _UNLOCKED_LEASES[path] = _UNLOCKED_LEASES.get(path, 0) + 1
+        return leased
+
+
+def retain_unlocked_copy(path):
+    """A copied page may survive in another model or undo history until exit."""
+    with _UNLOCKED_LOCK:
+        if path in _UNLOCKED_COPIES:
+            _UNLOCKED_RETAINED.add(path)
+
+
+def _remove_unlocked_copy(path):
     _UNLOCKED_COPIES.discard(path)
+    _UNLOCKED_RETIRED.discard(path)
     try:
         os.remove(path)
     except OSError:
@@ -116,10 +141,38 @@ def discard_unlocked_copy(path):
                       exc_info=True)
 
 
+def release_unlocked_copies(paths):
+    with _UNLOCKED_LOCK:
+        for path in paths:
+            count = _UNLOCKED_LEASES[path] - 1
+            if count:
+                _UNLOCKED_LEASES[path] = count
+            else:
+                del _UNLOCKED_LEASES[path]
+                if path in _UNLOCKED_RETIRED and path not in _UNLOCKED_RETAINED:
+                    _remove_unlocked_copy(path)
+
+
+def discard_unlocked_copy(path):
+    """Retire a decrypted copy, deleting it after its final reader."""
+    with _UNLOCKED_LOCK:
+        if path not in _UNLOCKED_COPIES:
+            return
+        if _UNLOCKED_LEASES.get(path) or path in _UNLOCKED_RETAINED:
+            _UNLOCKED_RETIRED.add(path)
+        else:
+            _remove_unlocked_copy(path)
+
+
 def discard_all_unlocked_copies():
-    """Delete every decrypted copy this run wrote. For shutdown."""
-    for path in list(_UNLOCKED_COPIES):
-        discard_unlocked_copy(path)
+    """Retire every copy at shutdown; a running reader still keeps its input."""
+    with _UNLOCKED_LOCK:
+        _UNLOCKED_RETAINED.clear()
+        for path in list(_UNLOCKED_COPIES):
+            if _UNLOCKED_LEASES.get(path):
+                _UNLOCKED_RETIRED.add(path)
+            else:
+                _remove_unlocked_copy(path)
 
 
 def sweep_orphan_unlocked_copies():

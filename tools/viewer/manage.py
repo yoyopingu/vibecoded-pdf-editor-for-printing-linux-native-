@@ -17,6 +17,7 @@ from tools.export import export_pdf_parts
 from tools.i18n import tr
 from tools.jobs import Cancelled, Progress, submit
 from tools.pagebox import displayed_size, write_view_pages
+from tools.pdf_access import retain_unlocked_copy
 from tools.scrollbar import use_slim_scrollbars
 from tools.theme import _TV, _register_themed
 from tools.viewer.model import _parse_positions, _positions_to_str
@@ -428,6 +429,7 @@ class ManagePanel(QWidget):
         for u in self.model.order:
             if u in self.model.selected:
                 path, orig = self.model.page_source(u, self.pdf_path)
+                retain_unlocked_copy(path)
                 rot = self.model.rotations.get(u, 0)
                 ManagePanel._shared_clipboard.append((path, orig, rot))
         n = len(ManagePanel._shared_clipboard)

@@ -759,8 +759,8 @@ class PageViewerPanel(QWidget):
             except Exception:
                 logging.debug("close: removing the view snapshot failed",
                               exc_info=True)
-            # If this tab was showing a locked document, its open file is the
-            # decrypted copy. That one does not wait for the quit.
+            # A decrypted copy can be retired here, but a worker or copied
+            # page may still need it after this tab is gone.
             try:
                 from tools.pdf_access import discard_unlocked_copy
                 discard_unlocked_copy(w.pdf_path)

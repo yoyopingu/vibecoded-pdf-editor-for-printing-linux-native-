@@ -3,12 +3,15 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from unittest.mock import patch
 
 import pikepdf
 import tools._base as base
 import tools.pdf_access as access
 from tools.temp_ownership import abandoned_by_dead_process
+from tests.support import _app
 
 
 def test_sweep_preserves_live_and_unknown_owners_and_removes_dead_owners():
@@ -67,3 +70,75 @@ def test_failed_unlock_does_not_leave_a_temporary_file():
             else:
                 raise AssertionError("wrong password was accepted")
             assert os.listdir(destination) == []
+
+
+def _unlocked_fixture(root):
+    source = os.path.join(root, "source.pdf")
+    document = pikepdf.new()
+    document.add_blank_page()
+    document.save(source, encryption=pikepdf.Encryption(user="secret", owner="secret"))
+    document.close()
+    with patch.object(access, "unlocked_dir", return_value=root):
+        return access.unlock_to_temp(source, "secret")
+
+
+def test_unlocked_source_survives_tab_cleanup_until_background_job_finishes():
+    class Panel(base.BasePanel):
+        def build_ui(self, _layout):
+            pass
+
+    started, release = threading.Event(), threading.Event()
+    results = []
+    with tempfile.TemporaryDirectory() as root:
+        path = _unlocked_fixture(root)
+        panel = Panel()
+
+        def work(_report):
+            started.set()
+            if release.wait(5):
+                with pikepdf.open(path) as pdf:
+                    results.append(len(pdf.pages))
+
+        try:
+            panel.run_async(work, on_done=lambda _value: None, source_paths=(path,))
+            job = panel._async_job
+            assert started.wait(2)
+            access.discard_unlocked_copy(path)
+            assert os.path.exists(path)
+            release.set()
+            deadline = time.monotonic() + 5
+            while not job.is_finished and time.monotonic() < deadline:
+                _app.processEvents()
+                time.sleep(.005)
+            assert job.is_finished and results == [1]
+            assert not os.path.exists(path)
+        finally:
+            release.set()
+            access.discard_unlocked_copy(path)
+            panel.deleteLater()
+            _app.processEvents()
+
+
+def test_copied_unlocked_page_survives_tab_cleanup_until_shutdown():
+    from types import SimpleNamespace
+    from tools.viewer.manage import ManagePanel
+    from tools.viewer.model import PageModel
+
+    with tempfile.TemporaryDirectory() as root:
+        path = _unlocked_fixture(root)
+        model = PageModel(1)
+        model.selected = {model.order[0]}
+        fake = SimpleNamespace(model=model, pdf_path=path,
+                               status=SimpleNamespace(setText=lambda _text: None))
+        try:
+            ManagePanel._copy(fake)
+            assert ManagePanel._shared_clipboard == [(path, 0, 0)]
+            access.discard_unlocked_copy(path)
+            assert os.path.exists(path)
+            with pikepdf.open(path) as pdf:
+                assert len(pdf.pages) == 1
+            access.discard_all_unlocked_copies()
+            assert not os.path.exists(path)
+        finally:
+            ManagePanel._shared_clipboard = []
+            access.discard_all_unlocked_copies()

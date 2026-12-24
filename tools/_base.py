@@ -89,6 +89,26 @@ def _release_snapshots(paths):
                     _remove_snapshot(path)
 
 
+def _lease_source_paths(paths):
+    """Lease both flattened views and decrypted inputs used by a reader."""
+    from tools.pdf_access import lease_unlocked_copies
+    paths = tuple(paths)
+    snapshots = _lease_snapshots(paths)
+    try:
+        unlocked = lease_unlocked_copies(paths)
+    except Exception:
+        _release_snapshots(snapshots)
+        raise
+    return snapshots, unlocked
+
+
+def _release_source_paths(leases):
+    from tools.pdf_access import release_unlocked_copies
+    snapshots, unlocked = leases
+    _release_snapshots(snapshots)
+    release_unlocked_copies(unlocked)
+
+
 def snapshot_dir():
     """Where the flattened copies live."""
     return os.path.join(tempfile.gettempdir(), "copyshop_view")
@@ -858,17 +878,17 @@ class BasePanel(QWidget):
         # has returned. _restore is also hung off `finished`, so a cancelled job
         # still gives the button back.
         from tools.jobs import Progress, submit
-        leases = ()
+        leases = ((), ())
         try:
-            leases = _lease_snapshots(source_paths)
+            leases = _lease_source_paths(source_paths)
             job = submit(
                 lambda job: work_fn(Progress(job)),
                 owner=self, name=type(self).__name__,
                 on_progress=_progress, on_done=_done, on_error=_error,
                 on_finished=_restore,
-                on_cleanup=lambda: _release_snapshots(leases))
+                on_cleanup=lambda: _release_source_paths(leases))
         except Exception:
-            _release_snapshots(leases)
+            _release_source_paths(leases)
             _restore()
             raise
         self._async_job = job

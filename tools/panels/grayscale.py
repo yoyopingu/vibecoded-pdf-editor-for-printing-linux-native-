@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QGroupBox, QRadioB
 from PyQt6.QtCore import Qt, QTimer, QEvent
 from PyQt6.QtGui import QPixmap, QPainter, QColor
 from tools.app_state import AppState
-from tools._base import (BasePanel, _lease_snapshots, _release_snapshots,
+from tools._base import (BasePanel, _lease_source_paths, _release_source_paths,
                          make_label, make_separator)
 from tools.colorspace import is_grey_only, page_colorspaces, scan_document
 from tools.ghostscript import (failed, ghostscript_binary, page_range_flags,
@@ -35,11 +35,11 @@ class _LeasedThumbTask(_ThumbTask):
 
     def __init__(self, gen, cidx, path, pidx, rot, render_w, signals):
         super().__init__(gen, cidx, path, pidx, rot, render_w, signals)
-        self._snapshot_lease = _lease_snapshots((path,))
+        self._snapshot_lease = _lease_source_paths((path,))
 
     def _queue_discard(self):
-        lease, self._snapshot_lease = self._snapshot_lease, ()
-        _release_snapshots(lease)
+        lease, self._snapshot_lease = self._snapshot_lease, ((), ())
+        _release_source_paths(lease)
 
     def run(self):
         try:
