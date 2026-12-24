@@ -39,7 +39,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Document export | Snapshot completeness and visible boxes; per-page render isolation; EPUB reader cleanup; overwrite confirmation for dangling symlinks; rollback, recovery and cancellation during publication. | Format-specific fidelity, uncommon filesystems, concurrent filesystem changes and other UI paths still need review. |
 | OCR | Both backends now produce a staged PDF, validate its page count and check cancellation before publication. `ocrmypdf` runs through the cancellable job runner; the Tesseract fallback renders one page at a time through cancellable `pdftoppm`, skips rendering already-searchable pages, and retains skipped form fields. Removed the unused `pdf2image` dependency. | PDF materialization and the language-list probe remain synchronous within the worker, and the PDF writer still holds accumulated output data. OCR accuracy, unusual forms and all backend-specific error cases were not exhaustively audited. |
 | Other tool output | Staged publication for forms, CMYK, compression, PDF/X and page numbering; page-count validation where fixed. Page numbering now captures settings on the GUI thread and stamps in a cancellable background job, leasing its view snapshot until completion. | These changes reviewed specific failure paths, not the full implementation of those tools. Numbering checks cancellation before publication, but like other panel jobs has a small race between that check and publication. |
-| Form field ownership | Loaded form fields are bound to the active page model and source revisions. Late reads from another view are ignored, and saving checks the context both before and after the file dialog. | The field-type and flattening algorithms were not comprehensively reviewed. A source may still change after a worker starts, and snapshot lifetime remains a shared follow-up. |
+| Form fields and ownership | Loaded form fields are bound to the active page model and source revisions. Late reads from another view are ignored, and saving checks the context both before and after the file dialog. Button fields use the PDF's actual checkbox export value or radio choices; push buttons are not written as values, and missing or inconsistent button states stop loading. | Choice, signature, read-only and other field types, as well as flattening, were not comprehensively reviewed. Existing controls can remain visible after a tab switch, although saving stale values is rejected. A source may still change after a worker starts, and snapshot lifetime remains a shared follow-up. |
 
 The printing suite passed 120 tests during the imposition work; affected
 print-imposition and handling tests were rerun after the booklet publication
@@ -152,6 +152,10 @@ The cross-process temporary ownership change passed `tests/run.py temp_ownership
 The page-numbering background-job change passed `tests/run.py visible_page`
 (9 tests), `tests/run.py tools_misc` (24 tests), `tests/run.py cancel` (18
 tests across two modules), and `tests/run.py hygiene` (5 tests).
+
+The form button field change passed `tests/run.py tools_misc` (25 tests),
+`tests/run.py printing_forms` (10 tests), `tests/run.py visible_page` (9 tests)
+and `tests/run.py hygiene` (5 tests).
 
 ## Follow-up findings from the page-manager pass
 

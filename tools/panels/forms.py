@@ -4,7 +4,8 @@ annotations with them, into the page content.
 """
 import os, shutil, gc
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
-from PyQt6.QtWidgets import QVBoxLayout, QPushButton, QLineEdit, QGroupBox, QCheckBox, QScrollArea, QWidget, QFrame
+from PyQt6.QtWidgets import (QVBoxLayout, QPushButton, QLineEdit, QGroupBox,
+                             QCheckBox, QComboBox, QScrollArea, QWidget, QFrame)
 from tools._base import BasePanel
 from tools._base import _model_signature
 from tools.app_state import AppState
@@ -156,14 +157,38 @@ class FormsPanel(BasePanel):
                 item.widget().deleteLater()
         if not fields:
             self.log.log(tr("Keine Formularfelder gefunden.")); return
-        for name, ft, val in fields:
+        for name, ft, val, states, flags in fields:
             if ft == "/Btn":
-                w = QCheckBox(); w.setChecked(str(val) in ("/Yes", "/On", "Yes", "On"))
+                # Push buttons are actions, not editable values. Treat radio
+                # groups as choices and preserve the checkbox's export name.
+                if flags & (1 << 16):
+                    continue
+                on_states = [state for state in states if state != "/Off"]
+                if flags & (1 << 15) or len(on_states) > 1:
+                    w = QComboBox()
+                    choices = list(states)
+                    if val in ("", "/Off") and "/Off" not in choices:
+                        choices.insert(0, "/Off")
+                    for state in choices:
+                        w.addItem(tr("Keine Auswahl") if state == "/Off"
+                                  else state.lstrip("/"), state)
+                    selected = w.findData(val or "/Off")
+                    if selected < 0:
+                        w.addItem(val.lstrip("/"), val)
+                        selected = w.count() - 1
+                    w.setCurrentIndex(selected)
+                else:
+                    w = QCheckBox()
+                    w.setProperty("form_on_value", on_states[0])
+                    w.setChecked(val == on_states[0])
             else:
                 w = QLineEdit(); w.setText(str(val) if val else "")
             self._fields[name] = w
             self.form_vbox.addLayout(row(name, w))
-        self.log.log(tr('{p0} Feld(er) geladen.').format(p0=len(fields)))
+        if self._fields:
+            self.log.log(tr('{p0} Feld(er) geladen.').format(p0=len(self._fields)))
+        else:
+            self.log.log(tr("Keine Formularfelder gefunden."))
 
     def _run_action(self):
         # Read widget values here; writing and optional flattening go to a worker.
@@ -178,8 +203,9 @@ class FormsPanel(BasePanel):
         # changed while the operator chose the destination.
         if not self._context_matches(self._fields_context):
             raise ValueError(tr("Das Dokument wurde geändert. Bitte Formularfelder erneut laden."))
-        data = {name: ("/Yes" if (isinstance(w, QCheckBox) and w.isChecked()) else
-                       "/Off" if isinstance(w, QCheckBox) else w.text())
+        data = {name: (w.property("form_on_value") if w.isChecked() else "/Off")
+                if isinstance(w, QCheckBox) else
+                w.currentData() if isinstance(w, QComboBox) else w.text()
                 for name, w in self._fields.items()}
         flatten = self.flatten.isChecked()
 
@@ -206,8 +232,19 @@ def _read_fields(src, report):
     fields = PdfReader(src, strict=False).get_fields()
     if not fields:
         return []
-    return [(name, field.get("/FT", ""), field.get("/V", ""))
-            for name, field in fields.items()]
+    result = []
+    for name, field in fields.items():
+        ft = str(field.get("/FT", ""))
+        value = str(field.get("/V", ""))
+        flags = int(field.get("/Ff", 0))
+        states = [str(state) for state in field.get("/_States_", [])]
+        if ft == "/Btn" and not flags & (1 << 16):
+            if not any(state != "/Off" for state in states):
+                raise ValueError(tr("Die Auswahlwerte des Formularfelds „{p0}“ konnten nicht gelesen werden.").format(p0=name))
+            if value not in ("", "/Off") and value not in states:
+                raise ValueError(tr("Der Wert des Formularfelds „{p0}“ ist ungültig.").format(p0=name))
+        result.append((name, ft, value, states, flags))
+    return result
 
 
 def _fill_form(src, out, data, flatten, report):

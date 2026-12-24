@@ -301,6 +301,54 @@ def test_form_flatten_keeps_the_filled_values():
     assert "/AcroForm" not in r.trailer["/Root"], "the form was not flattened"
 
 
+def test_form_buttons_preserve_checkbox_export_values_and_radio_choices():
+    import pikepdf
+    from PyQt6.QtWidgets import QCheckBox, QComboBox
+
+    original = os.path.join(_TMP, "form_button_original.pdf")
+    src = os.path.join(_TMP, "form_button_custom.pdf")
+    c = canvas.Canvas(original, pagesize=A4)
+    c.acroForm.checkbox(name="approved", checked=True, x=100, y=700)
+    c.acroForm.radio(name="colour", value="Red", selected=True, x=100, y=650)
+    c.acroForm.radio(name="colour", value="Blue", selected=False, x=140, y=650)
+    c.showPage(); c.save()
+    with pikepdf.open(original) as pdf:
+        checkbox = next(a for a in pdf.pages[0].Annots if a.get("/T") == "approved")
+        normal = checkbox.AP.N
+        normal["/Approved"] = normal["/Yes"]
+        del normal["/Yes"]
+        checkbox.V = pikepdf.Name("/Approved")
+        checkbox.AS = pikepdf.Name("/Approved")
+        pdf.save(src)
+
+    _open(src)
+    panel = FormsPanel(); _sync_async(panel)
+    panel.log.log = lambda *_args, **_kwargs: None
+    panel.open_result = lambda *_args: None
+    out = os.path.join(_TMP, "form_button_result.pdf")
+    panel.save_pdf = lambda *_args: out
+    try:
+        panel._load()
+        checkbox, radio = panel._fields["approved"], panel._fields["colour"]
+        assert isinstance(checkbox, QCheckBox) and checkbox.isChecked()
+        assert isinstance(radio, QComboBox) and radio.currentData() == "/Red"
+        radio.setCurrentIndex(radio.findData("/Blue"))
+        panel.flatten.setChecked(False)
+        panel._run_action()
+        reader = PdfReader(out)
+        result = reader.get_fields()
+        assert result["approved"]["/V"] == "/Approved"
+        assert result["colour"]["/V"] == "/Blue"
+        annotations = [item.get_object() for item in reader.pages[0]["/Annots"]]
+        assert annotations[0]["/AS"] == "/Approved"
+        assert [item["/AS"] for item in annotations[1:]] == ["/Off", "/Blue"]
+        checkbox.setChecked(False)
+        panel._run_action()
+        assert PdfReader(out).get_fields()["approved"]["/V"] == "/Off"
+    finally:
+        panel.deleteLater(); _app.processEvents()
+
+
 def test_form_fields_remain_bound_to_the_loaded_document_view():
     from tools.i18n import tr
     src = os.path.join(_TMP, "form_context_src.pdf")

@@ -47,6 +47,10 @@ def tr(text: str) -> str:
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
     "Bitte zuerst Formularfelder laden.": "Please load the form fields first.",
+    "Die Auswahlwerte des Formularfelds „{p0}“ konnten nicht gelesen werden.":
+        "The choices for form field “{p0}” could not be read.",
+    "Der Wert des Formularfelds „{p0}“ ist ungültig.":
+        "The value of form field “{p0}” is invalid.",
     "Das Dokument wurde geändert. Bitte Formularfelder erneut laden.":
         "The document has changed. Please reload the form fields.",
     "Eine Quelldatei wurde während der Vorbereitung geändert.":
