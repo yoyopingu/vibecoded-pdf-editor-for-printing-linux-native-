@@ -130,6 +130,7 @@ def _expect_line(proc, prefix, timeout=25.0):
 
 
 def test_forwarded_launch_does_not_sweep_live_instance_files():
+    import subprocess
     import tempfile
     from unittest.mock import MagicMock, patch
     import tools._base as base
@@ -142,8 +143,10 @@ def test_forwarded_launch_does_not_sweep_live_instance_files():
         view_dir = os.path.join(root, "view")
         unlock_dir = os.path.join(root, "unlocked")
         os.mkdir(view_dir); os.mkdir(unlock_dir)
-        view = os.path.join(view_dir, "view_other_process.pdf")
-        unlocked = os.path.join(unlock_dir, "other_process.pdf")
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait()
+        view = os.path.join(view_dir, f"view_p{child.pid}_orphan.pdf")
+        unlocked = os.path.join(unlock_dir, f"unlocked_p{child.pid}_orphan.pdf")
         for path in (view, unlocked):
             with open(path, "wb") as stream:
                 stream.write(b"in use")
@@ -779,7 +782,10 @@ def test_a_decrypted_copy_is_private_and_does_not_outlive_its_tab():
 
     # And a run that crashed leaves some for the next start to clear.
     os.makedirs(PA.unlocked_dir(), exist_ok=True)
-    orphan = os.path.join(PA.unlocked_dir(), "left_behind_by_a_crash.pdf")
+    import subprocess
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    orphan = os.path.join(PA.unlocked_dir(), f"unlocked_p{child.pid}_crash.pdf")
     with open(orphan, "wb") as f:
         f.write(b"%PDF-1.4\n")
     PA.sweep_orphan_unlocked_copies()

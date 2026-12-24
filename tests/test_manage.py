@@ -1196,7 +1196,7 @@ def test_quitting_and_restarting_leave_no_flattened_copies_behind():
     """Two halves of the same leak: what this run made goes on the way out,
     and what a run that crashed left behind goes at the next start. A snapshot
     is only ever a cache, so removing one costs a rewrite at worst."""
-    import glob, os, shutil
+    import glob, os, shutil, subprocess, sys
     import tools._base as B
     from tools._base import ensure_view_snapshot
     from tools.viewer.model import PageModel
@@ -1223,7 +1223,9 @@ def test_quitting_and_restarting_leave_no_flattened_copies_behind():
     # A run that died leaves files nothing is tracking; the next start clears
     # them — and touches nothing that is not one of ours.
     os.makedirs(B.snapshot_dir(), exist_ok=True)
-    orphan  = os.path.join(B.snapshot_dir(), "view_deadbeef.pdf")
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    orphan  = os.path.join(B.snapshot_dir(), f"view_p{child.pid}_deadbeef.pdf")
     foreign = os.path.join(B.snapshot_dir(), "not_ours.pdf")
     for p in (orphan, foreign):
         with open(p, "wb") as f:

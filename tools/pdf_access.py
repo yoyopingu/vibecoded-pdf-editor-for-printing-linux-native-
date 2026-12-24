@@ -27,6 +27,7 @@ import os
 import tempfile
 
 from tools.i18n import tr
+from tools.temp_ownership import abandoned_by_dead_process, owned_prefix
 
 
 def encryption_state(path):
@@ -81,13 +82,20 @@ def unlock_to_temp(path, password):
     import pikepdf
     out_dir = unlocked_dir()
     os.makedirs(out_dir, exist_ok=True)
-    stem = os.path.splitext(os.path.basename(path))[0]
     # mkstemp creates with 0600 already, and creating it before pikepdf writes
     # leaves no moment where the decrypted bytes exist under a wider mode.
-    fd, dest = tempfile.mkstemp(prefix=f"{stem}_", suffix=".pdf", dir=out_dir)
+    fd, dest = tempfile.mkstemp(prefix=owned_prefix("unlocked"), suffix=".pdf", dir=out_dir)
     os.close(fd)
-    with pikepdf.open(path, password=password) as pdf:
-        pdf.save(dest)
+    try:
+        with pikepdf.open(path, password=password) as pdf:
+            pdf.save(dest)
+    except Exception:
+        try:
+            os.remove(dest)
+        except OSError:
+            logging.debug("could not remove incomplete decrypted copy %s", dest,
+                          exc_info=True)
+        raise
     try:
         os.chmod(dest, 0o600)      # pikepdf may have replaced the file
     except OSError:
@@ -115,17 +123,10 @@ def discard_all_unlocked_copies():
 
 
 def sweep_orphan_unlocked_copies():
-    """Remove decrypted copies left behind by a run that could not clean up.
-
-    A crash, a kill, or any version of this application from before these
-    existed — which is every copy written before today. Unlike a view
-    snapshot, one of these is a document with its protection taken off, so
-    leaving it is worse than losing it: re-opening the file asks for the
-    password again, which is the behaviour the owner expects anyway.
-    """
+    """Remove tagged decrypted copies only when their owning process is gone."""
     try:
         for name in os.listdir(unlocked_dir()):
-            if not name.endswith(".pdf"):
+            if not abandoned_by_dead_process(name, "unlocked"):
                 continue
             path = os.path.join(unlocked_dir(), name)
             if path in _UNLOCKED_COPIES:

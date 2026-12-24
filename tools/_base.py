@@ -118,17 +118,12 @@ def discard_all_snapshots():
 
 
 def sweep_orphan_snapshots():
-    """Remove flattened copies left behind by runs that did not get to clean up.
-
-    A crash, a kill, or any version of this application from before the two
-    functions above existed. Safe at startup because nothing of ours is on
-    disk yet, and because a snapshot is only ever a cache — ensure_view_snapshot
-    checks the file is still there and writes it again if it is not.
-    """
+    """Remove tagged snapshots only when their owning process is gone."""
+    from tools.temp_ownership import abandoned_by_dead_process
     try:
         for name in os.listdir(snapshot_dir()):
-            if not name.startswith("view_") or not name.endswith(".pdf"):
-                continue        # not ours; leave anything else alone
+            if not abandoned_by_dead_process(name, "view"):
+                continue
             path = os.path.join(snapshot_dir(), name)
             with _SNAPSHOT_LOCK:
                 if path not in _SNAPSHOT_PATHS and path not in _RETIRED_SNAPSHOTS:
@@ -213,8 +208,9 @@ def ensure_view_snapshot(base_path: str) -> str:
         write_view_pages(writer, sources, rotations)
         tmp_dir = snapshot_dir()
         os.makedirs(tmp_dir, exist_ok=True)
-        out = os.path.join(tmp_dir, f"view_{uuid.uuid4().hex[:8]}.pdf")
-        with open(out, "wb") as f:
+        from tools.temp_ownership import owned_prefix
+        fd, out = tempfile.mkstemp(prefix=owned_prefix("view"), suffix=".pdf", dir=tmp_dir)
+        with os.fdopen(fd, "wb") as f:
             writer.write(f)
         # A file changed during assembly can otherwise leave a mixed or stale
         # view cached under the revision that existed when writing began.

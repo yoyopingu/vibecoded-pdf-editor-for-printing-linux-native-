@@ -70,9 +70,8 @@ def main():
     app.aboutToQuit.connect(shutdown_render_queue)
 
     # The flattened copies the tools read from are whole documents in the temp
-    # directory. Take ours with us on the way out, and clear what a run that
-    # crashed — or any version from before this existed — left behind. A
-    # forwarded launch returned above, before it could touch the live cache.
+    # directory. Take ours with us on the way out, and clear tagged copies
+    # from processes that are gone. Older untagged files have unknown owners.
     from tools._base import discard_all_snapshots, sweep_orphan_snapshots
     sweep_orphan_snapshots()
     app.aboutToQuit.connect(discard_all_snapshots)
