@@ -225,6 +225,12 @@ avoiding a pathname replacement followed by a best-effort permission change.
 It passed `tests/run.py temp_ownership` (13 tests) and two focused app tests
 for private unlocked copies and password handling, using a private TMPDIR.
 
+Unlocking now reports an I/O or parsing failure as an open error instead of
+calling it an incorrect password, and a newly decrypted copy is retired when
+the tab cannot be constructed. `tests/run.py temp_ownership hygiene` passed
+20 tests; the existing password-handling app regression also passed with a
+private TMPDIR.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

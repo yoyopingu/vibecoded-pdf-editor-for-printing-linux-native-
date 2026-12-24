@@ -72,6 +72,39 @@ def test_failed_unlock_does_not_leave_a_temporary_file():
             assert os.listdir(destination) == []
 
 
+def test_unlock_reports_io_failure_instead_of_claiming_wrong_password():
+    with patch.object(access, "is_locked", return_value=True), \
+         patch.object(access, "ask_password", return_value="secret") as prompt, \
+         patch.object(access, "unlock_to_temp", side_effect=OSError("disk full")), \
+         patch("PyQt6.QtWidgets.QMessageBox.question") as retry, \
+         patch("PyQt6.QtWidgets.QMessageBox.critical") as error:
+        assert access.ensure_openable("customer.pdf") is None
+        assert prompt.call_count == 1
+        assert not retry.called
+        assert error.called and "disk full" in error.call_args.args[2]
+
+
+def test_failed_tab_open_retires_only_the_newly_unlocked_copy():
+    from tools.viewer.panel import PageViewerPanel
+
+    with tempfile.TemporaryDirectory() as root:
+        path = _unlocked_fixture(root)
+        viewer = PageViewerPanel()
+        try:
+            with patch.object(access, "ensure_openable", return_value=path), \
+                 patch("tools.viewer.panel.PdfTab", side_effect=ValueError("bad PDF")), \
+                 patch("tools.viewer.panel.QMessageBox.critical"):
+                assert viewer._add_pdf_tab(path) is None
+                assert os.path.exists(path), "an existing source was retired"
+                assert viewer._add_pdf_tab(os.path.join(root, "encrypted.pdf")) is None
+                assert not os.path.exists(path), "failed open leaked the new decrypted copy"
+        finally:
+            viewer.close()
+            viewer.deleteLater()
+            _app.processEvents()
+            access.discard_all_unlocked_copies()
+
+
 def _unlocked_fixture(root):
     source = os.path.join(root, "source.pdf")
     document = pikepdf.new()

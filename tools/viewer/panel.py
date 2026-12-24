@@ -626,6 +626,7 @@ class PageViewerPanel(QWidget):
         opened = ensure_openable(path, self)
         if opened is None:
             return              # cancelled at the password prompt
+        newly_unlocked = opened != path
         path = opened
         # A damaged, encrypted or truncated PDF makes this raise. Unhandled in a
         # slot, PyQt takes the whole process down — so a single bad file killed
@@ -634,6 +635,9 @@ class PageViewerPanel(QWidget):
             tab = PdfTab(path)
         except Exception as e:
             logging.exception("open failed: %s", path)
+            if newly_unlocked:
+                from tools.pdf_access import discard_unlocked_copy
+                discard_unlocked_copy(path)
             QMessageBox.critical(
                 self, tr("Datei konnte nicht geoeffnet werden"),
                 tr('{p0}\n\n{p1}').format(p0=os.path.basename(path), p1=e))

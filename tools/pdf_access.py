@@ -244,6 +244,7 @@ def ensure_openable(path, parent=None):
     if not is_locked(path):
         return path
 
+    import pikepdf
     from PyQt6.QtWidgets import QMessageBox
     while True:
         password = ask_password(path, parent)
@@ -251,8 +252,7 @@ def ensure_openable(path, parent=None):
             return None
         try:
             return unlock_to_temp(path, password)
-        except Exception:
-            logging.debug("unlocking %s failed", path, exc_info=True)
+        except pikepdf.PasswordError:
             again = QMessageBox.question(
                 parent, tr("Passwort falsch"),
                 tr("Das Passwort wurde nicht akzeptiert. Erneut versuchen?"),
@@ -260,3 +260,11 @@ def ensure_openable(path, parent=None):
                 QMessageBox.StandardButton.Yes)
             if again != QMessageBox.StandardButton.Yes:
                 return None
+        except Exception as exc:
+            # Disk and parsing failures are not incorrect passwords. Retrying
+            # the prompt cannot fix them and hides the actionable error.
+            logging.exception("unlocking %s failed", path)
+            QMessageBox.critical(
+                parent, tr("Datei konnte nicht geoeffnet werden"),
+                tr('{p0}\n\n{p1}').format(p0=os.path.basename(path), p1=exc))
+            return None
