@@ -12,7 +12,8 @@ from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QGroupBox, QRadioB
 from PyQt6.QtCore import Qt, QTimer, QEvent
 from PyQt6.QtGui import QPixmap, QPainter, QColor
 from tools.app_state import AppState
-from tools._base import BasePanel, make_label, make_separator
+from tools._base import (BasePanel, _lease_snapshots, _release_snapshots,
+                         make_label, make_separator)
 from tools.colorspace import is_grey_only, page_colorspaces, scan_document
 from tools.ghostscript import (failed, ghostscript_binary, page_range_flags,
                                run_chunked, unlink)
@@ -27,6 +28,24 @@ from tools.thumbnail_size import default_card_width, card_height
 from tools.preview_status import PreviewStatusBar
 from tools.scrollbar import use_slim_scrollbars
 from tools.viewer.navigation import DocumentNavigation
+
+
+class _LeasedThumbTask(_ThumbTask):
+    """Keep a flattened view alive until this render finishes or is dropped."""
+
+    def __init__(self, gen, cidx, path, pidx, rot, render_w, signals):
+        super().__init__(gen, cidx, path, pidx, rot, render_w, signals)
+        self._snapshot_lease = _lease_snapshots((path,))
+
+    def _queue_discard(self):
+        lease, self._snapshot_lease = self._snapshot_lease, ()
+        _release_snapshots(lease)
+
+    def run(self):
+        try:
+            super().run()
+        finally:
+            self._queue_discard()
 
 
 # The grid and page manager share thumbnail geometry without importing viewer
@@ -953,10 +972,14 @@ class GrayscalePanel(BasePanel):
             if cached is not None:
                 self._on_grey_thumb_ready(gen, i, cached)
             else:
-                task = _ThumbTask(gen, i, pdf_path, i, 0,
-                                  RENDER_W, self._grey_thumb_sigs)
+                task = _LeasedThumbTask(gen, i, pdf_path, i, 0,
+                                        RENDER_W, self._grey_thumb_sigs)
                 self._grey_thumb_tasks.append(task)
-                _render_queue.submit(task, 1)
+                try:
+                    _render_queue.submit(task, 1)
+                except Exception:
+                    task._queue_discard()
+                    raise
 
     def _on_grey_thumb_ready(self, gen, cidx, image):
         """GUI-thread callback: paint a newly arrived thumbnail into its card."""

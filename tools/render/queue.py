@@ -128,6 +128,7 @@ class _RenderQueue:
     def submit(self, task, priority: int = 1):
         with self._cond:
             if self._stop:
+                self._discard(task)
                 return              # shutting down — never start new work
             self._seq += 1
             task._priority = priority
@@ -153,6 +154,7 @@ class _RenderQueue:
                         entry[2].cancel()
                     except Exception:
                         logging.exception("RenderQueue task cancellation failed")
+                    self._discard(entry[2])
             self._heap = kept
             heapq.heapify(self._heap)
 
@@ -163,6 +165,7 @@ class _RenderQueue:
             for _, _, task in self._heap:
                 try: task.cancel()
                 except Exception: pass   # cancel is best-effort; a task that will not stop still gets dropped
+                self._discard(task)
             self._heap.clear()
             if self._running is not None:
                 try: self._running.cancel()
@@ -170,6 +173,15 @@ class _RenderQueue:
             self._cond.notify_all()
         if self._thread.is_alive():
             self._thread.join(timeout)
+
+    @staticmethod
+    def _discard(task):
+        # A dropped task never reaches run(), where its resources are normally
+        # released. Running tasks must instead keep theirs until run returns.
+        cleanup = getattr(task, "_queue_discard", None)
+        if cleanup is not None:
+            try: cleanup()
+            except Exception: logging.exception("RenderQueue task cleanup failed")
 
     def _loop(self):
         while True:

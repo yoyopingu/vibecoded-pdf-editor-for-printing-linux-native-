@@ -50,6 +50,72 @@ def test_dropping_queued_renders_cancels_tasks_and_preserves_priority():
         queue.shutdown()
 
 
+def test_grayscale_thumbnail_snapshot_leases_follow_queue_lifetime():
+    import threading
+    from unittest.mock import patch
+    import tools._base as base
+    from tools.panels.grayscale import _LeasedThumbTask
+    from tools.render.queue import _RenderQueue, _ThumbTask
+
+    started, release = threading.Event(), threading.Event()
+    rendered = []
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "view_test.pdf")
+        with open(path, "wb") as stream:
+            stream.write(b"snapshot")
+        signature = ("test grayscale lease",)
+        base._remember_snapshot(signature, path)
+        queue = _RenderQueue()
+
+        def render(task):
+            started.set()
+            if not release.wait(5):
+                return
+            with open(task._path, "rb") as stream:
+                rendered.append(stream.read())
+
+        try:
+            with patch.object(_ThumbTask, "run", render):
+                running = _LeasedThumbTask(0, 0, path, 0, 0, 128, None)
+                queue.submit(running, 1)
+                assert started.wait(2)
+                dropped = _LeasedThumbTask(0, 1, path, 0, 0, 128, None)
+                queue.submit(dropped, 1)
+                base._forget_snapshot(signature)
+                queue.cancel_queued(1)
+                assert os.path.exists(path)
+                assert base._SNAPSHOT_LEASES[path] == 1
+                release.set()
+                queue.shutdown()
+                assert rendered == [b"snapshot"]
+                assert not os.path.exists(path)
+                assert path not in base._SNAPSHOT_LEASES
+        finally:
+            release.set()
+            queue.shutdown()
+            base._forget_snapshot(signature)
+
+
+def test_stopped_render_queue_discards_new_thumbnail_lease():
+    import tools._base as base
+    from tools.panels.grayscale import _LeasedThumbTask
+    from tools.render.queue import _RenderQueue
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "view_test.pdf")
+        with open(path, "wb") as stream:
+            stream.write(b"snapshot")
+        signature = ("test stopped queue lease",)
+        base._remember_snapshot(signature, path)
+        queue = _RenderQueue()
+        queue.shutdown()
+        task = _LeasedThumbTask(0, 0, path, 0, 0, 128, None)
+        base._forget_snapshot(signature)
+        queue.submit(task, 1)
+        assert not os.path.exists(path)
+        assert path not in base._SNAPSHOT_LEASES
+
+
 def test_revision_cache_is_bounded_and_invalidation_forces_stat():
     from tools.render import caches
 
