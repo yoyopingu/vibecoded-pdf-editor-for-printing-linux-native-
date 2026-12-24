@@ -11,7 +11,8 @@ from tools.pagebox import _display_matrix, _mat_mul, _visible_size, transform_re
 from tools.panels._cropmarks import (DEFAULT_TRIM_MARK_PATTERN, _crop_mark_segments,
                                    _crop_mark_stream, _trim_mark_segments)
 from tools.panels._imposition import (_slot_placement, _flatten_annots,
-                                      form_factory, full_scale_problem)
+                                      form_factory, full_scale_problem,
+                                      require_source_page)
 from tools.panels._press_boxes import PagePreparation, _intersection, declared_piece_boxes
 
 
@@ -250,9 +251,11 @@ def write_nup(src, out, pages, representative, settings, report):
     """Measure and validate the captured view before replacing any output."""
     report.check()
     with pikepdf.open(src) as pdf:
-        pages = [i for i in pages if i < len(pdf.pages)]
+        pages = list(pages)
         if not pages:
             raise ValueError(tr("Keine Seiten ausgewaehlt."))
+        for index in pages:
+            require_source_page(index, len(pdf.pages))
         representative = representative if representative in pages else pages[0]
         sources = {}
         max_w = max_h = 0.0
@@ -339,7 +342,8 @@ def _write_nup_sheets(src_doc, out_doc, src_pages, params, n_slot, report,
             page_i = sheet_i * n_slot + slot_i
             if page_i >= len(src_pages): break
             src_pi = src_pages[page_i]
-            if src_pi is None or src_pi >= len(src_doc.pages): continue
+            if src_pi is None: continue
+            require_source_page(src_pi, len(src_doc.pages))
             fx, box, rot = _form_for(src_pi)
             slot = rects[slot_i]
             clip = ""

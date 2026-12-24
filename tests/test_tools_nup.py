@@ -556,6 +556,38 @@ def test_booklet_failed_save_preserves_existing_destination():
         assert file.read() == b"existing output"
 
 
+def test_imposition_refuses_missing_source_pages_instead_of_blank_slots():
+    from tools.panels._imposition import _build_impose
+    from tools.panels.nup import NUpSettings, write_nup
+
+    out = os.path.join(_TMP, "imposition_missing_source.pdf")
+    params = (600, 300, 0, 0, 0, 0, 0, 0, 300, 300, 2, 1)
+    settings = NUpSettings(2, 1, 0, (0, 0, 0, 0), (0, 0),
+                           (600, 300), "fit", False, False)
+    for missing in (-1, 9999):
+        actions = (
+            lambda: _build_impose(FX["normal"], out,
+                                  [[(0, (0, 0, 300, 300)),
+                                    (missing, (300, 0, 600, 300))]],
+                                  600, 300, True, null_progress(), lambda *_: "done"),
+            lambda: _build_nup(FX["normal"], out, [0, missing], params, 2,
+                               null_progress()),
+            lambda: write_nup(FX["normal"], out, [0, missing], 0, settings,
+                              null_progress()),
+        )
+        for action in actions:
+            with open(out, "wb") as stream:
+                stream.write(b"existing output")
+            try:
+                action()
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"missing page {missing} was silently accepted")
+            with open(out, "rb") as stream:
+                assert stream.read() == b"existing output"
+
+
 def test_tools_see_the_page_manager():
     """Tools must process the document "Seiten verwalten" is showing. The page
     order, rotations and inserted pages live in an in-memory PageModel until the

@@ -10,6 +10,13 @@ Placing a page into a slot on a sheet. Shared by Broschüre and N-Up.
 FIT_EPS_PT = 0.01
 
 
+def require_source_page(index, page_count):
+    """Reject stale selections; only None represents intentional padding."""
+    if not isinstance(index, int) or not 0 <= index < page_count:
+        from tools.i18n import tr
+        raise ValueError(tr("Eine oder mehrere Seiten konnten nicht gelesen werden."))
+
+
 def fits_at_full_scale(page_w, page_h, slot_w, slot_h):
     """Whether a page of this size goes into that slot without being shrunk."""
     return page_w <= slot_w + FIT_EPS_PT and page_h <= slot_h + FIT_EPS_PT
@@ -263,8 +270,9 @@ def _build_impose_staged(src, out, sheets, sheet_w, sheet_h, fit, report, summar
                 check = getattr(report, "check", None)
                 if check is not None:
                     check()
-                if page_i is None or page_i >= len(src_doc.pages):
+                if page_i is None:
                     continue
+                require_source_page(page_i, len(src_doc.pages))
                 fx, box, rot = form_for(page_i)
                 s, tx, ty = _slot_placement(
                     box, rot, rect, fixed_scale=None if fit else 1.0)
