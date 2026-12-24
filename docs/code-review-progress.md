@@ -335,6 +335,14 @@ customer PDFs, including tagged files, and need manual cleanup after all older
 instances have closed. Non-POSIX access-control semantics are not validated by
 the POSIX mode check. This does not address other temporary-document paths.
 
+Parallel Ghostscript output is now checked against each assigned page range
+before merging, so a short chunk and an oversized chunk cannot cancel each
+other out in a later total-page-count check. A regression verifies the merge
+rejects 7 and 9 pages for two 8-page ranges and preserves existing output.
+`tests/run.py gs_pool tools_colour pdfx hygiene` passed 103 tests; the focused
+regression and hygiene passed again after adding translated errors. This check
+does not prove the content of an individual page is correct.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

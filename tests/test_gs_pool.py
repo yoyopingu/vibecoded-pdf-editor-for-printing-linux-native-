@@ -214,6 +214,36 @@ def test_max_workers_actually_bounds_how_many_run_at_once():
 
 # ── merging ──────────────────────────────────────────────────────────────────
 
+def test_chunk_counts_are_checked_before_publishing_even_when_total_matches():
+    out = os.path.join(_TMP, "pool_bad_counts.pdf")
+    with open(out, "wb") as stream:
+        stream.write(b"existing output")
+
+    class FakeReport:
+        def __call__(self, _message):
+            pass
+
+        def run_many(self, commands, **_kwargs):
+            results = []
+            for dest, count in zip(commands, (7, 9)):
+                with pikepdf.Pdf.new() as pdf:
+                    for _ in range(count):
+                        pdf.add_blank_page()
+                    pdf.save(dest)
+                results.append(subprocess.CompletedProcess(dest, 0))
+            return results
+
+    try:
+        run_chunked(FakeReport(), lambda dest, _first, _last: dest,
+                    out, 16, cpu_count=2)
+    except ValueError as exc:
+        assert all(value in str(exc) for value in ("1", "7", "8"))
+    else:
+        raise AssertionError("mismatched chunks were merged")
+    with open(out, "rb") as stream:
+        assert stream.read() == b"existing output"
+
+
 def test_a_chunked_conversion_keeps_the_pages_in_order():
     """The whole point, end to end through real Ghostscript.
 

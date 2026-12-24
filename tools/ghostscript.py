@@ -168,7 +168,8 @@ def run_chunked(report, build_cmd, out, n_pages, *, timeout=None,
             timeout=timeout, text=True, errors="replace")
         if failed(results) is None:
             report(tr("Seitenbereiche werden zusammengefuegt …"))
-            merge_chunks(parts, out, carry_document_state=carry_document_state)
+            merge_chunks(parts, out, carry_document_state=carry_document_state,
+                         expected_counts=[last - first + 1 for first, last in ranges])
         return results
     finally:
         for part in parts:
@@ -176,15 +177,24 @@ def run_chunked(report, build_cmd, out, n_pages, *, timeout=None,
                 os.remove(part)
 
 
-def merge_chunks(parts, out, *, carry_document_state=False):
+def merge_chunks(parts, out, *, carry_document_state=False, expected_counts=None):
     """Assemble the chunk outputs into one document at `out`, in page order."""
     import pikepdf
 
     with contextlib.ExitStack() as stack:
         merged = stack.enter_context(pikepdf.Pdf.new())
         first_pdf = None
-        for part in parts:
+        if expected_counts is not None and len(expected_counts) != len(parts):
+            raise ValueError(tr("Für jeden Ghostscript-Seitenbereich muss eine Seitenzahl vorliegen."))
+        for index, part in enumerate(parts):
             pdf = stack.enter_context(pikepdf.open(part))
+            # A short chunk and an oversized one can still have the expected
+            # total, silently shifting page positions in the assembled file.
+            if expected_counts is not None and len(pdf.pages) != expected_counts[index]:
+                raise ValueError(tr(
+                    "Ghostscript-Seitenbereich {p0} enthält {p1} Seiten; "
+                    "erwartet wurden {p2}.").format(
+                        p0=index + 1, p1=len(pdf.pages), p2=expected_counts[index]))
             if first_pdf is None:
                 first_pdf = pdf
             for page in pdf.pages:

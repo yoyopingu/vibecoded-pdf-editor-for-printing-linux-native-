@@ -1227,6 +1227,10 @@ _EN: dict[str, str] = {
     "N-Up läuft …": "N-Up running …",
     "Pruefung abgeschlossen.": "Check complete.",
     "Ghostscript-Fehler": "Ghostscript error",
+    "Für jeden Ghostscript-Seitenbereich muss eine Seitenzahl vorliegen.":
+        "A page count is required for every Ghostscript chunk.",
+    "Ghostscript-Seitenbereich {p0} enthält {p1} Seiten; erwartet wurden {p2}.":
+        "Ghostscript chunk {p0} contains {p1} pages; expected {p2}.",
     "Seite {i} / {total}…": "Page {i} / {total}…",
     "Seiten analysieren …": "Analysing pages …",
     "Pruefung laeuft …": "Checking …",
