@@ -349,6 +349,66 @@ def test_form_buttons_preserve_checkbox_export_values_and_radio_choices():
         panel.deleteLater(); _app.processEvents()
 
 
+def test_form_choices_use_export_values_and_leave_read_only_fields_alone():
+    from PyQt6.QtWidgets import QComboBox
+    src = os.path.join(_TMP, "form_choices.pdf")
+    out = os.path.join(_TMP, "form_choices_result.pdf")
+    c = canvas.Canvas(src, pagesize=A4)
+    c.acroForm.choice(name="language", value="de", x=100, y=700,
+                      options=[("Deutsch", "de"), ("English", "en")])
+    c.acroForm.choice(name="custom", value="One", x=100, y=650,
+                      fieldFlags="combo edit", options=["One", "Two"])
+    c.acroForm.textfield(name="locked", value="keep", x=100, y=600,
+                         fieldFlags="readOnly")
+    c.showPage(); c.save()
+    _open(src)
+    panel = FormsPanel(); _sync_async(panel)
+    panel.log.log = lambda *_args, **_kwargs: None
+    panel.open_result = lambda *_args: None
+    panel.save_pdf = lambda *_args: out
+    try:
+        panel._load()
+        language, custom = panel._fields["language"], panel._fields["custom"]
+        assert isinstance(language, QComboBox)
+        assert language.currentText() == "Deutsch" and language.currentData() == "de"
+        assert "locked" not in panel._fields
+        language.setCurrentIndex(language.findData("en"))
+        custom.setEditText("A custom value")
+        panel.flatten.setChecked(False)
+        panel._run_action()
+        reader = PdfReader(out)
+        result = reader.get_fields()
+        assert result["language"]["/V"] == "en"
+        assert result["custom"]["/V"] == "A custom value"
+        assert result["locked"]["/V"] == "keep"
+        widget = next(item.get_object() for item in reader.pages[0]["/Annots"]
+                      if item.get_object().get("/T") == "language")
+        appearance = widget["/AP"]["/N"].get_object().get_data()
+        assert b"English" in appearance or b"456e676c697368" in appearance.lower()
+    finally:
+        panel.deleteLater(); _app.processEvents()
+
+
+def test_form_multi_select_fails_instead_of_overwriting_its_values():
+    import pikepdf
+    from tools.panels.forms import _read_fields
+    src = os.path.join(_TMP, "form_multiple_choice.pdf")
+    original = os.path.join(_TMP, "form_multiple_choice_original.pdf")
+    c = canvas.Canvas(original, pagesize=A4)
+    c.acroForm.choice(name="colours", value="Red", x=100, y=700,
+                      fieldFlags="multiSelect", options=["Red", "Blue", "Green"])
+    c.showPage(); c.save()
+    with pikepdf.open(original) as pdf:
+        pdf.Root.AcroForm.Fields[0].V = pikepdf.Array(["Red", "Blue"])
+        pdf.save(src)
+    try:
+        _read_fields(src, null_progress())
+    except ValueError as exc:
+        assert "colours" in str(exc)
+    else:
+        raise AssertionError("multi-selection was loaded as a single value")
+
+
 def test_form_fields_remain_bound_to_the_loaded_document_view():
     from tools.i18n import tr
     src = os.path.join(_TMP, "form_context_src.pdf")

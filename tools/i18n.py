@@ -51,6 +51,10 @@ _EN: dict[str, str] = {
         "The choices for form field “{p0}” could not be read.",
     "Der Wert des Formularfelds „{p0}“ ist ungültig.":
         "The value of form field “{p0}” is invalid.",
+    "Mehrfachauswahl im Formularfeld „{p0}“ wird nicht unterstützt.":
+        "Multiple selections in form field “{p0}” are not supported.",
+    "Die Auswahlliste „{p0}“ wird nicht unterstützt.":
+        "The choice list “{p0}” is not supported.",
     "Das Dokument wurde geändert. Bitte Formularfelder erneut laden.":
         "The document has changed. Please reload the form fields.",
     "Eine Quelldatei wurde während der Vorbereitung geändert.":

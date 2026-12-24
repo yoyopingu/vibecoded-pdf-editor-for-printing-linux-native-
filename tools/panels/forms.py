@@ -158,6 +158,8 @@ class FormsPanel(BasePanel):
         if not fields:
             self.log.log(tr("Keine Formularfelder gefunden.")); return
         for name, ft, val, states, flags in fields:
+            if flags & 1 or ft == "/Sig":
+                continue  # read-only fields and signatures are not editable
             if ft == "/Btn":
                 # Push buttons are actions, not editable values. Treat radio
                 # groups as choices and preserve the checkbox's export name.
@@ -181,6 +183,23 @@ class FormsPanel(BasePanel):
                     w = QCheckBox()
                     w.setProperty("form_on_value", on_states[0])
                     w.setChecked(val == on_states[0])
+            elif ft == "/Ch":
+                w = QComboBox()
+                w.setEditable(bool(flags & (1 << 18)))
+                for export_value, label in states:
+                    w.addItem(label, export_value)
+                selected = w.findData(val)
+                if selected < 0 and not val:
+                    w.insertItem(0, tr("Keine Auswahl"), "")
+                    selected = 0
+                elif selected < 0 and w.isEditable():
+                    w.setCurrentIndex(-1)
+                    w.setEditText(val)
+                elif selected < 0:
+                    w.addItem(val, val)
+                    selected = w.count() - 1
+                if selected >= 0:
+                    w.setCurrentIndex(selected)
             else:
                 w = QLineEdit(); w.setText(str(val) if val else "")
             self._fields[name] = w
@@ -203,10 +222,7 @@ class FormsPanel(BasePanel):
         # changed while the operator chose the destination.
         if not self._context_matches(self._fields_context):
             raise ValueError(tr("Das Dokument wurde geändert. Bitte Formularfelder erneut laden."))
-        data = {name: (w.property("form_on_value") if w.isChecked() else "/Off")
-                if isinstance(w, QCheckBox) else
-                w.currentData() if isinstance(w, QComboBox) else w.text()
-                for name, w in self._fields.items()}
+        data = {name: _field_value(widget) for name, widget in self._fields.items()}
         flatten = self.flatten.isChecked()
 
         self.run_async(
@@ -223,6 +239,18 @@ class FormsPanel(BasePanel):
         self.open_result(out, tr("Formular ausgefuellt"))
 
 
+def _field_value(widget):
+    if isinstance(widget, QCheckBox):
+        return widget.property("form_on_value") if widget.isChecked() else "/Off"
+    if isinstance(widget, QComboBox):
+        index = widget.currentIndex()
+        if (index < 0 or (widget.isEditable()
+                          and widget.currentText() != widget.itemText(index))):
+            return widget.currentText()
+        return widget.currentData()
+    return widget.text()
+
+
 def _read_fields(src, report):
     """The form field names, types and current values in `src`, on a worker
     thread. Plain data only — the panel builds widgets from it on the GUI
@@ -237,8 +265,17 @@ def _read_fields(src, report):
         ft = str(field.get("/FT", ""))
         value = str(field.get("/V", ""))
         flags = int(field.get("/Ff", 0))
-        states = [str(state) for state in field.get("/_States_", [])]
-        if ft == "/Btn" and not flags & (1 << 16):
+        raw_states = field.get("/_States_", [])
+        states = [str(state) for state in raw_states]
+        if ft == "/Ch":
+            if flags & (1 << 21) and not flags & 1:
+                raise ValueError(tr("Mehrfachauswahl im Formularfeld „{p0}“ wird nicht unterstützt.").format(p0=name))
+            states = [(str(option[0]), str(option[1]))
+                      if isinstance(option, (list, tuple)) and len(option) == 2
+                      else (str(option), str(option)) for option in raw_states]
+            if not flags & ((1 << 17) | 1) and any(a != b for a, b in states):
+                raise ValueError(tr("Die Auswahlliste „{p0}“ wird nicht unterstützt.").format(p0=name))
+        if ft == "/Btn" and not flags & ((1 << 16) | 1):
             if not any(state != "/Off" for state in states):
                 raise ValueError(tr("Die Auswahlwerte des Formularfelds „{p0}“ konnten nicht gelesen werden.").format(p0=name))
             if value not in ("", "/Off") and value not in states:
@@ -251,6 +288,7 @@ def _fill_form(src, out, data, flatten, report):
     """Write `src` with `data` filled in, optionally flattened. Plain data only."""
     import tempfile
     from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import NameObject, TextStringObject
     report(tr("Schreibe Datei …"))
     reader = PdfReader(src, strict=False); writer = PdfWriter(); writer.append(reader)
     if not data:
@@ -261,8 +299,23 @@ def _fill_form(src, out, data, flatten, report):
         raise ValueError(tr(
             "Diese PDF enthält keine Formularfelder.\n"
             "\"Felder laden\" zeigt, was ausfüllbar ist."))
+    # pypdf paints a combo's /V literally, but /Opt can give that export
+    # value a different display label. Paint the label, then restore /V so
+    # both the printed appearance and the machine-readable value are right.
+    appearance_data = dict(data)
+    fields = reader.get_fields() or {}
+    for name, value in data.items():
+        field = fields.get(name)
+        if field and field.get("/FT") == "/Ch" and int(field.get("/Ff", 0)) & (1 << 17):
+            for option in field.get("/_States_", []):
+                if isinstance(option, (list, tuple)) and len(option) == 2 and str(option[0]) == value:
+                    appearance_data[name] = str(option[1])
+                    break
     for page in writer.pages:
-        writer.update_page_form_field_values(page, data)
+        writer.update_page_form_field_values(page, appearance_data)
+    for name, field in (writer.get_fields() or {}).items():
+        if name in data and appearance_data[name] != data[name]:
+            field.indirect_reference.get_object()[NameObject("/V")] = TextStringObject(data[name])
     # Verify a staged result before replacing the destination. Flattening
     # can fail after writing its PDF, and must not destroy an existing file.
     with tempfile.TemporaryDirectory(prefix=".copyshop-form-",
