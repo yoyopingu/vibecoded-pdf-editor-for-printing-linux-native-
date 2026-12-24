@@ -76,6 +76,22 @@ def test_no_media_option_is_sent_when_the_paper_is_left_alone():
     return "nothing sent by default, exactly what was asked for otherwise"
 
 
+def test_shop_named_paper_sends_its_dimensions_to_cups():
+    from unittest.mock import patch
+    import tools.paper as paper
+
+    entries = ["Shop stock:900:1200", "Landscape stock:1200:900",
+               "Custom.320x450mm:900:1200"]
+    with patch.object(paper, "_read_list",
+                      side_effect=lambda key: entries if key == paper._CUSTOM_KEY else []):
+        for name in ("Shop stock", "Landscape stock"):
+            opts = _lp_options(paper_key=name, scale_idx=1)
+            assert "media=Custom.900.0000x1200.0000" in opts, opts
+            assert not any(option == f"media={name}" for option in opts)
+        opts = _lp_options(paper_key="Custom.320x450mm", scale_idx=1)
+        assert "media=Custom.320x450mm" in opts, opts
+
+
 def test_a_size_this_app_does_not_know_is_never_guessed_at():
     """_PAPER_PTS answered A4 for anything missing from it, and SRA3 was
     missing from it — so choosing SRA3 sized the job as A4 and printed an A4

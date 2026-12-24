@@ -161,7 +161,16 @@ _CUSTOM_PREFIX = "Custom."
 
 
 def _feed_media_name(paper_key):
-    """Keep the original units while naming landscape-first custom stock."""
+    """Name custom stock by dimensions in canonical portrait feed axes."""
+    from tools.paper import custom_sizes
+    # Encoded Custom.… keys carry dimensions themselves and take precedence
+    # over any same-named shop entry, just as paper_size_pt() does.
+    shop_size = None if paper_key.startswith(_CUSTOM_PREFIX) else custom_sizes().get(paper_key)
+    if shop_size is not None:
+        # A shop's local label is not necessarily a media name understood by
+        # CUPS. Send the actual dimensions used for the prepared sheet.
+        width, height = sorted(shop_size)
+        return f"{_CUSTOM_PREFIX}{width:.4f}x{height:.4f}"
     if paper_key.startswith(_CUSTOM_PREFIX):
         spec = paper_key[len(_CUSTOM_PREFIX):]
         for suffix in ("mm", "cm", "in", ""):
