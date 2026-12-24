@@ -470,6 +470,13 @@ OCR result has multiple pages. `tests/run.py tools_misc hygiene` passed 34
 tests; `tests/run.py tools_misc cancel` passed 51 after writer cleanup. OCR
 accuracy and other backend-specific behavior remain outside this pass.
 
+The shared page/file grid shortcut filter now uses a single mapping for Qt's
+shortcut override and key execution. Multiline text editors retain their own
+editing keys, and combinations with unrelated modifiers no longer trigger grid
+actions. `tests/run.py merge_preview manage hygiene` passed 73 tests, including
+the existing keyboard integration and new editor/modifier cases. Other global
+shortcut interactions and the clipboard snapshot issue below still need review.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

@@ -9,10 +9,22 @@ text-field guards, differing only in which methods the keys called. One class
 now, parameterized by the six actions and the grid it selects on.
 """
 from PyQt6.QtCore import QObject, Qt, QEvent
-from PyQt6.QtWidgets import QApplication, QLineEdit
+from PyQt6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QTextEdit
 
-_CLIPBOARD_KEYS = (Qt.Key.Key_A, Qt.Key.Key_C, Qt.Key.Key_V,
-                   Qt.Key.Key_X, Qt.Key.Key_Z, Qt.Key.Key_Y, Qt.Key.Key_D)
+def _action_for_key(event):
+    """Use exactly the same key combinations for override and execution."""
+    key, mods = event.key(), event.modifiers()
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    shift = Qt.KeyboardModifier.ShiftModifier
+    if mods == Qt.KeyboardModifier.NoModifier:
+        return 'delete' if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) else None
+    if mods == ctrl | shift and key == Qt.Key.Key_Z:
+        return 'redo'
+    if mods != ctrl:
+        return None
+    return {Qt.Key.Key_A: 'select_all', Qt.Key.Key_D: 'deselect_all',
+            Qt.Key.Key_C: 'copy', Qt.Key.Key_X: 'cut', Qt.Key.Key_V: 'paste',
+            Qt.Key.Key_Z: 'undo', Qt.Key.Key_Y: 'redo'}.get(key)
 
 
 class ThumbGridShortcutFilter(QObject):
@@ -38,44 +50,30 @@ class ThumbGridShortcutFilter(QObject):
         if QApplication.activeModalWidget() is not None:
             return False
         t = event.type()
+        if t not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) or not self._is_live():
+            return False
+        if isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit)):
+            return False
+        action = _action_for_key(event)
+        if action is None:
+            return False
+
         # Claim ShortcutOverride so widgets don't eat our Ctrl combos.
         # MUST use accept()+return False (not return True) so Qt still dispatches
         # the subsequent KeyPress — return True eats the event entirely.
         if t == QEvent.Type.ShortcutOverride:
-            if not self._is_live():
-                return False
-            if isinstance(QApplication.focusWidget(), QLineEdit):
-                return False
-            ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-            if ctrl and event.key() in _CLIPBOARD_KEYS:
+            if action != 'delete':
                 event.accept()
             # Delete/Backspace need no override — Qt only routes a key through
             # ShortcutOverride when something has registered it as a shortcut,
             # and neither is one anywhere in this app. Ctrl+P is deliberately
-            # not in _CLIPBOARD_KEYS either: it is a global QShortcut at
+            # not handled here either: it is a global QShortcut at
             # PdfViewerWidget level, and claiming it here would stop that
             # shortcut from firing while a grid is visible.
             return False
 
-        if t != QEvent.Type.KeyPress or not self._is_live():
-            return False
-        if isinstance(QApplication.focusWidget(), QLineEdit):
-            return False
-
-        k     = event.key()
-        mods  = event.modifiers()
-        ctrl  = bool(mods & Qt.KeyboardModifier.ControlModifier)
-        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
-
-        if k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and not ctrl:
-            self._delete(); return True
-        if ctrl:
-            if k == Qt.Key.Key_A: self._grid.select_all();   return True
-            if k == Qt.Key.Key_D: self._grid.deselect_all(); return True
-            if k == Qt.Key.Key_C: self._copy();  return True
-            if k == Qt.Key.Key_X: self._cut();   return True
-            if k == Qt.Key.Key_V: self._paste(); return True
-            if k == Qt.Key.Key_Z and not shift: self._undo(); return True
-            if (k == Qt.Key.Key_Z and shift) or k == Qt.Key.Key_Y:
-                self._redo(); return True
-        return False
+        if action in ('select_all', 'deselect_all'):
+            getattr(self._grid, action)()
+        else:
+            getattr(self, '_' + action)()
+        return True

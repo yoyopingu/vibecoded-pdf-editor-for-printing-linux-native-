@@ -910,6 +910,43 @@ def test_merge_preview_answers_the_page_manager_shortcuts():
     assert g._selected == before, "Ctrl+A in the text field hijacked the file selection"
 
 
+def test_grid_shortcuts_leave_multiline_editors_and_other_modifiers_alone():
+    from unittest.mock import patch
+    from PyQt6.QtCore import QEvent, Qt
+    from PyQt6.QtGui import QKeyEvent
+    from PyQt6.QtWidgets import QApplication, QPlainTextEdit, QTextEdit
+    from tools.viewer.shortcuts import ThumbGridShortcutFilter
+
+    calls = []
+    class Grid:
+        def select_all(self): calls.append('select')
+        def deselect_all(self): calls.append('deselect')
+
+    def action(): calls.append('action')
+    shortcut = ThumbGridShortcutFilter(lambda: True, Grid(), action, action,
+                                      action, action, action, action)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    shift = Qt.KeyboardModifier.ShiftModifier
+    alt = Qt.KeyboardModifier.AltModifier
+    with patch.object(QApplication, 'activeModalWidget', return_value=None):
+        for editor in (QPlainTextEdit(), QTextEdit()):
+            with patch.object(QApplication, 'focusWidget', return_value=editor):
+                for kind, key, mods in ((QEvent.Type.KeyPress, Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier),
+                                        (QEvent.Type.KeyPress, Qt.Key.Key_A, ctrl),
+                                        (QEvent.Type.ShortcutOverride, Qt.Key.Key_A, ctrl)):
+                    event = QKeyEvent(kind, key, mods)
+                    assert not shortcut.eventFilter(editor, event)
+                    if kind == QEvent.Type.ShortcutOverride:
+                        assert not event.isAccepted()
+            editor.deleteLater()
+        with patch.object(QApplication, 'focusWidget', return_value=None):
+            for key, mods in ((Qt.Key.Key_Delete, shift), (Qt.Key.Key_C, ctrl | alt),
+                              (Qt.Key.Key_A, ctrl | shift)):
+                assert not shortcut.eventFilter(None, QKeyEvent(QEvent.Type.KeyPress, key, mods))
+            assert shortcut.eventFilter(None, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Z, ctrl | shift))
+    assert calls == ['action']
+
+
 def test_merge_preview_has_no_rotate_button():
     """Rotating a whole file means nothing, and the zoom-reset button was
     wearing the page manager's rotate-left glyph, so it read as one. Same fix
