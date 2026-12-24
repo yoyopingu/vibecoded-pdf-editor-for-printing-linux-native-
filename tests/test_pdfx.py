@@ -389,6 +389,22 @@ def test_pdfx_is_an_export_format_without_settings_of_its_own():
     return f"one action button; it says: {shown!r}"
 
 
+def test_different_press_conditions_are_not_treated_as_profile_aliases():
+    from unittest.mock import patch
+    from tools.panels._icc import CMYK_PROFILES, resolve_icc
+
+    unrelated = {"PSO_Uncoated_ISO12647_eci.icc", "CGATS21_CRPC6.icc"}
+    rows = [row for row in CMYK_PROFILES
+            if row[2] in {"FOGRA52L", "CGATS TR 006"}]
+    assert len(rows) == 2
+    # Only the profiles for the other conditions are installed. Selecting a
+    # named condition must use the generic fallback rather than claim them.
+    with patch("tools.panels._icc.os.path.isfile",
+               side_effect=lambda path: os.path.basename(path) in unrelated):
+        for _label, candidates, _identifier, _condition in rows:
+            assert resolve_icc(candidates) is None
+
+
 def test_a_named_profile_that_is_installed_is_the_one_used():
     """resolve_icc has to find a real file, not just the first candidate name,
     or the export silently embeds a generic profile under a named condition."""

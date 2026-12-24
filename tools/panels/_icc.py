@@ -36,7 +36,8 @@ CMYK_PROFILES = [
         "Offset printing according to ISO 12647-2:2013, "
         "premium coated paper"),
     ("PSO Uncoated v3 (FOGRA52) — ungestrichenes/Naturpapier, Bücher & Briefbögen",
-        ("PSOuncoated_v3_FOGRA52.icc", "PSO_Uncoated_ISO12647_eci.icc"),
+        # PSO_Uncoated_ISO12647_eci.icc is FOGRA47, not FOGRA52.
+        ("PSOuncoated_v3_FOGRA52.icc",),
         "FOGRA52L",
         "Offset printing according to ISO 12647-2:2013, uncoated paper"),
     ("U.S. Web Coated (SWOP) v2 — US-Rollenoffset, Magazine (gestrichen)",
@@ -44,7 +45,8 @@ CMYK_PROFILES = [
         "CGATS TR 001",
         "U.S. Web Coated (SWOP) publication printing"),
     ("Coated GRACoL 2006 — US-Bogenoffset, hochwertiges gestrichenes Papier",
-        ("GRACoL2006_Coated1v2.icc", "CGATS21_CRPC6.icc"),
+        # CGATS21_CRPC6 is a 2013 reference condition, not CGATS TR 006.
+        ("GRACoL2006_Coated1v2.icc",),
         "CGATS TR 006",
         "U.S. sheetfed offset printing, GRACoL 2006 coated #1"),
 ]
