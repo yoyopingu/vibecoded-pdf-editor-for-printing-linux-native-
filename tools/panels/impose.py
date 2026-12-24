@@ -17,17 +17,18 @@ from PyQt6 import sip
 from PyQt6.QtCore import Qt, QRect, QRectF
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QVBoxLayout, QGroupBox, QCheckBox, QLabel
-from tools._base import BasePanel, make_label
+from tools._base import BasePanel, _lease_source_paths, _release_source_paths, make_label
 from tools.app_state import AppState
 from tools.i18n import tr
 from tools.jobs import submit
 from tools.panels._shared import PaperFormatSelector, _visible_size, PreviewPane, PreviewPageBar, MM_TO_PT
 from tools.panels._imposition import (
     full_scale_problem, _booklet_sides, _largest_size, _largest_page, _build_impose)
+from tools.panels._leased_render import LeasedThumbTask
 from tools.render.caches import cached_screen_page
 from tools.render.document_cache import _stat_key
 from tools.render.placeholder import paint_page_number
-from tools.render.queue import _ThumbSignals, _ThumbTask, _render_queue, _thumb_render_width
+from tools.render.queue import _ThumbSignals, _render_queue, _thumb_render_width
 from tools.theme import PAPER, _TV
 
 
@@ -147,9 +148,16 @@ class ImposePanel(BasePanel):
             self._metadata_error = (key, str(error))
             self._pane.refresh()
 
-        self._metadata_job = submit(
-            lambda _job: _booklet_page_sizes(sources), owner=self,
-            name='booklet-preview-dimensions', on_done=ready, on_error=failed)
+        leases = ((), ())
+        try:
+            leases = _lease_source_paths(path for path, _, _ in sources)
+            self._metadata_job = submit(
+                lambda _job: _booklet_page_sizes(sources), owner=self,
+                name='booklet-preview-dimensions', on_done=ready, on_error=failed,
+                on_cleanup=lambda: _release_source_paths(leases))
+        except Exception as exc:
+            _release_source_paths(leases)
+            failed(exc)
 
     def _image_ready(self, generation, _slot, _image):
         if generation != self._generation or sip.isdeleted(self):
@@ -168,7 +176,7 @@ class ImposePanel(BasePanel):
             key = (*source, render_width)
             task = self._tasks.get(key)
             if task is None or not task._active:
-                task = _ThumbTask(self._generation, 0, *source, render_width, self._signals)
+                task = LeasedThumbTask(self._generation, 0, *source, render_width, self._signals)
                 self._tasks[key] = task
                 _render_queue.submit(task, 0)
         return image

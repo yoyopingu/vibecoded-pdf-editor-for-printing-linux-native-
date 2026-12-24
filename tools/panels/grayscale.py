@@ -5,21 +5,21 @@ time, and check each converted page against the original before shipping it.
 import os, subprocess, logging, gc
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from tools.render.caches import _ThumbnailCache
-from tools.render.queue import _render_queue, _ThumbTask, _ThumbSignals, _thumb_render_width
+from tools.render.queue import _render_queue, _ThumbSignals, _thumb_render_width
 from tools.render.placeholder import paint_page_number, source_page_index
 from tools.theme import STATUS, _TV
 from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QGroupBox, QRadioButton, QScrollArea, QWidget, QSlider, QFrame, QGridLayout
 from PyQt6.QtCore import Qt, QTimer, QEvent
 from PyQt6.QtGui import QPixmap, QPainter, QColor
 from tools.app_state import AppState
-from tools._base import (BasePanel, _lease_source_paths, _release_source_paths,
-                         make_label, make_separator)
+from tools._base import BasePanel, make_label, make_separator
 from tools.colorspace import is_grey_only, page_colorspaces, scan_document
 from tools.ghostscript import (failed, ghostscript_binary, page_range_flags,
                                run_chunked, unlink)
 from tools.i18n import tr
 from tools.jobs import Cancelled
 from tools.panels._colour import _colour_histogram, _hist_stats
+from tools.panels._leased_render import LeasedThumbTask as _LeasedThumbTask
 from tools.panels._shared import compact_number
 from tools.pageverify import BLACKOUT_LIMIT, conversion_damage
 from tools.panels._verify import _page_luma, _verify_pages_intact
@@ -28,24 +28,6 @@ from tools.thumbnail_size import default_card_width, card_height
 from tools.preview_status import PreviewStatusBar
 from tools.scrollbar import use_slim_scrollbars
 from tools.viewer.navigation import DocumentNavigation
-
-
-class _LeasedThumbTask(_ThumbTask):
-    """Keep a flattened view alive until this render finishes or is dropped."""
-
-    def __init__(self, gen, cidx, path, pidx, rot, render_w, signals):
-        super().__init__(gen, cidx, path, pidx, rot, render_w, signals)
-        self._snapshot_lease = _lease_source_paths((path,))
-
-    def _queue_discard(self):
-        lease, self._snapshot_lease = self._snapshot_lease, ((), ())
-        _release_source_paths(lease)
-
-    def run(self):
-        try:
-            super().run()
-        finally:
-            self._queue_discard()
 
 
 # The grid and page manager share thumbnail geometry without importing viewer

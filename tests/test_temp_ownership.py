@@ -228,3 +228,89 @@ def test_unlocked_source_survives_export_split_and_orientation_workers():
                 viewer.deleteLater()
                 _app.processEvents()
                 access.discard_all_unlocked_copies()
+
+
+def test_sheet_preview_metadata_keeps_unlocked_sources_until_finished():
+    from tools.panels.crop_resize import CropResizePanel
+    from tools.panels.impose import ImposePanel
+
+    for mode in ("booklet", "crop_boxes"):
+        started, release = threading.Event(), threading.Event()
+        reads = []
+        with tempfile.TemporaryDirectory() as root:
+            path = _unlocked_fixture(root)
+            panel = ImposePanel() if mode == "booklet" else CropResizePanel()
+
+            def measure(*_args):
+                started.set()
+                if release.wait(5):
+                    with pikepdf.open(path) as pdf:
+                        reads.append(len(pdf.pages))
+                return [] if mode == "booklet" else {}
+
+            try:
+                if mode == "booklet":
+                    with patch("tools.panels.impose._booklet_page_sizes", side_effect=measure):
+                        panel._request_sizes(((path, 0, 0),), ("test", path))
+                        job = panel._metadata_job
+                        assert started.wait(2)
+                        access.discard_unlocked_copy(path)
+                        assert os.path.exists(path)
+                        release.set()
+                        assert job._done.wait(5)
+                else:
+                    with patch("tools.panels.crop_resize.read_piece_boxes", side_effect=measure):
+                        panel._request_preview_sizes((), {(path, 0, 0): "revision"})
+                        job = panel._preview_meta_job
+                        assert started.wait(2)
+                        access.discard_unlocked_copy(path)
+                        assert os.path.exists(path)
+                        release.set()
+                        assert job._done.wait(5)
+                assert reads == [1]
+                assert not os.path.exists(path)
+            finally:
+                release.set()
+                panel.close()
+                panel.deleteLater()
+                _app.processEvents()
+                access.discard_all_unlocked_copies()
+
+
+def test_sheet_preview_thumbnail_tasks_retain_unlocked_sources():
+    from tools.panels.crop_resize import CropResizePanel
+    from tools.panels.impose import ImposePanel
+    from tools.render.queue import _ThumbTask
+
+    for mode in ("booklet", "crop"):
+        with tempfile.TemporaryDirectory() as root:
+            path = _unlocked_fixture(root)
+            panel = ImposePanel() if mode == "booklet" else CropResizePanel()
+            tasks, reads = [], []
+
+            def render(task):
+                with pikepdf.open(task._path) as pdf:
+                    reads.append(len(pdf.pages))
+
+            try:
+                module = "tools.panels.impose" if mode == "booklet" else "tools.panels.crop_resize"
+                with patch(module + ".cached_screen_page", return_value=(None, False)), \
+                     patch(module + "._render_queue.submit", side_effect=lambda task, _priority: tasks.append(task)), \
+                     patch.object(_ThumbTask, "run", render):
+                    if mode == "booklet":
+                        panel._page_image((path, 0, 0), (100, 100), 200)
+                    else:
+                        panel._request_preview_image((path, 0, 0), 200)
+                    assert len(tasks) == 1
+                    access.discard_unlocked_copy(path)
+                    assert os.path.exists(path)
+                    tasks[0].run()
+                    assert reads == [1]
+                    assert not os.path.exists(path)
+            finally:
+                for task in tasks:
+                    task._queue_discard()
+                panel.close()
+                panel.deleteLater()
+                _app.processEvents()
+                access.discard_all_unlocked_copies()

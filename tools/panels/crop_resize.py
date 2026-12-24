@@ -12,12 +12,14 @@ from PyQt6.QtCore import Qt, QEvent, QRect, QRectF, QPointF, QSignalBlocker
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6 import sip
 from tools.app_state import AppState
-from tools._base import BasePanel, make_separator
+from tools._base import (BasePanel, _lease_source_paths, _release_source_paths,
+                         make_separator)
 from tools.i18n import tr
 from tools.pagebox import is_quarter_turned, transform_rect
 from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, PreviewPageBar, size_text
 from tools.panels._crop_controls import BoxSection, Insets, field_pair, measurement
 from tools.panels._cropmarks import DEFAULT_TRIM_MARK_PATTERN
+from tools.panels._leased_render import LeasedThumbTask
 from tools.panels._press_boxes import (DEFAULT_TRIM_MM, PagePreparation, PressBoxes, read_piece_boxes,
                                       resolve_sheet, write_press_boxes)
 from tools.panels.nup import NUpSettings, _nup_sheet_count, _nup_sheet_pages, write_nup
@@ -941,9 +943,18 @@ class CropResizePanel(BasePanel):
 
         # Metadata first: a complex content stream must not keep the numbered
         # sheet at a guessed aspect ratio while the shared render queue draws.
-        self._preview_meta_job = submit(
-            measure, owner=self,
-            name='crop-preview-dimensions', on_done=ready, on_error=failed)
+        leases = ((), ())
+        try:
+            paths = [path for path, _ in sizes]
+            paths.extend(source[0] for source in (piece_keys or ()))
+            leases = _lease_source_paths(paths)
+            self._preview_meta_job = submit(
+                measure, owner=self,
+                name='crop-preview-dimensions', on_done=ready, on_error=failed,
+                on_cleanup=lambda: _release_source_paths(leases))
+        except Exception as exc:
+            _release_source_paths(leases)
+            failed(exc)
 
     def _request_preview_image(self, source, render_width):
         key = (*source, render_width)
@@ -954,7 +965,7 @@ class CropResizePanel(BasePanel):
             self._preview_task.cancel()
         self._preview_gen += 1
         self._preview_task_key = key
-        task = _ThumbTask(self._preview_gen, 0, source[0], source[1],
+        task = LeasedThumbTask(self._preview_gen, 0, source[0], source[1],
                           source[2], render_width, self._preview_signals)
         self._preview_task = task
         # The tool is showing this one sheet now. Priority 0 preempts the old
@@ -991,7 +1002,7 @@ class CropResizePanel(BasePanel):
             return image
         if task is None or not task._active:
             width = ph if is_quarter_turned(source[2]) else pw
-            task = _ThumbTask(0, 0, *source, _thumb_render_width(int(width * scale)),
+            task = LeasedThumbTask(0, 0, *source, _thumb_render_width(int(width * scale)),
                               self._grid_signals if async_load else None)
             if async_load:
                 self._grid_tasks[source] = task
