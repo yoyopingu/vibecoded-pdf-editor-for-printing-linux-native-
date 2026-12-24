@@ -140,17 +140,23 @@ def ensure_view_snapshot(base_path: str) -> str:
     reuse it. Same page-for-page result as PdfTab.save_to().
     """
     model = getattr(AppState.get(), "page_model", None)
-    if model is None or not getattr(model, "order", None) or not base_path:
+    if model is None or not base_path:
         return base_path
     if base_path in _SNAPSHOT_PATHS:
         return base_path       # already flattened — never apply the model twice
+    if not model.order:
+        raise ValueError(tr("Die aktuelle Seitenansicht enthält keine Seiten."))
     try:
         sig = _model_signature(model, base_path)
-    except Exception:
-        return base_path                       # not a model we understand
+    except Exception as exc:
+        # Falling back to the file here discards edits visible in the manager.
+        raise RuntimeError(tr(
+            "Die aktuelle Seitenansicht konnte nicht vorbereitet werden: {p0}")
+            .format(p0=exc)) from exc
     cached = _VIEW_SNAPSHOTS.get(sig)
     if cached and os.path.isfile(cached):
         return cached
+    out = None
     try:
         from pypdf import PdfReader, PdfWriter
         n_file = len(PdfReader(base_path, strict=False).pages)
@@ -171,8 +177,18 @@ def ensure_view_snapshot(base_path: str) -> str:
         out = os.path.join(tmp_dir, f"view_{uuid.uuid4().hex[:8]}.pdf")
         with open(out, "wb") as f:
             writer.write(f)
-    except Exception:
-        return base_path        # never block a tool because the snapshot failed
+    except Exception as exc:
+        if out is not None:
+            try:
+                os.remove(out)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logging.debug("could not remove incomplete view snapshot %s", out,
+                              exc_info=True)
+        raise RuntimeError(tr(
+            "Die aktuelle Seitenansicht konnte nicht vorbereitet werden: {p0}")
+            .format(p0=exc)) from exc
     # Drop the previous snapshot of the same file — one temp file per document,
     # not one per edit.
     discard_snapshots_for(base_path)

@@ -53,6 +53,8 @@ def test_rotation_reaches_the_tools():
     assert "MediaBox 297 × 210 mm" in info, info
     assert "CropBox 297 × 210 mm" in info, info
     assert "BleedBox 210 × 148 mm" in info, info
+
+
     assert crop._preview_source(st.current_pdf, 0) == (st.current_pdf, 0, 90), \
         "crop preview missed the page-manager rotation"
     from tools.render.caches import cached_screen_page
@@ -67,6 +69,46 @@ def test_rotation_reaches_the_tools():
     assert ((st.current_pdf, 0, 90), (w1, h1)) in displayed, \
         "N-Up preview measured the unrotated file"
 
+
+
+def test_snapshot_failure_never_falls_back_to_the_unedited_file():
+    import tempfile
+    from unittest.mock import patch
+    import tools._base as base
+    from pypdf import PdfWriter
+
+    tab, _panel = _manage(3, "snapshot_failure.pdf")
+    st = AppState.get()
+    tab.model.order.reverse()
+
+    def failed_write(_writer, stream):
+        stream.write(b"partial PDF")
+        raise OSError("disk full")
+
+    with tempfile.TemporaryDirectory() as folder:
+        with patch.object(base, "snapshot_dir", return_value=folder), \
+             patch.object(PdfWriter, "write", failed_write):
+            try:
+                base.ensure_view_snapshot(st.current_pdf)
+            except RuntimeError as exc:
+                assert "disk full" in str(exc)
+            else:
+                raise AssertionError("the unedited source was returned after a failed snapshot")
+        assert os.listdir(folder) == [], "the partial snapshot was left behind"
+    with patch.object(base, "_model_signature", side_effect=ValueError("invalid model")):
+        try:
+            base.ensure_view_snapshot(st.current_pdf)
+        except RuntimeError as exc:
+            assert "invalid model" in str(exc)
+        else:
+            raise AssertionError("an invalid model was silently ignored")
+    tab.model.order.clear()
+    try:
+        base.ensure_view_snapshot(st.current_pdf)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an empty view was replaced by the original pages")
 
 
 def test_rotation_reaches_the_preview():

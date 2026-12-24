@@ -46,6 +46,10 @@ def tr(text: str) -> str:
 
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
+    "Die aktuelle Seitenansicht enthält keine Seiten.":
+        "The current page view contains no pages.",
+    "Die aktuelle Seitenansicht konnte nicht vorbereitet werden: {p0}":
+        "The current page view could not be prepared: {p0}",
     "PDF-Seitenrahmen in der Dokumentansicht anzeigen": "Show PDF page boxes in the document view",
     "Beschnitt": "Bleed",
     "Papierformat": "Paper size",
