@@ -46,6 +46,10 @@ def tr(text: str) -> str:
 
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
+    "Bildauflösung auf Seite {p0} konnte nicht geprüft werden.":
+        "Image resolution on page {p0} could not be checked.",
+    "Druckvorstufenprüfungen nur auf den ersten {p0} von {p1} Seiten durchgeführt.":
+        "Press-readiness checks were performed on only the first {p0} of {p1} pages.",
     "Die aktuelle Seitenansicht enthält keine Seiten.":
         "The current page view contains no pages.",
     "Die aktuelle Seitenansicht konnte nicht vorbereitet werden: {p0}":

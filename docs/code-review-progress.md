@@ -23,7 +23,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Paper and jobs | Saved custom paper validation; bounded subprocess worker threads and timeout handling; recovery errors after cancellation. | Other settings, job lifecycle and concurrent interactions remain to be examined. |
 | Paper preferences and numeric settings | Traced paper visibility from the prepress dialog through the shared size catalog: hidden custom sizes are excluded from offers but remain resolvable, and list rebuilds retain unsaved visibility changes. Stored RAM percentages and PDF/X image DPI are checked against the UI's ranges before use. | This covers paper visibility and two numeric preferences, not all settings or paper-related UI paths. Adding/removing custom sizes still takes effect immediately by design. |
 | Colour scan and verification | NUL-separated PDF colour operands; incomplete scans treated as unknown; verification document cleanup on open failure. Conversion verification now rejects a changed displayed page size before resizing rasters for pixel comparison. | This checks displayed width and height, not every page-box coordinate or every verification algorithm. Colour classification and form/resource coverage are not fully audited. |
-| Prepress image resolution | Traced image-resolution reporting and PDF/X passthrough. Resolution scanning follows nested form XObjects and their placement matrices, treats page rotation as resolution-invariant, and includes sub-point placements. The PDF/X passthrough check scans every page and propagates parsing failures rather than accepting an incomplete scan. | Preflight still samples at most 200 pages and skips pages whose streams fail to parse; its report does not yet distinguish those failures from pages without low-resolution images. Inline images, patterns and other less common content paths were not audited. |
+| Prepress image resolution | Traced image-resolution reporting and PDF/X passthrough. Resolution scanning follows nested form XObjects and their placement matrices, treats page rotation as resolution-invariant, and includes sub-point placements. The PDF/X passthrough check scans every page and propagates parsing failures rather than accepting an incomplete scan. Preflight now reports a failed image scan and marks a report incomplete when bounded press checks cover only the first 200 pages. | Inline images, patterns and other less common content paths were not audited. Other press checks can still suppress malformed-resource errors; review their failure reporting separately. |
 | Grayscale cancellation | Cancellation now propagates through batch and individual retries, failed retry files are removed, and assembly checks cancellation before publishing the staged output. | This was a targeted cancellation/cleanup pass; the full grayscale conversion and verification lifecycle still needs review. See the PDFium/GC follow-up below. |
 | Shell and plugins | Single-instance message framing; read-only plugin discovery. | Most shell, settings, input handling, crash reporting and plugin behavior remain unchecked. |
 | Page selection | Bounds for large page-selection ranges in `tools/viewer/model.py`. | Most of the viewer, page manager, text editor, tab and drag/drop code remains to be swept. |
@@ -94,6 +94,10 @@ an extended period; those complete modules have not been verified here.
 The prepress image-resolution sweep passed `tests/run.py --one-process pdfx`
 (25 tests) and `tests/run.py hygiene` (5 tests). The full application suite
 was not run.
+
+The preflight coverage follow-up passed `tests/run.py --one-process pdfx`
+(26 tests), `tests/run.py tools_misc` (22 tests) and `tests/run.py hygiene`
+(5 tests).
 
 The view-snapshot failure change passed `tests/run.py manage` (31 tests),
 `tests/run.py tools_misc` (22 tests), `tests/run.py tools_nup` (30 tests),

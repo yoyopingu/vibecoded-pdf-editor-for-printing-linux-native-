@@ -493,6 +493,33 @@ def test_highest_image_resolution_does_not_hide_scan_failures():
             raise AssertionError("a failed scan was accepted as an image-free file")
 
 
+def test_preflight_reports_failed_image_scan_and_partial_page_coverage():
+    from unittest.mock import patch
+    from PIL import Image
+    from reportlab.pdfgen import canvas
+    from tools.i18n import tr
+    from tools.panels import _prepress
+    from tools.panels.preflight import _press_readiness
+
+    source = os.path.join(_TMP, "preflight_scan_failure.pdf")
+    image = os.path.join(_TMP, "preflight_scan_failure.png")
+    Image.new("RGB", (20, 20), "black").save(image)
+    c = canvas.Canvas(source)
+    c.drawImage(image, 0, 0, 72, 72)
+    c.save()
+    checks = {"dpi": True}
+    with patch.object(_prepress, "_page_image_dpi", side_effect=ValueError("bad stream")):
+        issues, oks = _press_readiness(source, checks, 300, null_progress(), 201)
+    assert tr("Bildauflösung auf Seite {p0} konnte nicht geprüft werden.").format(p0=1) in issues
+    assert tr("Druckvorstufenprüfungen nur auf den ersten {p0} von {p1} Seiten durchgeführt.").format(
+        p0=200, p1=201) in issues
+    assert not any("300" in text for text in oks), oks
+
+    # No bounded checks selected: document length alone is not a failure.
+    issues, _ = _press_readiness(source, {}, 300, null_progress(), 201)
+    assert not issues
+
+
 def _vector_fixture():
     """A page of pure vector artwork — no images, no transparency."""
     path = os.path.join(_TMP, "pdfx_src_vector.pdf")

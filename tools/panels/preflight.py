@@ -84,7 +84,7 @@ class PreflightPanel(BasePanel):
         self.log.log(verdict)
 
 
-def _press_readiness(src, checks, min_dpi, report):
+def _press_readiness(src, checks, min_dpi, report, page_count):
     """The half of the report that is about going on a press.
 
     Returns (issues, oks). Separated from _preflight so the page-by-page walk
@@ -99,6 +99,14 @@ def _press_readiness(src, checks, min_dpi, report):
     # warning about something X-4 handles.
     flattens = standard_of(AppSettings.get().pdfx_standard())[0] != "x4"
     issues, oks = [], []
+
+    # These four checks deliberately bound their page-tree walk; the verdict
+    # must say when that leaves part of the document unexamined.
+    if page_count > _prepress.MAX_PAGES and any(
+            checks.get(name) for name in ("bleed", "fonts", "dpi", "trans")):
+        issues.append(tr(
+            "Druckvorstufenprüfungen nur auf den ersten {p0} von {p1} "
+            "Seiten durchgeführt.").format(p0=_prepress.MAX_PAGES, p1=page_count))
 
     if checks.get("bleed"):
         report(tr("Anschnitt …"))
@@ -137,14 +145,18 @@ def _press_readiness(src, checks, min_dpi, report):
 
     if checks.get("dpi"):
         report(tr("Bildauflösung …"))
-        low_res = _prepress.low_resolution_images(src, min_dpi)
-        if low_res:
-            issues.append(tr('Bilder unter {p0} dpi: {p1}').format(
-                p0=min_dpi,
-                p1=", ".join(tr('Seite {p0} ({p1} dpi)').format(p0=page, p1=dpi)
-                             for page, dpi in low_res[:6])))
+        try:
+            low_res = _prepress.low_resolution_images(src, min_dpi)
+        except RuntimeError as exc:
+            issues.append(str(exc))
         else:
-            oks.append(tr('Bildauflösung mindestens {p0} dpi').format(p0=min_dpi))
+            if low_res:
+                issues.append(tr('Bilder unter {p0} dpi: {p1}').format(
+                    p0=min_dpi,
+                    p1=", ".join(tr('Seite {p0} ({p1} dpi)').format(p0=page, p1=dpi)
+                                 for page, dpi in low_res[:6])))
+            else:
+                oks.append(tr('Bildauflösung mindestens {p0} dpi').format(p0=min_dpi))
 
     if checks.get("trans"):
         report(tr("Transparenz …"))
@@ -242,7 +254,7 @@ def _preflight(src, checks, target, min_dpi, report):
                 if colour_pages: issues.append(
                     tr('Farbseiten: {p0}').format(p0=colour_pages[:10]))
                 else: oks.append(tr("Keine Farbseiten erkannt"))
-            press_issues, press_oks = _press_readiness(src, checks, min_dpi, report)
+            press_issues, press_oks = _press_readiness(src, checks, min_dpi, report, n)
             issues += press_issues
             oks += press_oks
             lines = [tr('BERICHT -- {p0}').format(p0=os.path.basename(src)),

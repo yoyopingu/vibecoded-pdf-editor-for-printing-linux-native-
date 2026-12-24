@@ -158,10 +158,14 @@ def low_resolution_images(path, min_dpi=300):
                 continue
             try:
                 worst, _best = _page_image_dpi(page, xobjects)
-            except Exception:
+            except Exception as exc:
+                # Skipping the page would make the report claim success for
+                # artwork that was never inspected.
                 logging.debug("could not measure image resolution on page %d "
                               "of %s", i + 1, path, exc_info=True)
-                continue
+                raise RuntimeError(tr(
+                    "Bildauflösung auf Seite {p0} konnte nicht geprüft werden.")
+                    .format(p0=i + 1)) from exc
             if worst is not None and worst < limit:
                 findings.append((i + 1, int(round(worst))))
     return findings
