@@ -455,6 +455,11 @@ retained, so repeatedly requesting its text can require re-extraction. A test
 covers byte eviction and that oversized case; `tests/run.py render viewer_zoom
 hygiene` passed 59 tests. This budget is separate from the page-image slider.
 
+After the paper, subprocess, export, temporary-file and render-cache changes,
+the isolated-module suite passed 656 tests across all modules except the
+known-hanging full `test_app` module. The exclusions and physical-printer and
+native-crash limitations recorded above still apply.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
