@@ -240,6 +240,12 @@ a truncated multi-file request ending after an earlier newline can be mistaken
 for a complete shorter request, so fallback may open those earlier files twice.
 An incompatible framing change also needs a transition for older instances.
 
+A broad isolated-module run excluding `test_app` passed 626 tests and exposed
+one ICC installer regression: rejecting a non-CMYK profile first tried to
+create a file in a read-only profile directory. The input is now checked before
+staging and the staged bytes are still checked again. The full PDF/X module
+passed 35 tests after the correction, including a new read-only-path test.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

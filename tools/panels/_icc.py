@@ -150,6 +150,11 @@ def install_profile(src_path, filename):
     """
     import shutil
     import tempfile
+    # Reject an unsuitable input before requiring write access to the profile
+    # directory; the staged copy is checked again in case the source changes.
+    space = icc_colour_space(src_path)
+    if space != "CMYK":
+        raise ValueError(space or "")
     os.makedirs(ICC_DIR, exist_ok=True)
     dest = os.path.join(ICC_DIR, filename)
     fd, candidate = tempfile.mkstemp(prefix=".icc-", dir=ICC_DIR)

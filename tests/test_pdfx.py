@@ -352,6 +352,24 @@ def test_profile_installation_preserves_previous_file_on_copy_failure():
             assert _icc.icc_colour_space(dest) == "CMYK"
 
 
+def test_invalid_profile_is_rejected_before_profile_directory_is_created():
+    from unittest.mock import patch
+    from tools.panels import _icc
+
+    path = os.path.join(_TMP, "icc_rgb_header.icc")
+    header = bytearray(128)
+    header[16:20], header[36:40] = b"RGB ", b"acsp"
+    with open(path, "wb") as stream:
+        stream.write(header)
+    with patch.object(_icc.os, "makedirs", side_effect=AssertionError("unexpected write")):
+        try:
+            _icc.install_profile(path, "press.icc")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a non-CMYK profile was accepted")
+
+
 def test_profile_description_rejects_truncated_tag_table():
     from tools.panels._icc import icc_colour_space, profile_description
     path = os.path.join(_TMP, "icc_bad_tag_count.icc")
