@@ -291,6 +291,62 @@ def test_failed_job_submission_restores_panel_controls():
         panel.deleteLater(); _app.processEvents()
 
 
+def test_failed_pool_start_does_not_leave_a_registered_job():
+    from unittest.mock import patch
+    from tools import jobs
+
+    with patch.object(jobs.QThreadPool, "globalInstance") as pool:
+        pool.return_value.start.side_effect = RuntimeError("pool unavailable")
+        try:
+            jobs.submit(lambda _job: None, name="failed-start-regression")
+        except RuntimeError as exc:
+            assert "pool unavailable" in str(exc)
+        else:
+            raise AssertionError("pool start failure was hidden")
+    assert not any(job.name == "failed-start-regression" for job in jobs.active_jobs())
+
+
+def test_stop_after_publication_does_not_claim_nothing_was_written():
+    import threading
+    from tools._base import BasePanel
+
+    class Panel(BasePanel):
+        def build_ui(self, layout):
+            pass
+
+    panel = Panel()
+    published, release = threading.Event(), threading.Event()
+    messages = []
+    panel.log.log = lambda message, error=False: messages.append(str(message))
+    output = os.path.join(_TMP, "cancel_already_published.pdf")
+
+    def work(report):
+        report.check()
+        with open(output, "wb") as stream:
+            stream.write(b"published")
+        published.set()
+        release.wait(5)
+
+    try:
+        panel.run_async(work, on_done=lambda _result: None)
+        assert published.wait(2)
+        assert panel.stop_running()
+        release.set()
+        for _ in range(500):
+            _spin(2)
+            if not panel._async_running:
+                break
+        assert not panel._async_running
+        assert os.path.exists(output)
+        assert any("Ausgabedatei" in message for message in messages), messages
+        assert not any("nichts geschrieben" in message for message in messages), messages
+    finally:
+        release.set()
+        panel.deleteLater(); _app.processEvents()
+        if os.path.exists(output):
+            os.remove(output)
+
+
 def test_queued_job_callbacks_ignore_a_deleted_panel():
     import threading
     from PyQt6 import sip

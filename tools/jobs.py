@@ -363,7 +363,14 @@ def submit(fn, owner=None, name="", priority=0,
     with _jobs_lock:
         _prune_locked()
         _jobs.add(job)
-    QThreadPool.globalInstance().start(job, priority)
+    try:
+        QThreadPool.globalInstance().start(job, priority)
+    except Exception:
+        # A job that never entered the pool cannot mark itself finished.
+        # Retaining it would also retain its owner and connected callbacks.
+        with _jobs_lock:
+            _jobs.discard(job)
+        raise
     return job
 
 

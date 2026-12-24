@@ -1188,8 +1188,8 @@ _EN: dict[str, str] = {
         'Stop',
     'Wird abgebrochen …':
         'Stopping …',
-    'Abgebrochen — es wurde nichts geschrieben.':
-        'Stopped — nothing was written.',
+    'Abgebrochen. Bitte prüfen, ob eine Ausgabedatei erstellt wurde.':
+        'Stopped. Please check whether an output file was created.',
     'Bild {p0} / {p1} wird separiert …':
         'Separating image {p0} / {p1} …',
     'Bilder werden separiert …':

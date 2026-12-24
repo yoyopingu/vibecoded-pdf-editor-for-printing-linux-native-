@@ -851,7 +851,9 @@ class BasePanel(QWidget):
             # only place that reliably runs after a stop is `finished`. Without
             # this the log ended on "Wird abgebrochen …" and never said it had.
             if job is not None and job.cancelled:
-                self.log.log(tr("Abgebrochen — es wurde nichts geschrieben."))
+                # Stop can arrive after the final cancellation check and after
+                # a file has been published, so its existence is not known here.
+                self.log.log(tr("Abgebrochen. Bitte prüfen, ob eine Ausgabedatei erstellt wurde."))
 
         def _progress(msg):
             if not sip.isdeleted(self) and self._async_token is token and not restored:
