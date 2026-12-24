@@ -477,6 +477,21 @@ actions. `tests/run.py merge_preview manage hygiene` passed 73 tests, including
 the existing keyboard integration and new editor/modifier cases. Other global
 shortcut interactions and the clipboard snapshot issue below still need review.
 
+Page numbering now closes its source and stamp readers and its writer on all
+paths, and passes cancellation into view assembly. A cancellation regression
+exposed that this version of `pypdf` does not close a `PdfWriter` on context
+manager exit; the OCR writer added in the preceding pass and the text-edit
+child's writer now use explicit `closing()` as well. The first version of the
+numbering cleanup test failed before that correction. `tests/run.py
+visible_page tools_misc text_edit shell_preferences hygiene` passed 57 tests
+afterward. The numbering publication race and ordinary-source revision risks
+remain as previously recorded.
+
+The queued select-all callback for numeric fields now checks whether Qt has
+deleted the widget before using it. A destroyed-widget regression passed in
+the shell-preferences module in the same 57-test run. This does not constitute
+a complete audit of deferred callbacks throughout the shell.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

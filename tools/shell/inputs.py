@@ -26,6 +26,7 @@ behind them, which is where it was aimed. Values are changed by clicking,
 typing or the arrow keys — the wheel is for moving about.
 """
 
+from PyQt6 import sip
 from PyQt6.QtCore import QObject, QEvent, QTimer
 from PyQt6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplication,
                              QComboBox, QLineEdit, QSlider)
@@ -97,6 +98,9 @@ def _is_number_field(obj):
 
 
 def _select_all(obj):
+    # The queued focus callback may outlive its C++ widget after tab closure.
+    if sip.isdeleted(obj):
+        return
     try:
         if not obj.hasFocus():
             return          # focus moved on again before this ran

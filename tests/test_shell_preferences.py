@@ -51,6 +51,15 @@ def test_selected_input_text_follows_theme_including_numeric_editors():
         _app.setStyleSheet(old_style)
 
 
+def test_deferred_numeric_selection_tolerates_destroyed_widget():
+    from PyQt6 import sip
+    from tools.shell.inputs import _select_all
+
+    spin = QSpinBox()
+    sip.delete(spin)
+    _select_all(spin)
+
+
 def test_language_menu_saves_for_next_launch_and_keeps_session_open():
     settings = QSettings(os.path.join(_TMP, 'language-preference.ini'), QSettings.Format.IniFormat)
     window = MainWindow()
