@@ -75,6 +75,7 @@ class PreflightPanel(BasePanel):
             lambda report: _preflight(src, checks, target, MIN_PRESS_DPI, report),
             on_done=self._preflight_done,
             busy_label="Pruefung laeuft …",
+            source_paths=(src,),
         )
         return None
 

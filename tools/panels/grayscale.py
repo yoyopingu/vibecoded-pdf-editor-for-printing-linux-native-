@@ -1096,12 +1096,17 @@ class GrayscalePanel(BasePanel):
         self._scanning = True
         thr = self.thr.value()
         document = (state.current_pdf, model)
-        self.run_async(
-            lambda report: _scan_pages(src, thr, report),
-            on_done=lambda result: self._scan_done(src, document, result, then),
-            on_error=self._scan_failed,
-            busy_label="Seiten analysieren …",
-        )
+        try:
+            self.run_async(
+                lambda report: _scan_pages(src, thr, report),
+                on_done=lambda result: self._scan_done(src, document, result, then),
+                on_error=self._scan_failed,
+                busy_label="Seiten analysieren …",
+                source_paths=(src,),
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            self._scanning = False
+            self.log.log(str(exc), error=True)
 
     def _busy_changed(self, busy):
         # Cancellation has no done/error callback. Without clearing this on
@@ -1202,6 +1207,7 @@ class GrayscalePanel(BasePanel):
             lambda report: _grey_vector(gs, src, out, sel, n_pages, report),
             on_done=self._grey_done,
             busy_label="Graustufen …",
+            source_paths=(src,),
         )
         return None
 

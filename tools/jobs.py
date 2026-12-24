@@ -46,11 +46,12 @@ class Job(QRunnable):
     """Work function running on the pool. ``fn(job)`` receives the job itself so
     it can check :attr:`cancelled` and emit progress."""
 
-    def __init__(self, fn, owner=None, name=""):
+    def __init__(self, fn, owner=None, name="", on_cleanup=None):
         super().__init__()
         # Qt must not delete this behind our back: the registry owns it.
         self.setAutoDelete(False)
         self._fn      = fn
+        self._on_cleanup = on_cleanup
         self.owner    = owner
         self.name     = name or getattr(fn, "__name__", "job")
         self.signals  = JobSignals()
@@ -95,6 +96,13 @@ class Job(QRunnable):
             if not self.cancelled:
                 self.signals.error.emit(exc)
         finally:
+            # Resource cleanup is independent of Qt event delivery and must
+            # also run for a job cancelled while waiting in the pool.
+            if self._on_cleanup is not None:
+                try:
+                    self._on_cleanup()
+                except Exception:
+                    logging.exception("background job %r cleanup failed", self.name)
             # Order matters: mark finished, then signal. Never drop the registry
             # entry here — that is the only strong reference, and releasing it
             # from inside run() would free the object we are executing.
@@ -333,7 +341,7 @@ def _prune_locked():
 
 def submit(fn, owner=None, name="", priority=0,
            on_done=None, on_error=None, on_progress=None, on_finished=None,
-           on_data=None):
+           on_data=None, on_cleanup=None):
     """Run ``fn(job)`` on the global pool. Returns the :class:`Job`.
 
     `owner` groups jobs so they can be cancelled together — pass the widget that
@@ -342,8 +350,11 @@ def submit(fn, owner=None, name="", priority=0,
     Pass the callbacks here rather than connecting to ``job.signals`` after this
     returns: the job may already be running by then, and a short one can finish
     and emit before the caller has connected anything.
+
+    ``on_cleanup`` runs in the pool thread even when a queued job was cancelled
+    before starting. It is for non-Qt resources, not widget callbacks.
     """
-    job = Job(fn, owner=owner, name=name)
+    job = Job(fn, owner=owner, name=name, on_cleanup=on_cleanup)
     if on_done     is not None: job.signals.done.connect(on_done)
     if on_error    is not None: job.signals.error.connect(on_error)
     if on_progress is not None: job.signals.progress.connect(on_progress)

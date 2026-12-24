@@ -172,6 +172,144 @@ def test_snapshot_tracks_source_revisions_and_rejects_changes_during_write():
         raise AssertionError("a missing source was hidden by a cached snapshot")
 
 
+def test_snapshot_lives_until_all_background_readers_finish():
+    import threading
+    from tools._base import BasePanel, _lease_snapshots, _release_snapshots
+    import tools._base as base
+
+    class Panel(BasePanel):
+        def build_ui(self, layout):
+            pass
+
+    tab, _manager = _manage(3, "snapshot_leases.pdf")
+    tab.model.order.reverse()
+    src = tab.pdf_path
+    snapshot = base.ensure_view_snapshot(src)
+    second_lease = _lease_snapshots((snapshot,))
+    started, release = threading.Event(), threading.Event()
+    values = []
+    panel = Panel()
+
+    def work(_report):
+        started.set()
+        release.wait(5)
+        return _page_labels(snapshot)
+
+    try:
+        panel.run_async(work, on_done=values.append, source_paths=(snapshot,))
+        job = panel._async_job
+        assert started.wait(2)
+        tab.model.order.reverse()
+        tab.model.rotations[tab.model.order[0]] = 90
+        replacement = base.ensure_view_snapshot(src)
+        assert replacement != snapshot and os.path.exists(snapshot)
+        base.discard_snapshots_for(src)
+        assert not os.path.exists(replacement) and os.path.exists(snapshot)
+        base.sweep_orphan_snapshots()
+        assert os.path.exists(snapshot), "orphan sweep removed a leased snapshot"
+        _release_snapshots(second_lease)
+        second_lease = ()
+        assert os.path.exists(snapshot), "one reader removed another reader's input"
+        release.set()
+        for _ in range(500):
+            _spin(2)
+            if job.is_finished:
+                break
+        _spin(20)
+        assert values == [["P3", "P2", "P1"]]
+        assert not os.path.exists(snapshot), "retired snapshot outlived its final reader"
+    finally:
+        release.set()
+        _release_snapshots(second_lease)
+        panel.deleteLater(); _app.processEvents()
+        base.discard_snapshots_for(src)
+
+
+def test_cancelled_queued_job_releases_snapshot_without_gui_events():
+    from tools.jobs import Job
+    import tools._base as base
+
+    tab, _panel = _manage(2, "snapshot_queued_cancel.pdf")
+    tab.model.order.reverse()
+    snapshot = base.ensure_view_snapshot(tab.pdf_path)
+    leases = base._lease_snapshots((snapshot,))
+    job = Job(lambda _job: (_ for _ in ()).throw(AssertionError("cancelled job ran")),
+              on_cleanup=lambda: base._release_snapshots(leases))
+    base.discard_snapshots_for(tab.pdf_path)
+    assert os.path.isfile(snapshot)
+    job.cancel()
+    job.run()
+    assert job.is_finished and not os.path.exists(snapshot)
+
+
+def test_snapshot_lease_is_released_if_job_submission_fails():
+    from unittest.mock import patch
+    from tools._base import BasePanel
+    import tools._base as base
+
+    class Panel(BasePanel):
+        def build_ui(self, layout):
+            pass
+
+    tab, _manager = _manage(2, "snapshot_submission_failure.pdf")
+    tab.model.order.reverse()
+    snapshot = base.ensure_view_snapshot(tab.pdf_path)
+    panel = Panel()
+    try:
+        with patch("tools.jobs.submit", side_effect=RuntimeError("pool failed")):
+            try:
+                panel.run_async(lambda _report: None, on_done=lambda _value: None,
+                                source_paths=(snapshot,))
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("job submission should have failed")
+        base.discard_snapshots_for(tab.pdf_path)
+        assert not os.path.exists(snapshot), "failed submission leaked a snapshot lease"
+    finally:
+        base.discard_snapshots_for(tab.pdf_path)
+        panel.deleteLater(); _app.processEvents()
+
+
+def test_compression_job_keeps_its_view_during_tab_cleanup():
+    import threading
+    from unittest.mock import patch
+    from tools.panels.compress import CompressPanel
+    import tools._base as base
+
+    tab, _manager = _manage(3, "snapshot_compress_job.pdf")
+    tab.model.order.reverse()
+    started, release = threading.Event(), threading.Event()
+    pages = []
+    panel = CompressPanel()
+    panel.save_pdf = lambda *_: os.path.join(_TMP, "snapshot_compress_out.pdf")
+    panel.open_result = lambda *_: None
+
+    def compress(src, out, _setting, _use_gs, _report):
+        started.set()
+        release.wait(5)
+        pages.extend(_page_labels(src))
+        return out, 1, 1
+
+    try:
+        with patch("tools.panels.compress._compress", side_effect=compress):
+            panel._run_action()
+            job = panel._async_job
+            assert started.wait(2)
+            base.discard_snapshots_for(tab.pdf_path)
+            release.set()
+            for _ in range(500):
+                _spin(2)
+                if job.is_finished:
+                    break
+            _spin(20)
+            assert job.is_finished and pages == ["P3", "P2", "P1"]
+    finally:
+        release.set()
+        panel.deleteLater(); _app.processEvents()
+        base.discard_snapshots_for(tab.pdf_path)
+
+
 def test_rotation_reaches_the_preview():
     """The single-page view turns the bitmap but used to keep the page's original
     width and height, so a rotated page was fitted into a portrait box, measured

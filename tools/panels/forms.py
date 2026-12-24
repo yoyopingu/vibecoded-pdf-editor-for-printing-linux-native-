@@ -110,11 +110,15 @@ class FormsPanel(BasePanel):
         except (ValueError, RuntimeError, OSError) as e:
             self.log.log(str(e), error=True); return
         self.log.clear_log()
-        self.run_async(
-            lambda report: _read_fields(src, report),
-            on_done=lambda fields: self._load_done(fields, context),
-            busy_label="Felder werden geladen …",
-        )
+        try:
+            self.run_async(
+                lambda report: _read_fields(src, report),
+                on_done=lambda fields: self._load_done(fields, context),
+                busy_label="Felder werden geladen …",
+                source_paths=(src,),
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            self.log.log(str(exc), error=True)
 
     def _current_context(self):
         """The visible document and revisions the loaded field values belong to."""
@@ -183,6 +187,7 @@ class FormsPanel(BasePanel):
             lambda report: _fill_form(src, out, data, flatten, report),
             on_done=self._form_done,
             busy_label="Formular wird ausgefüllt …",
+            source_paths=(src,),
         )
         return None
 

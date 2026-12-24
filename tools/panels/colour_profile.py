@@ -111,6 +111,7 @@ class ColourProfilePanel(BasePanel):
             lambda report: _to_cmyk(src, out, icc, report),
             on_done=lambda result: self._cmyk_done(result, prof_note),
             busy_label="CMYK-Konvertierung …",
+            source_paths=(src,),
         )
         return None
 

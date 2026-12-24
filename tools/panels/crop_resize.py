@@ -1410,7 +1410,7 @@ class CropResizePanel(BasePanel):
 
         self.run_async(lambda report: write_press_boxes(
             src_path, out, positions, margins, media_target, crop_target,
-            settings, report), done)
+            settings, report), done, source_paths=(src_path,))
 
     def _run_nup(self, src_path):
         pages = self._preview_positions()
@@ -1428,4 +1428,5 @@ class CropResizePanel(BasePanel):
             self.open_result(path, os.path.basename(path))
 
         self.run_async(lambda report: write_nup(src_path, out, pages, representative,
-                                                settings, report), done)
+                                                settings, report), done,
+                       source_paths=(src_path,))

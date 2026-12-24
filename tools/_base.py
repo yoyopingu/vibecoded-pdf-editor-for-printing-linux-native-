@@ -9,6 +9,7 @@ BasePanel v3
 import logging
 import os
 import tempfile
+import threading
 import traceback
 import uuid
 from PyQt6 import sip
@@ -28,19 +29,64 @@ from tools.theme      import _TV, _register_themed
 
 _VIEW_SNAPSHOTS: dict = {}     # model signature -> flattened temp PDF
 _SNAPSHOT_PATHS: set = set()   # the values above, for "is this path one of ours?"
+_SNAPSHOT_LOCK = threading.Lock()
+_SNAPSHOT_LEASES: dict = {}    # path -> jobs currently reading it
+_RETIRED_SNAPSHOTS: set = set()  # removed from cache, still in use
 
 
 def _remember_snapshot(sig, path):
     _VIEW_SNAPSHOTS[sig] = path
-    _SNAPSHOT_PATHS.add(path)
+    with _SNAPSHOT_LOCK:
+        _SNAPSHOT_PATHS.add(path)
 
 
 def _forget_snapshot(sig):
-    """Drop one snapshot and return the file it pointed at, or None."""
+    """Drop one cache entry, deferring deletion while a job reads it."""
     path = _VIEW_SNAPSHOTS.pop(sig, None)
     if path is not None:
-        _SNAPSHOT_PATHS.discard(path)
+        with _SNAPSHOT_LOCK:
+            _SNAPSHOT_PATHS.discard(path)
+            if _SNAPSHOT_LEASES.get(path, 0):
+                _RETIRED_SNAPSHOTS.add(path)
+            else:
+                _remove_snapshot(path)
     return path
+
+
+def _remove_snapshot(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logging.debug("could not remove the view snapshot %s", path, exc_info=True)
+
+
+def _lease_snapshots(paths):
+    """Keep managed inputs alive until a job finishes, even after tab closure."""
+    unique = tuple(dict.fromkeys(paths))
+    with _SNAPSHOT_LOCK:
+        for path in unique:
+            if not os.path.isfile(path):
+                raise FileNotFoundError(path)
+        leased = tuple(path for path in unique
+                       if path in _SNAPSHOT_PATHS or path in _RETIRED_SNAPSHOTS)
+        for path in leased:
+            _SNAPSHOT_LEASES[path] = _SNAPSHOT_LEASES.get(path, 0) + 1
+    return leased
+
+
+def _release_snapshots(paths):
+    with _SNAPSHOT_LOCK:
+        for path in paths:
+            count = _SNAPSHOT_LEASES[path] - 1
+            if count:
+                _SNAPSHOT_LEASES[path] = count
+            else:
+                del _SNAPSHOT_LEASES[path]
+                if path in _RETIRED_SNAPSHOTS:
+                    _RETIRED_SNAPSHOTS.remove(path)
+                    _remove_snapshot(path)
 
 
 def snapshot_dir():
@@ -62,27 +108,13 @@ def discard_snapshots_for(base_path):
     if not base_path:
         return
     for sig in [s for s in _VIEW_SNAPSHOTS if s[0] == base_path]:
-        stale = _forget_snapshot(sig)
-        if not stale:
-            continue
-        try:
-            os.remove(stale)
-        except OSError:
-            logging.debug("could not remove the view snapshot %s", stale,
-                          exc_info=True)
+        _forget_snapshot(sig)
 
 
 def discard_all_snapshots():
     """Delete every flattened copy this process made. For shutdown."""
     for sig in list(_VIEW_SNAPSHOTS):
-        stale = _forget_snapshot(sig)
-        if not stale:
-            continue
-        try:
-            os.remove(stale)
-        except OSError:
-            logging.debug("could not remove the view snapshot %s", stale,
-                          exc_info=True)
+        _forget_snapshot(sig)
 
 
 def sweep_orphan_snapshots():
@@ -98,12 +130,9 @@ def sweep_orphan_snapshots():
             if not name.startswith("view_") or not name.endswith(".pdf"):
                 continue        # not ours; leave anything else alone
             path = os.path.join(snapshot_dir(), name)
-            if path in _SNAPSHOT_PATHS:
-                continue        # this run is using it
-            try:
-                os.remove(path)
-            except OSError:
-                logging.debug("could not sweep %s", path, exc_info=True)
+            with _SNAPSHOT_LOCK:
+                if path not in _SNAPSHOT_PATHS and path not in _RETIRED_SNAPSHOTS:
+                    _remove_snapshot(path)
     except FileNotFoundError:
         pass                    # nothing has ever been written
     except Exception:
@@ -151,8 +180,9 @@ def ensure_view_snapshot(base_path: str) -> str:
     model = getattr(AppState.get(), "page_model", None)
     if model is None or not base_path:
         return base_path
-    if base_path in _SNAPSHOT_PATHS:
-        return base_path       # already flattened — never apply the model twice
+    with _SNAPSHOT_LOCK:
+        if base_path in _SNAPSHOT_PATHS or base_path in _RETIRED_SNAPSHOTS:
+            return base_path   # already flattened — never apply the model twice
     if not model.order:
         raise ValueError(tr("Die aktuelle Seitenansicht enthält keine Seiten."))
     try:
@@ -751,7 +781,7 @@ class BasePanel(QWidget):
                 self.run_btn.setEnabled(True)
 
     def run_async(self, work_fn, on_done, *, on_error=None,
-                  on_progress=None, busy_label=None):
+                  on_progress=None, busy_label=None, source_paths=()):
         """Run heavy work off the UI thread so the window stays responsive.
 
         ``work_fn(report)`` executes on a worker thread. ``report`` is a
@@ -762,7 +792,8 @@ class BasePanel(QWidget):
         ``on_error(exc)`` (default: log the error). The run button is disabled
         for the duration (optionally relabelled to ``busy_label``), a Stop
         button appears beside it, and both are restored afterwards. Call this
-        from _run_action and ``return None``.
+        from _run_action and ``return None``. List input PDF paths in
+        ``source_paths`` so cached view snapshots remain available to the job.
         """
         if getattr(self, "_async_running", False):
             raise RuntimeError(tr("Vorgang läuft bereits — bitte warten."))
@@ -831,13 +862,17 @@ class BasePanel(QWidget):
         # has returned. _restore is also hung off `finished`, so a cancelled job
         # still gives the button back.
         from tools.jobs import Progress, submit
+        leases = ()
         try:
+            leases = _lease_snapshots(source_paths)
             job = submit(
                 lambda job: work_fn(Progress(job)),
                 owner=self, name=type(self).__name__,
                 on_progress=_progress, on_done=_done, on_error=_error,
-                on_finished=_restore)
+                on_finished=_restore,
+                on_cleanup=lambda: _release_snapshots(leases))
         except Exception:
+            _release_snapshots(leases)
             _restore()
             raise
         self._async_job = job

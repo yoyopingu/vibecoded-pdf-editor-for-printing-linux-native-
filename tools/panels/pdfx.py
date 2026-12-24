@@ -188,6 +188,7 @@ class PdfxOptions(QWidget):
                                         standard, report),
             on_done=lambda result: self._done(result, note),
             busy_label="PDF/X wird erzeugt …",
+            source_paths=(src,),
         )
         return None
 

@@ -276,6 +276,7 @@ class OcrPanel(BasePanel):
             on_done=self._ocr_done,
             on_error=self._ocr_failed,
             on_progress=self._ocr_progress,
+            source_paths=(src,),
         )
         return None
 

@@ -171,7 +171,8 @@ def _sync_async(panel):
     a panel learns its work fell over. Without an on_error the exception
     propagates, exactly as run_async's default does by logging it.
     """
-    def run(work, on_done, *, on_error=None, on_progress=None, busy_label=None):
+    def run(work, on_done, *, on_error=None, on_progress=None, busy_label=None,
+            source_paths=()):
         try:
             result = work(on_progress or (null_progress()))
         except Exception as exc:

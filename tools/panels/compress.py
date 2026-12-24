@@ -54,6 +54,7 @@ class CompressPanel(BasePanel):
             lambda report: _compress(src, out, gs_setting, bool(use_gs), report),
             on_done=self._compress_done,
             busy_label="Komprimiere …",
+            source_paths=(src,),
         )
         return None
 

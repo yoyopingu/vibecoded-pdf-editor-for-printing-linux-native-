@@ -355,6 +355,20 @@ def test_form_fields_remain_bound_to_the_loaded_document_view():
         panel.deleteLater(); _app.processEvents()
 
 
+def test_form_load_reports_a_missing_source_before_job_submission():
+    _open(FX["single"])
+    panel = FormsPanel()
+    messages = []
+    panel.log.log = lambda message, **kwargs: messages.append((str(message), kwargs))
+    panel.run_async = lambda *_args, **_kwargs: (_ for _ in ()).throw(
+        FileNotFoundError("snapshot disappeared"))
+    try:
+        panel._load()
+        assert messages[-1] == ("snapshot disappeared", {"error": True})
+    finally:
+        panel.deleteLater(); _app.processEvents()
+
+
 def test_compress_refuses_a_damaged_result():
     """Compression is judged by the file getting smaller, which makes "lost
     content" indistinguishable from "worked well". The result is checked against

@@ -310,6 +310,7 @@ class ImposePanel(BasePanel):
                                          fit, report, summary),
             on_done=self._impose_done,
             busy_label="Ausschießen …",
+            source_paths=(src,),
         )
         return None
 
