@@ -165,13 +165,10 @@ def ensure_view_snapshot(base_path: str) -> str:
                 "Eine Quelldatei wurde während der Vorbereitung geändert."))
     except Exception as exc:
         if out is not None:
-            try:
-                os.remove(out)
-            except FileNotFoundError:
-                pass
-            except OSError:
-                logging.debug("could not remove incomplete view snapshot %s", out,
-                              exc_info=True)
+            # Even an incomplete file can contain customer pages. Keep it in
+            # the retry set if the first removal fails, just like a retired view.
+            with _SNAPSHOT_LOCK:
+                _remove_snapshot(out)
         raise RuntimeError(tr(
             "Die aktuelle Seitenansicht konnte nicht vorbereitet werden: {p0}")
             .format(p0=exc)) from exc

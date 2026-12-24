@@ -99,6 +99,32 @@ def test_failed_unlock_does_not_leave_a_temporary_file():
             assert os.listdir(destination) == []
 
 
+def test_failed_partial_unlock_removal_is_retried():
+    with tempfile.TemporaryDirectory() as root:
+        source = os.path.join(root, "source.pdf")
+        destination = os.path.join(root, "copies")
+        document = pikepdf.new()
+        document.add_blank_page()
+        document.save(source, encryption=pikepdf.Encryption(user="secret", owner="secret"))
+        document.close()
+        try:
+            with patch.object(access, "unlocked_dir", return_value=destination), \
+                    patch("os.remove", side_effect=PermissionError("busy")):
+                try:
+                    access.unlock_to_temp(source, "wrong")
+                except pikepdf.PasswordError:
+                    pass
+                else:
+                    raise AssertionError("wrong password was accepted")
+            partial = os.path.join(destination, os.listdir(destination)[0])
+            assert partial in access._UNLOCKED_COPIES
+            access.discard_all_unlocked_copies()
+            assert not os.path.exists(partial)
+            assert partial not in access._UNLOCKED_COPIES
+        finally:
+            access.discard_all_unlocked_copies()
+
+
 def test_unlocked_directory_is_private_and_rejects_unsafe_existing_paths():
     if os.name != "posix":
         return

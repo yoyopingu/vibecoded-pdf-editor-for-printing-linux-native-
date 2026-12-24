@@ -97,11 +97,11 @@ def unlock_to_temp(path, password):
             with pikepdf.open(path, password=password) as pdf:
                 pdf.save(stream)
     except Exception:
-        try:
-            os.remove(dest)
-        except OSError:
-            logging.debug("could not remove incomplete decrypted copy %s", dest,
-                          exc_info=True)
+        # A failed write can still contain decrypted pages. Register before
+        # deletion so a transient removal error is retried at shutdown.
+        with _UNLOCKED_LOCK:
+            _UNLOCKED_COPIES.add(dest)
+            _remove_unlocked_copy(dest)
         raise
     with _UNLOCKED_LOCK:
         _UNLOCKED_COPIES.add(dest)

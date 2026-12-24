@@ -433,6 +433,13 @@ including new checks that invalid publication preserves existing outputs and
 staged files. This is a boundary check, not an audit of every converter or of
 the cancellation/publication race documented below.
 
+Incomplete flattened views and decrypted files now enter the same retry
+bookkeeping as completed temporary files if their first deletion fails. Tests
+force a failed write or unlock and a denied removal, then verify shutdown
+removes the tracked partial file. `tests/run.py temp_ownership manage hygiene`
+passed 62 tests. A persistent deletion error can still leave private temporary
+files until a later sweep, as noted above.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

@@ -111,6 +111,40 @@ def test_snapshot_failure_never_falls_back_to_the_unedited_file():
         raise AssertionError("an empty view was replaced by the original pages")
 
 
+def test_failed_partial_snapshot_removal_is_retried():
+    import tempfile
+    from unittest.mock import patch
+    import tools._base as base
+    import tools.source_lifetime as lifetime
+    from pypdf import PdfWriter
+
+    tab, _panel = _manage(3, "snapshot_partial_cleanup.pdf")
+    tab.model.order.reverse()
+
+    def failed_write(_writer, stream):
+        stream.write(b"partial customer document")
+        raise OSError("disk full")
+
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            with patch.object(base, "snapshot_dir", return_value=folder), \
+                    patch.object(PdfWriter, "write", failed_write), \
+                    patch("os.remove", side_effect=PermissionError("busy")):
+                try:
+                    base.ensure_view_snapshot(AppState.get().current_pdf)
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("failed write was accepted")
+            partial = os.path.join(folder, os.listdir(folder)[0])
+            assert partial in lifetime._PENDING_SNAPSHOTS
+            base.discard_all_snapshots()
+            assert not os.path.exists(partial)
+            assert partial not in lifetime._PENDING_SNAPSHOTS
+        finally:
+            base.discard_all_snapshots()
+
+
 def test_stale_view_page_cannot_be_saved_snapshotted_or_moved():
     from tools._base import ensure_view_snapshot
 
