@@ -13,6 +13,9 @@ import os
 
 
 _content_sources = {}
+# Cropped pages may be copied to another tab or retained by undo history. Keep
+# their private sources for the process lifetime, then remove them together.
+_crop_sources = None
 
 
 def _file_revision(path):
@@ -368,7 +371,10 @@ def crop_page_file(src_path, index, extra_rotation, fractions):
     if raw[2] - raw[0] <= 1 or raw[3] - raw[1] <= 1:
         raise ValueError(tr("Der Ausschnitt ist zu klein."))
     page.cropbox = RectangleObject(raw)
-    fd, dest = tempfile.mkstemp(prefix="folio_quickcrop_", suffix=".pdf")
+    global _crop_sources
+    if _crop_sources is None:
+        _crop_sources = tempfile.TemporaryDirectory(prefix="folio_quickcrop_")
+    fd, dest = tempfile.mkstemp(prefix="page_", suffix=".pdf", dir=_crop_sources.name)
     try:
         with os.fdopen(fd, "wb") as file:
             out.write(file)

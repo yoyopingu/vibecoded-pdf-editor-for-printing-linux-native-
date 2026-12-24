@@ -21,6 +21,27 @@ def _close(viewer):
     _app.processEvents()
 
 
+def test_quick_crop_sources_are_private_and_cleaned_at_process_exit():
+    import subprocess
+    import sys
+
+    script = """
+import os, sys
+from tools.pagebox import crop_page_file
+path = crop_page_file(sys.argv[1], 0, 0, (.2, .2, .8, .8))
+assert os.path.isfile(path)
+if os.name == 'posix':
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+print(path)
+"""
+    result = subprocess.run([sys.executable, "-c", script, FX["normal"]],
+                            capture_output=True, text=True, timeout=30, check=True)
+    path = result.stdout.strip()
+    assert path and not os.path.exists(path)
+    assert not os.path.exists(os.path.dirname(path))
+
+
 def test_quick_crop_icon_cuts_the_current_page_and_saves_it():
     vp, sv = _open_single_view(FX["normal"])
     try:
