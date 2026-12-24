@@ -30,6 +30,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Page-manager insertion and IDs | File insertion now copies and validates inserted PDFs before changing the model, retains their source files across tab and undo lifetimes, and preserves existing page IDs and sources. Manager undo/redo never reuses a previously allocated ID, protecting single-page edit commands. | Inserted PDF copies are retained until process exit and are copied synchronously on the GUI thread; large imports and disk usage need further work. |
 | Page-manager and single-page history | Single-page crop/text source changes now update the source mapping in manager undo and redo snapshots, including temporarily deleted pages. This prevents a manager undo from resurrecting or erasing an independently undone or redone page edit. | This addresses source mapping conflicts; guide history, save/rebase interactions and other history branches were not exhaustively audited. |
 | File-card tab drops | Traced file-card and page-card tab drops plus tab insertion. File-card transfers now require all selected files to be available and the destination to open before removing anything from the source; a failed move leaves its selection/history in place. | Other tab interactions, shortcut routing and file changes after the destination opens still require review. |
+| Print settings restoration | Reviewed per-printer preferences and the queue restore path. Malformed tray values and out-of-range numeric fields are ignored safely; incomplete custom-stock dimensions no longer select a guessed sheet. | This is limited to restoring stored preferences; printer discovery, capabilities, preview, output geometry and spool handoff still need a systematic pass. |
 | Booklet and N-up imposition | Mixed-size unscaled booklet geometry, annotation flattening checks, and staged booklet publication. | Geometry, marks, all ordering modes and the wider crop/scale pipeline have not received a complete review. |
 | Document export | Snapshot completeness and visible boxes; per-page render isolation; EPUB reader cleanup; overwrite confirmation for dangling symlinks; rollback, recovery and cancellation during publication. | Format-specific fidelity, uncommon filesystems, concurrent filesystem changes and other UI paths still need review. |
 | OCR | Both backends now produce a staged PDF, validate its page count and check cancellation before publication. `ocrmypdf` runs through the cancellable job runner; the Tesseract fallback renders one page at a time through cancellable `pdftoppm`, skips rendering already-searchable pages, and retains skipped form fields. Removed the unused `pdf2image` dependency. | PDF materialization and the language-list probe remain synchronous within the worker, and the PDF writer still holds accumulated output data. OCR accuracy, unusual forms and all backend-specific error cases were not exhaustively audited. |
@@ -69,6 +70,9 @@ page-render cancellation test, `tests/run.py cancel` (15 tests),
 
 The grayscale cancellation changes passed `tests/run.py tools_colour` (41
 tests), `tests/run.py cancel` (15 tests) and `tests/run.py hygiene` (5 tests).
+
+The print-settings restoration changes passed `tests/run.py printing_prefs`
+(12 tests across isolated modules) and `tests/run.py hygiene` (5 tests).
 
 ## Follow-up findings from the page-manager pass
 

@@ -1619,33 +1619,41 @@ class PrintDialog(QDialog):
             return
 
         def _combo_by_data(combo, value):
-            if value is None:
+            if not isinstance(value, str):
                 return
             idx = combo.findData(value)
             if idx >= 0:
                 combo.setCurrentIndex(idx)
 
-        def _combo_by_index(combo, value):
-            if isinstance(value, int) and 0 <= value < combo.count():
-                combo.setCurrentIndex(value)
+        def _valid_spin(spin, value):
+            return (type(value) is int
+                    and spin.minimum() <= value <= spin.maximum())
 
         self.paper_combo.blockSignals(True)
         self.paper_w_mm.blockSignals(True)
         self.paper_h_mm.blockSignals(True)
         try:
-            if isinstance(saved.get("paper_w"), int):
+            valid_width = _valid_spin(self.paper_w_mm, saved.get("paper_w"))
+            valid_height = _valid_spin(self.paper_h_mm, saved.get("paper_h"))
+            if valid_width and valid_height:
                 self.paper_w_mm.setValue(saved["paper_w"])
-            if isinstance(saved.get("paper_h"), int):
                 self.paper_h_mm.setValue(saved["paper_h"])
-            _combo_by_data(self.paper_combo, saved.get("paper"))
+            paper = saved.get("paper")
+            if paper == self.PAPER_CUSTOM and not (valid_width and valid_height):
+                # Never turn corrupt dimensions into a guessed custom sheet.
+                self.paper_combo.setCurrentIndex(0)
+            else:
+                _combo_by_data(self.paper_combo, paper)
         finally:
             self.paper_combo.blockSignals(False)
             self.paper_w_mm.blockSignals(False)
             self.paper_h_mm.blockSignals(False)
         self._sync_custom_paper()
-        self._set_orient_idx(saved.get("orientation"))
+        orientation = saved.get("orientation")
+        self._set_orient_idx(orientation if type(orientation) is int else None)
         _combo_by_data(self.color_combo, saved.get("color"))
-        self._set_scale_index(saved.get("scale"))
+        scale = saved.get("scale")
+        self._set_scale_index(scale if type(scale) is int else None)
         # Not the percentage. It is reset to 100 % when the dialog closes
         # and is not a remembered setting — restoring it here is how a
         # one-off 70 % came back on the next job.
@@ -1660,12 +1668,14 @@ class PrintDialog(QDialog):
         source = saved.get("paper_source")
         # Only if this queue still uses the same keyword: a tray remembered from
         # a driver queue means nothing on a driverless one.
-        if source and len(source) == 2 and source[0] == self._source_keyword:
+        if (isinstance(source, (list, tuple)) and len(source) == 2
+                and all(isinstance(item, str) for item in source)
+                and source[0] == self._source_keyword):
             _combo_by_data(self.source_combo, source[1])
 
-        if isinstance(saved.get("tile_pct"), int):
+        if _valid_spin(self.poster_pct, saved.get("tile_pct")):
             self.poster_pct.setValue(saved["tile_pct"])
-        if isinstance(saved.get("overlap_mm"), int):
+        if _valid_spin(self.poster_overlap, saved.get("overlap_mm")):
             self.poster_overlap.setValue(saved["overlap_mm"])
         if isinstance(saved.get("cut_marks"), bool):
             self.poster_cutmarks.setChecked(saved["cut_marks"])
@@ -1673,7 +1683,9 @@ class PrintDialog(QDialog):
             self.poster_labels.setChecked(saved["labels"])
         # Unknown nup counts (a stale 3, a typo) fall back to 4, the default.
         if "nup_count" in saved:
-            nup_idx = self.nup_count.findData(saved.get("nup_count"))
+            count = saved.get("nup_count")
+            nup_idx = (self.nup_count.findData(count)
+                       if type(count) is int and 0 <= count <= 2**31 - 1 else -1)
             self.nup_count.setCurrentIndex(nup_idx if nup_idx >= 0 else 1)
         _combo_by_data(self.nup_order, saved.get("nup_order"))
         if isinstance(saved.get("nup_border"), bool):

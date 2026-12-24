@@ -97,3 +97,50 @@ def test_a_non_mapping_preference_store_is_replaced():
                 settings.remove(key)
             else:
                 settings.setValue(key, value)
+
+
+def test_corrupt_saved_settings_do_not_guess_custom_stock_or_break_restore():
+    from types import SimpleNamespace
+    from PyQt6.QtWidgets import QCheckBox, QComboBox, QSpinBox
+
+    def combo(*items):
+        widget = QComboBox()
+        for value in items:
+            widget.addItem(str(value), value)
+        return widget
+
+    def spin(low, high, value):
+        widget = QSpinBox()
+        widget.setRange(low, high)
+        widget.setValue(value)
+        return widget
+
+    dlg = SimpleNamespace(
+        PAPER_CUSTOM='__custom__',
+        paper_combo=combo('', '__custom__'),
+        paper_w_mm=spin(10, 2000, 320), paper_h_mm=spin(10, 2000, 450),
+        color_combo=combo('auto'), comments_combo=combo('document'),
+        _collate_sorted=QCheckBox(), _collate_grouped=QCheckBox(),
+        duplex_check=QCheckBox(), duplex_edge_combo=combo('long'),
+        _source_keyword='InputSlot', source_combo=combo('', 'Tray1'),
+        poster_pct=spin(10, 400, 200), poster_overlap=spin(0, 50, 3),
+        poster_cutmarks=QCheckBox(), poster_labels=QCheckBox(),
+        nup_count=combo(2, 4, 6), nup_order=combo('h'),
+        nup_border=QCheckBox(), nup_rotate=QCheckBox(),
+        booklet_bind=combo('left'), booklet_side=combo('both'),
+        booklet_rotate=QCheckBox(),
+        _sync_custom_paper=lambda: None,
+        _set_orient_idx=lambda value: None, _set_scale_index=lambda value: None,
+        _set_handling=lambda value: None,
+    )
+    corrupt = {'paper': '__custom__', 'paper_w': 10**100, 'paper_h': 150,
+               'paper_source': 42, 'duplex': True, 'tile_pct': 10**100,
+               'overlap_mm': -1, 'nup_count': 10**100, 'color': {'bad': 1}}
+    with patch.object(prefs, 'for_printer', return_value=corrupt):
+        dialog.PrintDialog._restore_saved(dlg, 'office')
+    assert dlg.paper_combo.currentData() == ''
+    assert dlg.paper_w_mm.value() == 320
+    assert dlg.poster_pct.value() == 200 and dlg.poster_overlap.value() == 3
+    assert dlg.source_combo.currentData() == ''
+    assert dlg.nup_count.currentData() == 4
+    assert dlg.duplex_check.isChecked()
