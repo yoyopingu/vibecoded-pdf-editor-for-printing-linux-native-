@@ -12,7 +12,7 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
-The recorded review commits run from `6e5f170` through `b455759`. Older commits
+The recorded review commits run from `6e5f170` through `58c41fb`. Older commits
 may contain further reviews, but their scope has not been reconstructed here.
 
 | Area | Examined and fixed | Important limits |
@@ -346,8 +346,7 @@ still need a conservative orphan-cleanup design.
   see the shell entry above.
 - Shutdown waits for the render queue and Qt's worker pool only up to their
   configured timeouts, then continues with widget teardown. A worker blocked
-  beyond that limit can therefore still be running; the comments claiming all
-  workers have stopped are stronger than the implementation. Resolve shutdown
+  beyond that limit can therefore still be running. Resolve shutdown
   ownership and late signal delivery without making a hung external program
   leave the application permanently uncloseable.
 - Retargeting a tab after a full PDF Save As can leave its former decrypted
