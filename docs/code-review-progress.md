@@ -12,7 +12,7 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
-The recorded review commits run from `6e5f170` through `58c41fb`. Older commits
+The recorded review commits run from `6e5f170` through `7ac7518`. Older commits
 may contain further reviews, but their scope has not been reconstructed here.
 
 | Area | Examined and fixed | Important limits |
@@ -342,6 +342,14 @@ rejects 7 and 9 pages for two 8-page ranges and preserves existing output.
 `tests/run.py gs_pool tools_colour pdfx hygiene` passed 103 tests; the focused
 regression and hygiene passed again after adding translated errors. This check
 does not prove the content of an individual page is correct.
+
+The shared subprocess batch runner now aborts and joins workers already
+started if starting a later thread raises, allowing their subprocesses to be
+terminated and reaped before the error reaches the caller. A regression starts
+a real sleeping child, forces the next thread start to fail and checks the
+first worker has exited. `tests/run.py gs_pool cancel temp_ownership hygiene`
+passed 60 tests, including the print-cancellation module selected by `cancel`.
+This does not resolve the bounded application-shutdown wait noted below.
 
 ## Follow-up findings from the page-manager pass
 

@@ -240,9 +240,19 @@ class Progress:
         threads = [threading.Thread(target=worker, daemon=True,
                                     name=f"run_many-{i}")
                    for i in range(count)]
-        for t in threads:
-            t.start()
-        for t in threads:
+        started = []
+        try:
+            for t in threads:
+                t.start()
+                started.append(t)
+        except Exception:
+            # A failed thread start must not abandon already-running children.
+            # Their poll loops observe abort and reap their own subprocesses.
+            abort.set()
+            for t in started:
+                t.join()
+            raise
+        for t in started:
             t.join()
 
         # A child that started between its thread's last check and Popen

@@ -130,6 +130,36 @@ def test_worker_failure_does_not_start_queued_commands():
     assert not os.path.exists(marker), 'queued command ran after failure'
 
 
+def test_thread_start_failure_stops_and_joins_started_workers():
+    report = Progress(_FakeJob())
+    real_start = threading.Thread.start
+    real_popen = subprocess.Popen
+    started = []
+    child_started = threading.Event()
+
+    def launch(*args, **kwargs):
+        child = real_popen(*args, **kwargs)
+        child_started.set()
+        return child
+
+    def fail_second(thread):
+        if started:
+            assert child_started.wait(5), "first worker did not launch its child"
+            raise RuntimeError("cannot start worker")
+        real_start(thread)
+        started.append(thread)
+
+    with patch.object(threading.Thread, "start", fail_second), \
+         patch.object(subprocess, "Popen", launch):
+        try:
+            report.run_many([["sleep", "30"], ["sleep", "30"]])
+        except RuntimeError as exc:
+            assert "cannot start worker" in str(exc)
+        else:
+            raise AssertionError("thread startup failure was swallowed")
+    assert len(started) == 1 and not started[0].is_alive()
+
+
 def test_results_come_back_in_the_order_the_commands_were_given():
     """Chunk N's output file is matched to chunk N's page range by position,
     so a results list in finish order would assemble the document wrong."""
