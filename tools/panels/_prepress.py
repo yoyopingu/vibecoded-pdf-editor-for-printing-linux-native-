@@ -105,13 +105,29 @@ def unembedded_fonts(path, *, page_index=None, max_pages=MAX_PAGES):
     import pikepdf
     missing = set()
 
-    def check(font):
+    def check(font, seen, depth):
+        if depth > 64:
+            raise ValueError("font nesting exceeds 64 levels")
+        identity = getattr(font, "objgen", (0, 0))
+        if identity != (0, 0):
+            if identity in seen:
+                return
+            seen.add(identity)
+        if str(font.get("/Subtype", "")) == "/Type3":
+            # Type 3 glyphs are PDF content streams, not a /FontFile in a
+            # descriptor. Their own resources may in turn reference fonts.
+            procedures = font.get("/CharProcs")
+            if not procedures or not all(isinstance(proc, pikepdf.Stream)
+                                         for proc in procedures.values()):
+                raise ValueError("invalid Type 3 glyph procedures")
+            check_resources(font.get("/Resources"), seen, depth + 1)
+            return
         descriptor = font.get("/FontDescriptor")
         if descriptor is None:
             children = font.get("/DescendantFonts") or []
             if children:
                 for child in children:
-                    check(child)
+                    check(child, seen, depth + 1)
                 return
             missing.add(str(font.get("/BaseFont", "?")).lstrip("/"))
             return
@@ -129,7 +145,7 @@ def unembedded_fonts(path, *, page_index=None, max_pages=MAX_PAGES):
                 return
             seen.add(identity)
         for font in (resources.get("/Font") or {}).values():
-            check(font)
+            check(font, seen, depth + 1)
 
         def nested(obj):
             object_id = getattr(obj, "objgen", (0, 0))

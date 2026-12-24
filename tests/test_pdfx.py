@@ -584,6 +584,35 @@ def test_unembedded_fonts_are_found_inside_nested_form_resources():
     assert unembedded_fonts(path) == ["Courier"]
 
 
+def test_type3_glyph_streams_are_not_mistaken_for_unembedded_fonts():
+    from tools.panels._prepress import unembedded_fonts
+
+    path = os.path.join(_TMP, "preflight_type3_font.pdf")
+    broken = os.path.join(_TMP, "preflight_type3_missing_glyphs.pdf")
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page()
+    glyph = pdf.make_stream(b"500 0 0 0 500 700 d1 0 0 500 700 re f")
+    font = Dictionary(Type=Name("/Font"), Subtype=Name("/Type3"),
+                      FontBBox=Array([0, 0, 500, 700]),
+                      FontMatrix=Array([0.001, 0, 0, 0.001, 0, 0]),
+                      Encoding=Dictionary(Type=Name("/Encoding"),
+                                          Differences=Array([65, Name("/A")])),
+                      FirstChar=65, LastChar=65, Widths=Array([500]),
+                      CharProcs=Dictionary(A=glyph), Resources=Dictionary())
+    page.Resources = Dictionary(Font=Dictionary(F1=font))
+    pdf.save(path)
+    del page.Resources.Font.F1.CharProcs
+    pdf.save(broken)
+    pdf.close()
+    assert unembedded_fonts(path) == []
+    try:
+        unembedded_fonts(broken)
+    except RuntimeError as exc:
+        assert "Seite 1" in str(exc)
+    else:
+        raise AssertionError("a Type 3 font without glyph programs was accepted")
+
+
 def test_preflight_finds_nested_transparency_and_reports_unreadable_states():
     from tools.i18n import tr
     from tools.panels._prepress import transparent_pages
