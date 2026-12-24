@@ -668,10 +668,15 @@ class PageViewerPanel(QWidget):
         to whatever was focused before — usually the Öffnen button.
         """
         def _focus():
+            # A zero-delay callback can outlive the panel or run while its tab
+            # bar has already been destroyed during Qt's child teardown.
+            if (sip.isdeleted(self) or sip.isdeleted(self.tabs) or
+                    sip.isdeleted(self.tabs._bar)):
+                return
             widget = self._current()
-            if widget is not None and widget.isVisible():
+            if widget is not None and not sip.isdeleted(widget) and widget.isVisible():
                 view = widget.single._view
-                if view.isVisible():
+                if not sip.isdeleted(view) and view.isVisible():
                     view.setFocus()
         QTimer.singleShot(0, _focus)
 

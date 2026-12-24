@@ -351,6 +351,21 @@ first worker has exited. `tests/run.py gs_pool cancel temp_ownership hygiene`
 passed 60 tests, including the print-cancellation module selected by `cancel`.
 This does not resolve the bounded application-shutdown wait noted below.
 
+A later isolated-module suite passed 642 tests across all modules except the
+known-hanging full `test_app` module. A subsequent focused run of
+`merge_preview` crashed with a traceback from a deferred focus callback
+accessing a deleted tab bar. The callback now checks the viewer, tab bar and
+target widgets for Qt deletion before use; a regression invokes it after the
+viewer is destroyed. `tests/run.py input_formats merge_preview hygiene`
+then passed 48 tests. The traceback identifies a real teardown failure but
+does not conclusively establish the cause of the native crash.
+
+Batch input conversion now raises cancellation between files and after the
+last conversion instead of returning a shortened list as a completed batch.
+The focused input-format run covers cancellation at both points. This preserves
+the result's one-entry-per-input contract; other conversion edge cases remain
+outside this pass.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

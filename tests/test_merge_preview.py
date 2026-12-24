@@ -9,6 +9,20 @@ import tools.app as MAIN
 from tests.support import FX, _TMP, _app, _pdfium_page_text, _settle, _spin, _wait_for, _dispose
 
 
+def test_deferred_page_focus_survives_viewer_destruction():
+    from unittest.mock import patch
+    from PyQt6 import sip
+    from tools.viewer.panel import PageViewerPanel
+
+    viewer = PageViewerPanel()
+    with patch('tools.viewer.panel.QTimer.singleShot') as schedule:
+        viewer.focus_page_view()
+    callback = schedule.call_args.args[1]
+    viewer.close()
+    sip.delete(viewer)
+    callback()
+
+
 def _click(grid, pos, mod):
     from PyQt6.QtWidgets import QApplication as _QA
     orig = _QA.keyboardModifiers
