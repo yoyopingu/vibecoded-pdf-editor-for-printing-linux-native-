@@ -228,6 +228,11 @@ module was rerun after adding the orientation lease.
 - Ordinary source files can still change after a job starts. Legacy untagged
   temporary files are deliberately retained, including decrypted copies;
   see the shell entry above.
+- Retargeting a tab after a full PDF Save As can leave its former decrypted
+  source registered until shutdown. Retiring it immediately needs to account
+  for other tabs, copied pages, render tasks and print/preview readers, some
+  of which do not yet lease their inputs. Audit those readers before changing
+  the lifetime; do not trade a retained file for missing pages in a live job.
 
 ## Suggested next sections
 
