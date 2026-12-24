@@ -85,9 +85,16 @@ def test_snapshot_failure_never_falls_back_to_the_unedited_file():
         stream.write(b"partial PDF")
         raise OSError("disk full")
 
+    original_close = PdfWriter.close
+    closed = []
+    def close(writer):
+        closed.append(writer)
+        original_close(writer)
+
     with tempfile.TemporaryDirectory() as folder:
         with patch.object(base, "snapshot_dir", return_value=folder), \
-             patch.object(PdfWriter, "write", failed_write):
+             patch.object(PdfWriter, "write", failed_write), \
+             patch.object(PdfWriter, "close", close):
             try:
                 base.ensure_view_snapshot(st.current_pdf)
             except RuntimeError as exc:
@@ -95,6 +102,7 @@ def test_snapshot_failure_never_falls_back_to_the_unedited_file():
             else:
                 raise AssertionError("the unedited source was returned after a failed snapshot")
         assert os.listdir(folder) == [], "the partial snapshot was left behind"
+        assert len(closed) == 1, "the failed snapshot retained its writer"
     with patch.object(base, "_model_signature", side_effect=ValueError("invalid model")):
         try:
             base.ensure_view_snapshot(st.current_pdf)

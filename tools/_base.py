@@ -137,6 +137,7 @@ def ensure_view_snapshot(base_path: str) -> str:
     if cached and os.path.isfile(cached):
         return cached
     out = None
+    writer = None
     try:
         from pypdf import PdfReader, PdfWriter
         n_file = len(PdfReader(base_path, strict=False).pages)
@@ -172,6 +173,12 @@ def ensure_view_snapshot(base_path: str) -> str:
         raise RuntimeError(tr(
             "Die aktuelle Seitenansicht konnte nicht vorbereitet werden: {p0}")
             .format(p0=exc)) from exc
+    finally:
+        if writer is not None:
+            try:
+                writer.close()
+            except Exception:
+                logging.debug("could not close view snapshot writer", exc_info=True)
     # Drop the previous snapshot of the same file — one temp file per document,
     # not one per edit.
     discard_snapshots_for(base_path)

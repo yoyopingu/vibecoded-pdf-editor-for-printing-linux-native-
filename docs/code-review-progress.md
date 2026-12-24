@@ -512,6 +512,13 @@ that conflicting names leave the merge tab and source files in place.
 still runs its final PDF assembly on the GUI thread, and complex form types and
 cross-document links have not been comprehensively audited.
 
+View snapshots, page-manager saves and selection copies now close their
+`PdfWriter` on success or failure; blank-page insertion also closes its source
+reader and writer. The existing snapshot write-failure regression now checks
+writer cleanup as well. `tests/run.py manage merge_preview crop_draw export
+hygiene` passed 107 tests. Other PDF-writing paths, including forms and print
+subsets, still need their own lifetime audit.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

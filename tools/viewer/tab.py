@@ -7,6 +7,7 @@ its children, and each child walks back up the parent chain to ask which tab
 owns it, so the tab imports them at call time and they import the tab normally.
 """
 import os, logging, tempfile
+from contextlib import closing
 from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QFrame, QScrollArea, QStackedWidget, QWidget, QSizePolicy
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 from tools.app_state import AppState
@@ -222,7 +223,6 @@ class PdfTab(PdfTabBase):
         if not self.model: raise ValueError(tr("Keine PDF geladen."))
         from tools.render.caches import invalidate_revision
         from pypdf import PdfWriter
-        writer = PdfWriter()
         wanted = None if uids is None else set(uids)
         sources = []
         rotations = []
@@ -231,20 +231,21 @@ class PdfTab(PdfTabBase):
             src_path, orig = self.model.page_source(uid, self.pdf_path)
             sources.append((src_path, orig))
             rotations.append(self.model.get_rotation(uid))
-        write_view_pages(writer, sources, rotations, require_all=True)
-        n = len(writer.pages)
-        # Write beside the target and rename over it: saving in place is the
-        # normal case here (Ctrl+S), and writing straight into the file we are
-        # reading from leaves a truncated PDF behind if anything fails midway.
-        tmp_fd, tmp_path = tempfile.mkstemp(
-            suffix=".pdf", dir=os.path.dirname(os.path.abspath(out_path)))
-        try:
-            with os.fdopen(tmp_fd, "wb") as f:
-                writer.write(f)
-            os.replace(tmp_path, out_path)
-        except Exception:
-            try: os.unlink(tmp_path)
-            except OSError: pass   # nothing written, or already removed
-            raise
+        with closing(PdfWriter()) as writer:
+            write_view_pages(writer, sources, rotations, require_all=True)
+            n = len(writer.pages)
+            # Write beside the target and rename over it: saving in place is the
+            # normal case here (Ctrl+S), and writing straight into the file we are
+            # reading from leaves a truncated PDF behind if anything fails midway.
+            tmp_fd, tmp_path = tempfile.mkstemp(
+                suffix=".pdf", dir=os.path.dirname(os.path.abspath(out_path)))
+            try:
+                with os.fdopen(tmp_fd, "wb") as f:
+                    writer.write(f)
+                os.replace(tmp_path, out_path)
+            except Exception:
+                try: os.unlink(tmp_path)
+                except OSError: pass   # nothing written, or already removed
+                raise
         invalidate_revision(out_path)
         return tr('Gespeichert: {p0} Seiten -> {p1}').format(p0=n, p1=out_path)

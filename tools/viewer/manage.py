@@ -3,7 +3,7 @@ import logging
 import os
 import shutil
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 
 from PyQt6 import sip
 
@@ -542,7 +542,6 @@ class ManagePanel(QWidget):
         both the toolbar action and a tab-bar drop must use this same view.
         """
         from pypdf import PdfWriter
-        writer = PdfWriter()
         sources = []
         rotations = []
         for uid in self.model.order:
@@ -551,16 +550,17 @@ class ManagePanel(QWidget):
             src_path, orig = self.model.page_source(uid, self.pdf_path)
             sources.append((src_path, orig))
             rotations.append(self.model.get_rotation(uid))
-        write_view_pages(writer, sources, rotations, require_all=True)
-        count = len(writer.pages)
-        tmp = tempfile.NamedTemporaryFile(
-            suffix=".pdf", delete=False, prefix="folio_sel_")
-        try:
-            with tmp:
-                writer.write(tmp)
-        except Exception:
-            os.unlink(tmp.name)
-            raise
+        with closing(PdfWriter()) as writer:
+            write_view_pages(writer, sources, rotations, require_all=True)
+            count = len(writer.pages)
+            tmp = tempfile.NamedTemporaryFile(
+                suffix=".pdf", delete=False, prefix="folio_sel_")
+            try:
+                with tmp:
+                    writer.write(tmp)
+            except Exception:
+                os.unlink(tmp.name)
+                raise
         return tmp.name, count
 
     def open_selection_in_new_tab(self, open_tab, *, move):
@@ -630,19 +630,19 @@ class ManagePanel(QWidget):
                 extra = self.model.get_rotation(uid)
             else:
                 ref_path, ref_orig, extra = self.pdf_path, 0, 0
-            ref = PdfReader(ref_path, strict=False).pages[ref_orig]
-            pw, ph = displayed_size(ref, extra)
+            with PdfReader(ref_path, strict=False) as reader:
+                pw, ph = displayed_size(reader.pages[ref_orig], extra)
 
             # Use a tiny foreign source, so inserting a blank never copies
             # the entire document or invalidates its rendered pages.
             if _blank_sources is None:
                 _blank_sources = tempfile.TemporaryDirectory(prefix="folio_blank_")
-            writer = PdfWriter()
-            writer.add_blank_page(pw, ph)
-            with tempfile.NamedTemporaryFile(dir=_blank_sources.name, suffix=".pdf",
-                                             delete=False) as out:
-                writer.write(out)
-                path = out.name
+            with closing(PdfWriter()) as writer:
+                writer.add_blank_page(pw, ph)
+                with tempfile.NamedTemporaryFile(dir=_blank_sources.name, suffix=".pdf",
+                                                 delete=False) as out:
+                    writer.write(out)
+                    path = out.name
 
             self._save_history()
             new_uid = self.model._new_uid()
