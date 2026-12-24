@@ -17,7 +17,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 
 | Area | Examined and fixed | Important limits |
 | --- | --- | --- |
-| Render cache and queue | Revision-cache bounds and locking; document-handle/page-cache ownership; dropped-task cancellation and queue ordering. File revisions now include device, inode and change time, and the document cache retries a bounded number of times if a file changes while PDFium opens it. | Screen revision checks use a 100 ms cache. Render results can still race a source change while they are being drawn or published; more work is needed to bind geometry, pixels and text to one stable input revision. The rest of raster, region, image, appearance and viewer-render behavior still needs a systematic pass. |
+| Render cache and queue | Revision-cache bounds and locking; document-handle/page-cache ownership; dropped-task cancellation and queue ordering. File revisions now include device, inode and change time, and the document cache retries a bounded number of times if a file changes while PDFium opens it. Retired page wrappers remain owned until document closure under PDFIUM_LOCK. | Screen revision checks use a 100 ms cache. Render results can still race a source change while they are being drawn or published; more work is needed to bind geometry, pixels and text to one stable input revision. The rest of raster, region, image, appearance and viewer-render behavior still needs a systematic pass. |
 | Render metadata and text boxes | Reviewed `region.py`, `raster.py`, `images.py`, form-appearance recovery and the full-page cache interaction. Protected page-size and character caches with a lock outside pdfium/revision locks; failed or partial character reads are retried and are not retained inside full-page bitmap cache entries. | This was a targeted pass, not an exhaustive audit of raster geometry or form appearances. A permanently malformed character can cause repeated text extraction and full-page rendering; region-render results can retain partial character boxes until the next render. |
 | Input conversion | Image orientation, dimensions and cancellation in `tools/multi_open.py`; single-image opening now uses the same isolated converter as other single/batch input and cleans its work directory on failure. Converted sources are retained until process exit so copied pages remain usable. | This was not a comprehensive audit of every input format or open path. Single-file conversion still runs synchronously. |
 | Paper and jobs | Saved custom paper validation; bounded subprocess worker threads and timeout handling; recovery errors after cancellation. | Other settings, job lifecycle and concurrent interactions remain to be examined. |
@@ -290,6 +290,16 @@ The regression inspects actual `lp` options for portrait and landscape entries
 and a conflicting local name. `tests/run.py printing_paper printing_orientation
 printing_spool paper hygiene` passed 56 tests, and the final narrowed rerun
 passed 27. No physical printer was available for validation.
+
+PDFium page-cache retirement held only weak document-to-page references: dropping
+the cache's last page wrapper while holding the registry and page locks could
+run a PDFium finalizer without PDFIUM_LOCK. Retired handles now retain those
+wrappers until their final user checks in; the document and wrappers are closed
+and released under PDFIUM_LOCK without either registry lock. Shutdown no longer
+clears pages belonging to still-active retired handles. Regressions check the
+locks held when a finalizer runs and confirm a real cached PDFium page closes.
+`tests/run.py render hygiene` passed 38 tests. This fixes this cache-owned
+finalization path, not the separate process-wide cyclic-GC problem below.
 
 ## Follow-up findings from the page-manager pass
 

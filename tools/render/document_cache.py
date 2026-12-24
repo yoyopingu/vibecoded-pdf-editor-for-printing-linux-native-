@@ -121,7 +121,7 @@ class DocumentHandle:
     render in progress.
     """
 
-    __slots__ = ("path", "key", "doc", "lock", "users", "retired")
+    __slots__ = ("path", "key", "doc", "lock", "users", "retired", "retired_pages")
 
     def __init__(self, path, key, doc):
         self.path    = path
@@ -130,6 +130,7 @@ class DocumentHandle:
         self.lock    = threading.Lock()   # per document, taken inside PDFIUM_LOCK
         self.users   = 0
         self.retired = False
+        self.retired_pages = []
 
     def __repr__(self):
         return (f"<DocumentHandle {os.path.basename(self.path)} "
@@ -199,16 +200,16 @@ def open_document(path):
 
 
 def _forget_pages(handle):
-    """Drop a document's pages from the page cache, without closing them.
+    """Move cached pages to their retired handle, without closing them.
 
-    Closing is the document's job: ``PdfDocument.close()`` closes the pages
-    loaded from it, and a retired handle that is still in use has its close
-    deferred to the last user — so closing pages here would be closing them out
-    from under a render that is still going.
+    PDFium tracks child pages weakly, so dropping the last Python reference
+    here could run a native finalizer under the registry and page locks. Keep
+    those wrappers alive until the document closes under PDFIUM_LOCK. A handle
+    still in use must also keep them until its last user has checked in.
     """
     with _pages_lock:
         for k in [k for k in _pages if k[0] is handle]:
-            _pages.pop(k, None)
+            handle.retired_pages.append(_pages.pop(k))
 
 
 def _stat_key(path):
@@ -232,11 +233,16 @@ def _close_docs(docs):
     if not docs:
         return
     with PDFIUM_LOCK:
-        for doc in docs:
+        for item in docs:
             try:
+                doc = item.doc if isinstance(item, DocumentHandle) else item
                 doc.close()
             except Exception:
                 logging.debug("document_cache: close failed", exc_info=True)
+            finally:
+                if isinstance(item, DocumentHandle):
+                    # Release wrappers only after close, with PDFium locked.
+                    item.retired_pages.clear()
 
 
 def _retire_locked(handle, doomed):
@@ -250,7 +256,7 @@ def _retire_locked(handle, doomed):
     handle.retired = True
     _forget_pages(handle)
     if handle.users == 0:
-        doomed.append(handle.doc)
+        doomed.append(handle)
 
 
 def _checkout(path):
@@ -314,7 +320,7 @@ def _checkin(handle):
             # A checkout already in flight can load pages after retirement.
             # Remove those entries before closing their owning document.
             _forget_pages(handle)
-            doomed.append(handle.doc)
+            doomed.append(handle)
     _close_docs(doomed)
 
 
@@ -455,8 +461,8 @@ def close_all():
         _registry.clear()
         for handle in handles:
             _retire_locked(handle, doomed)
-    with _pages_lock:
-        _pages.clear()          # closed with their documents, below
+    # A retired handle still checked out can load another page before it
+    # checks in. Its final checkin removes that page and closes the document.
     _close_docs(doomed)
 
 

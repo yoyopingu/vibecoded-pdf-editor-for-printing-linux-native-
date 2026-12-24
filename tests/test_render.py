@@ -560,6 +560,59 @@ def test_document_cache_never_closes_a_document_in_use():
     dc.close_all()
 
 
+def test_retired_page_finalizers_run_under_pdfium_lock_after_last_user():
+    from tools.render import document_cache as dc
+
+    events = []
+
+    class Document:
+        def close(self):
+            events.append(("document", dc.PDFIUM_LOCK._is_owned(),
+                           dc._registry_lock.locked(), dc._pages_lock.locked()))
+
+    class Page:
+        def __del__(self):
+            events.append(("page", dc.PDFIUM_LOCK._is_owned(),
+                           dc._registry_lock.locked(), dc._pages_lock.locked()))
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        path = os.path.join(folder, "source.pdf")
+        with open(path, "wb") as stream:
+            stream.write(b"identity")
+        dc.close_all()
+        key = dc._stat_key(path)
+        handle = dc.DocumentHandle(path, key, Document())
+        handle.users = 1
+        with dc._registry_lock:
+            dc._registry[key] = handle
+        with dc._pages_lock:
+            dc._pages[handle, 0] = Page()
+        try:
+            assert dc.release(path) == 1
+            assert not events, "a page was finalized while its handle was in use"
+            dc._checkin(handle)
+            assert events == [("document", True, False, False),
+                              ("page", True, False, False)]
+        finally:
+            dc.close_all()
+
+
+def test_retired_document_closes_real_cached_pdfium_pages():
+    from tools.render import document_cache as dc
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        path = _cache_fixture(folder, "retired.pdf", 1, "A")
+        dc.close_all()
+        try:
+            with dc.open_page(path, 0) as page:
+                assert page.raw
+            assert page.raw
+            assert dc.release(path) == 1
+            assert not page.raw
+        finally:
+            dc.close_all()
+
+
 def test_reopened_document_does_not_share_pages_with_retired_handle():
     from unittest.mock import patch
     from tools.render import document_cache as dc
