@@ -54,6 +54,33 @@ def test_uncertain_process_liveness_is_not_treated_as_abandoned():
     assert not abandoned_by_dead_process("view_old.pdf", "view")
 
 
+def test_failed_sensitive_temp_deletion_is_retried_at_shutdown():
+    import tools.source_lifetime as lifetime
+
+    with tempfile.TemporaryDirectory() as root:
+        unlocked = _unlocked_fixture(root)
+        snapshot = os.path.join(root, "view.pdf")
+        with open(snapshot, "wb") as stream:
+            stream.write(b"customer document")
+        signature = ("cleanup retry",)
+        lifetime._remember_snapshot(signature, snapshot)
+        try:
+            with patch("os.remove", side_effect=PermissionError("temporarily busy")):
+                access.discard_unlocked_copy(unlocked)
+                lifetime._forget_snapshot(signature)
+                assert unlocked in access._UNLOCKED_COPIES
+                assert snapshot in lifetime._PENDING_SNAPSHOTS
+            access.discard_all_unlocked_copies()
+            base.discard_all_snapshots()
+            assert not os.path.exists(unlocked)
+            assert not os.path.exists(snapshot)
+            assert unlocked not in access._UNLOCKED_COPIES
+            assert snapshot not in lifetime._PENDING_SNAPSHOTS
+        finally:
+            access.discard_all_unlocked_copies()
+            base.discard_all_snapshots()
+
+
 def test_failed_unlock_does_not_leave_a_temporary_file():
     with tempfile.TemporaryDirectory() as root:
         source = os.path.join(root, "source.pdf")

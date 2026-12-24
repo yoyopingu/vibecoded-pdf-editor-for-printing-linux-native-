@@ -153,13 +153,16 @@ def retain_unlocked_copy(path):
 
 
 def _remove_unlocked_copy(path):
-    _UNLOCKED_COPIES.discard(path)
-    _UNLOCKED_RETIRED.discard(path)
     try:
         os.remove(path)
+    except FileNotFoundError:
+        pass
     except OSError:
         logging.debug("could not remove the decrypted copy %s", path,
                       exc_info=True)
+        return  # Keep ownership so shutdown can retry a transient failure.
+    _UNLOCKED_COPIES.discard(path)
+    _UNLOCKED_RETIRED.discard(path)
 
 
 def release_unlocked_copies(paths):

@@ -27,7 +27,7 @@ from tools.theme      import _TV, _register_themed
 from tools.source_lifetime import (
     _VIEW_SNAPSHOTS, _SNAPSHOT_PATHS, _SNAPSHOT_LOCK, _RETIRED_SNAPSHOTS,
     _remember_snapshot, _forget_snapshot, _remove_snapshot,
-    _lease_source_paths, _release_source_paths)
+    _lease_source_paths, _release_source_paths, _retry_snapshot_removals)
 
 
 
@@ -58,6 +58,7 @@ def discard_all_snapshots():
     """Delete every flattened copy this process made. For shutdown."""
     for sig in list(_VIEW_SNAPSHOTS):
         _forget_snapshot(sig)
+    _retry_snapshot_removals()
 
 
 def sweep_orphan_snapshots():
