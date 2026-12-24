@@ -6,6 +6,72 @@ from tests.support import FX, _TMP
 from tests.printing_support import _lp_options, _stub_queue
 
 
+def test_print_temp_allocation_failure_cleans_first_file():
+    import tempfile
+    from unittest.mock import patch
+    from tools.printing import spool
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        original_mkstemp = tempfile.mkstemp
+        for operation in (
+            lambda: spool.build_print_pdf('input.pdf', None, [0], 'output.pdf'),
+            lambda: spool.print_via_gs('input.pdf', None, [0], 1, 'auto', False,
+                                       False, 'long', 'printer', spool.FIT,
+                                       '', 0, lambda *_: None),
+        ):
+            created = []
+
+            def failing_mkstemp(*args, **kwargs):
+                if created:
+                    raise OSError('temporary storage full')
+                kwargs['dir'] = root
+                result = original_mkstemp(*args, **kwargs)
+                created.append(result[1])
+                return result
+
+            with patch('tempfile.mkstemp', side_effect=failing_mkstemp):
+                try:
+                    operation()
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError('allocation failure was ignored')
+            assert created and not os.path.exists(created[0])
+
+
+def test_print_subset_rejects_conflicting_form_values_before_writing():
+    import tempfile
+    from tools.printing.spool import write_subset_pdf
+
+    class Model:
+        order = [0, 1]
+        def __init__(self, sources): self.sources = sources
+        def page_source(self, uid, _path): return self.sources[uid], 0
+        def get_rotation(self, _uid): return 0
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        sources = []
+        for i, value in enumerate(('ALPHA', 'OMEGA')):
+            path = os.path.join(root, '%s.pdf' % i)
+            document = canvas.Canvas(path, pagesize=A4)
+            document.acroForm.textfield(name='customer', value=value,
+                                        x=60, y=700, width=200, height=25)
+            document.showPage()
+            document.save()
+            sources.append(path)
+        destination = os.path.join(root, 'subset.pdf')
+        with open(destination, 'wb') as stream:
+            stream.write(b'existing')
+        try:
+            write_subset_pdf(sources[0], Model(sources), [0, 1], destination)
+        except ValueError as exc:
+            assert 'customer' in str(exc)
+        else:
+            raise AssertionError('ambiguous print fields were accepted')
+        with open(destination, 'rb') as stream:
+            assert stream.read() == b'existing'
+
+
 def test_cancelled_print_subset_closes_writer():
     from unittest.mock import patch
     from pypdf import PdfWriter

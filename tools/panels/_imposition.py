@@ -160,9 +160,10 @@ def _flatten_annots(doc):
                     return True
         return False
 
-    fd, src = tempfile.mkstemp(suffix="_imp_src.pdf"); os.close(fd)
-    fd, dst = tempfile.mkstemp(suffix="_imp_dst.pdf"); os.close(fd)
+    src = dst = None
     try:
+        fd, src = tempfile.mkstemp(suffix="_imp_src.pdf"); os.close(fd)
+        fd, dst = tempfile.mkstemp(suffix="_imp_dst.pdf"); os.close(fd)
         has_form = _ensure_form_for_print(doc)
         doc.save(src)
         if has_form:

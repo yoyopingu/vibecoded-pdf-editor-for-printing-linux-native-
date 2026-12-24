@@ -1417,6 +1417,9 @@ def test_view_form_names_follow_widget_parents():
     child[NameObject('/Kids')] = ArrayObject([widget])
     page = DictionaryObject({NameObject('/Annots'): ArrayObject([widget])})
     assert list(_page_form_names(page)) == ['customer', 'customer.name']
+    parent[NameObject('/TM')] = TextStringObject('mapped')
+    assert set(_page_form_names(page)) == {
+        'customer', 'mapped', 'customer.name', 'mapped.name'}
 
 
 def test_the_form_survives_the_page_manager():

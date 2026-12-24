@@ -543,7 +543,7 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None,
                      progress=None):
     """Write a subset of pages (with rotations) to dest_path."""
     from pypdf import PdfReader, PdfWriter
-    from tools.pagebox import add_turned_page
+    from tools.pagebox import add_turned_page, check_form_field_collisions
     readers = {}
     def _rdr(p):
         if p not in readers:
@@ -552,6 +552,7 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None,
 
     writer = PdfWriter()
     skipped = []
+    field_owners = {}
     try:
         for index, pos in enumerate(pages):
             _check_progress(progress)
@@ -561,11 +562,16 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None,
                 uid = model.order[pos]
                 src_path, orig = model.page_source(uid, pdf_path)
                 rot = model.get_rotation(uid)
-                add_turned_page(writer, _rdr(src_path).pages[orig], rot)
+                page = _rdr(src_path).pages[orig]
+                add_turned_page(writer, page, rot)
             except Exception:
                 logging.exception("print subset: could not read page %d", pos + 1)
                 skipped.append(pos + 1)
             else:
+                # PDFium regenerates appearances from the subset's form
+                # catalog. Same-name fields from different PDFs can otherwise
+                # make both pages print the first document's value.
+                check_form_field_collisions(page, src_path, field_owners)
                 page_update(page_progress, "collect", pages, index, stage, 1)
         if not writer.pages:
             raise RuntimeError(tr("Keine Seiten konnten gelesen werden (Datei beschädigt?)."))
@@ -891,12 +897,12 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
     import shutil
     import tempfile
     report = report or (lambda *_a: None)
-    sub_fd, sub_tmp = tempfile.mkstemp(suffix="_pdfsub.pdf")
-    os.close(sub_fd)
-    prep_fd, prep_tmp = tempfile.mkstemp(suffix="_pdfprep.pdf")
-    os.close(prep_fd)
-    norm_tmp = placed_tmp = staged_tmp = None
+    sub_tmp = prep_tmp = norm_tmp = placed_tmp = staged_tmp = None
     try:
+        sub_fd, sub_tmp = tempfile.mkstemp(suffix="_pdfsub.pdf")
+        os.close(sub_fd)
+        prep_fd, prep_tmp = tempfile.mkstemp(suffix="_pdfprep.pdf")
+        os.close(prep_fd)
         report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
         skipped = write_subset_pdf(
             pdf_path, model, pages, sub_tmp, page_progress=page_progress,
@@ -1062,13 +1068,13 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
     sheet = oriented is not None
     pw_pt, ph_pt = oriented if sheet else (0.0, 0.0)
 
-    sub_fd, sub_tmp = tempfile.mkstemp(suffix="_sub.pdf")
-    os.close(sub_fd)
-    prep_fd, prep_tmp = tempfile.mkstemp(suffix="_prep.pdf")
-    os.close(prep_fd)
-    norm_tmp = None
+    sub_tmp = prep_tmp = norm_tmp = None
     scaled_tmps = []
     try:
+        sub_fd, sub_tmp = tempfile.mkstemp(suffix="_sub.pdf")
+        os.close(sub_fd)
+        prep_fd, prep_tmp = tempfile.mkstemp(suffix="_prep.pdf")
+        os.close(prep_fd)
         _check_progress(report)
         report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
         skipped = write_subset_pdf(

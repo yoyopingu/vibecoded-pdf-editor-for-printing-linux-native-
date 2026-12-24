@@ -170,14 +170,14 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
     the assembly step — they never go near Ghostscript."""
     import tempfile, contextlib, pikepdf
     report(tr("Ghostscript: Graustufen-Konvertierung …"))
-    fd, grey_tmp = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
-    fd, sub_tmp = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
     # Bound before the try: the finally cleans all of them up, and batch_grey
     # used to be left unbound on the paths that never reached the batch retry
     # — which the cleanup covered by catching NameError.
     repaired = {}
-    batch_tmp = batch_grey = None
+    grey_tmp = sub_tmp = batch_tmp = batch_grey = None
     try:
+        fd, grey_tmp = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
+        fd, sub_tmp = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
         sel = sorted(selected)
         # Extract only the pages that need conversion. On a heavy 150-page
         # document where half the pages are colour (and stay colour), this
@@ -369,7 +369,7 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
                     p0=len(damaged), p1=detail))
         return out, msg
     finally:
-        unlink(*repaired.values(), grey_tmp, sub_tmp, batch_grey)
+        unlink(*repaired.values(), grey_tmp, sub_tmp, batch_tmp, batch_grey)
 
 
 class GrayscalePanel(BasePanel):

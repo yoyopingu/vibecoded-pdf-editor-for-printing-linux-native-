@@ -887,6 +887,48 @@ def test_plugin_manager_refresh_does_not_execute_plugin_modules():
         assert os.path.exists(marker)
 
 
+def test_partial_temp_allocation_is_cleaned_up():
+    from unittest.mock import patch
+    import pikepdf
+    from pikepdf import Array, Name
+    from tools.panels import _imposition, grayscale, pdfx
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        original_mkstemp = tempfile.mkstemp
+
+        def verify(operation):
+            calls = []
+
+            def failing_mkstemp(*args, **kwargs):
+                if calls:
+                    raise OSError('temporary storage full')
+                kwargs['dir'] = root
+                result = original_mkstemp(*args, **kwargs)
+                calls.append(result[1])
+                return result
+
+            with patch('tempfile.mkstemp', side_effect=failing_mkstemp):
+                try:
+                    operation()
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError('allocation failure was ignored')
+            assert calls and not os.path.exists(calls[0])
+
+        with pikepdf.Pdf.new() as document:
+            page = document.add_blank_page()
+            page.obj[Name('/Annots')] = Array()
+            verify(lambda: _imposition._flatten_annots(document))
+        verify(lambda: grayscale._grey_vector('gs', 'source.pdf', 'out.pdf',
+                                               {0}, 1, null_progress()))
+        with patch.object(pdfx, 'require_ghostscript', return_value='gs'), \
+             patch.object(pdfx, '_conversion_reason', return_value='conversion required'):
+            verify(lambda: pdfx._export_pdfx_staged('source.pdf', 'out.pdf',
+                                                    'profile.icc', '', '', 300,
+                                                    'x4', null_progress()))
+
+
 def test_plugin_replacement_stages_before_replacing_existing_file():
     from unittest.mock import patch
     from tools.plugin_manager import _install_plugin

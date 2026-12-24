@@ -528,10 +528,11 @@ def _export_pdfx_staged(src, out, icc, oci, condition, dpi, standard, report):
     if flattens:
         dpi, capped = _flatten_dpi(src, dpi)
 
-    fd, defs = tempfile.mkstemp(suffix=".ps"); os.close(fd)
-    fd, tmp = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
-    fd, staged = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
+    defs = tmp = staged = None
     try:
+        fd, defs = tempfile.mkstemp(suffix=".ps"); os.close(fd)
+        fd, tmp = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
+        fd, staged = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
         with open(defs, "w") as f:
             f.write(_pdfx_defs(icc, oci, condition, version))
 

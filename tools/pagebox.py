@@ -237,22 +237,42 @@ def _page_form_names(page):
 
         # Walk the whole reachable tree: cloning /Kids can bring fields from
         # other pages along with the selected widget.
-        stack = [(node, ())]
+        stack = [(node, '', '')]
         visited = set()
         while stack:
-            field, parts = stack.pop()
+            field, qualified, mapped = stack.pop()
             field = field.get_object()
             identity = id(field)
             if identity in visited:
                 continue
             visited.add(identity)
             if '/T' in field:
-                parts = parts + (str(field['/T']),)
-                yield '.'.join(parts)
-            stack.extend((child, parts) for child in field.get('/Kids', ()))
+                part = str(field['/T'])
+                qualified = '.'.join(filter(None, (qualified, part)))
+                mapped = '.'.join(filter(None, (mapped, part)))
+                yield qualified
+            if '/TM' in field:
+                mapped = str(field['/TM'])
+            if mapped and mapped != qualified:
+                yield mapped
+            stack.extend((child, qualified, mapped) for child in field.get('/Kids', ()))
         if widget_id not in visited:
             from tools.i18n import tr
             raise ValueError(tr('Die Formularstruktur konnte nicht sicher gelesen werden.'))
+
+
+def check_form_field_collisions(page, path, owners):
+    """Reject form names already reached from a different source document."""
+    original = _content_source(path)
+    owner = os.path.realpath(original[0] if original else path)
+    for name in _page_form_names(page):
+        previous = owners.setdefault(name, owner)
+        if previous != owner:
+            from tools.i18n import tr
+            raise ValueError(tr(
+                'Formularfeld „{p0}“ kommt in mehreren Dateien vor. '
+                'Bitte vor dem Zusammenführen umbenennen oder reduzieren.'
+            ).format(p0=name))
 
 
 def write_view_pages(writer, sources, rotations=None, check=None, *, require_all=True):
@@ -316,21 +336,13 @@ def write_view_pages(writer, sources, rotations=None, check=None, *, require_all
             if check is not None:
                 check()
             reader = reader_for(path)
-            owner = os.path.realpath(path)
             for index in {item[0] for item in items}:
                 if not 0 <= index < len(reader.pages):
                     if require_all:
                         from tools.i18n import tr
                         raise ValueError(tr('Eine oder mehrere Seiten konnten nicht gelesen werden.'))
                     continue
-                for name in _page_form_names(reader.pages[index]):
-                    previous = owners.setdefault(name, owner)
-                    if previous != owner:
-                        from tools.i18n import tr
-                        raise ValueError(tr(
-                            'Formularfeld „{p0}“ kommt in mehreren Dateien vor. '
-                            'Bitte vor dem Zusammenführen umbenennen oder reduzieren.'
-                        ).format(p0=name))
+                check_form_field_collisions(reader.pages[index], path, owners)
         for path, items in runs:
             if check is not None:
                 check()

@@ -547,6 +547,26 @@ conflicting fields. Tests for page management, export, text edits, pagebox
 rules and hygiene passed (82). Unusual malformed forms and form scripts still
 need broader interoperability testing.
 
+A further print-path reproduction combined two different PDFs with a field
+named `customer` containing ALPHA and OMEGA. After print preparation, both
+pages contained ALPHA. The print subset now uses the same collision check and
+stops before writing the subset; the check covers both ordinary hierarchical
+names and pypdf's `/TM` mapping names. It also recognizes a content-edited
+page as belonging to its original source. Selected widget trees can include
+siblings on unselected pages, so the guard conservatively rejects a collision
+in those cloned trees. Scanning a shared large field tree once per widget can
+be expensive and needs profiling; uncommon form structures and scripts still
+need interoperability testing.
+
+Temporary allocation in PDF/X, grayscale, imposition and both vector print
+paths is now inside cleanup scopes. A failed second allocation no longer
+leaves the first file behind; grayscale also cleans its batch input if batch
+allocation fails. Failure-injection tests cover these paths. The relevant
+sidebar, imposition, PDF/X and hygiene modules passed 150 tests, and printing,
+page-manager and hygiene modules passed 99 tests before the additional `/TM`
+check; targeted tests for that check passed afterwards. These are isolated
+module checks, not physical-printer verification.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
