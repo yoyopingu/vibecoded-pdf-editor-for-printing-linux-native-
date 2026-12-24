@@ -551,7 +551,7 @@ class ManagePanel(QWidget):
             src_path, orig = self.model.page_source(uid, self.pdf_path)
             sources.append((src_path, orig))
             rotations.append(self.model.get_rotation(uid))
-        write_view_pages(writer, sources, rotations)
+        write_view_pages(writer, sources, rotations, require_all=True)
         count = len(writer.pages)
         tmp = tempfile.NamedTemporaryFile(
             suffix=".pdf", delete=False, prefix="folio_sel_")

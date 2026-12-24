@@ -225,7 +225,7 @@ def ensure_view_snapshot(base_path: str) -> str:
             src_path, orig = model.page_source(uid, base_path)
             sources.append((src_path, orig))
             rotations.append(model.get_rotation(uid))
-        write_view_pages(writer, sources, rotations)
+        write_view_pages(writer, sources, rotations, require_all=True)
         tmp_dir = snapshot_dir()
         os.makedirs(tmp_dir, exist_ok=True)
         from tools.temp_ownership import owned_prefix

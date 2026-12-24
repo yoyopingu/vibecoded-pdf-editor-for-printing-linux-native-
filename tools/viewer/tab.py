@@ -231,7 +231,7 @@ class PdfTab(PdfTabBase):
             src_path, orig = self.model.page_source(uid, self.pdf_path)
             sources.append((src_path, orig))
             rotations.append(self.model.get_rotation(uid))
-        write_view_pages(writer, sources, rotations)
+        write_view_pages(writer, sources, rotations, require_all=True)
         n = len(writer.pages)
         # Write beside the target and rename over it: saving in place is the
         # normal case here (Ctrl+S), and writing straight into the file we are

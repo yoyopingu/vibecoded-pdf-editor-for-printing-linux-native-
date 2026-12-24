@@ -143,7 +143,7 @@ def _snapshot(sources, path, report, *, crop_to_visible=True):
             writer,
             [(source, index) for source, index, _ in sources],
             [rotation for _, _, rotation in sources],
-            check=report.check)
+            check=report.check, require_all=False)
         # The shared page writer can skip stale indices. An export must not
         # silently publish a shorter document when a source changed meanwhile.
         if len(pages) != len(sources):
@@ -391,7 +391,8 @@ def export_pdf_parts(parts, destinations, protected_sources, report):
             report.check()
             writer = PdfWriter()
             write_view_pages(writer, [(path, page) for path, page, _ in part],
-                             [rotation for _, _, rotation in part], check=report.check)
+                             [rotation for _, _, rotation in part], check=report.check,
+                             require_all=False)
             if len(writer.pages) != len(part):
                 raise ValueError(tr('Eine oder mehrere Seiten konnten nicht gelesen werden.'))
             path = os.path.join(stage, f'{index:05d}.pdf')

@@ -111,6 +111,35 @@ def test_snapshot_failure_never_falls_back_to_the_unedited_file():
         raise AssertionError("an empty view was replaced by the original pages")
 
 
+def test_stale_view_page_cannot_be_saved_snapshotted_or_moved():
+    from tools._base import ensure_view_snapshot
+
+    tab, panel = _manage(2, "stale_view_source.pdf")
+    source = tab.pdf_path
+    with open(source, "rb") as stream:
+        original = stream.read()
+    uid = tab.model.order[-1]
+    tab.model.src[uid] = 99
+    tab.model.selected = set(tab.model.order)
+    try:
+        for operation in (lambda: tab.save_to(source),
+                          lambda: ensure_view_snapshot(source),
+                          panel._write_selection_to_temp):
+            try:
+                operation()
+            except (ValueError, RuntimeError):
+                pass
+            else:
+                raise AssertionError("a stale page was silently omitted")
+        with open(source, "rb") as stream:
+            assert stream.read() == original
+        assert uid in tab.model.order and uid in tab.model.selected
+    finally:
+        tab.close()
+        tab.deleteLater()
+        _app.processEvents()
+
+
 def test_snapshot_tracks_source_revisions_and_rejects_changes_during_write():
     import tempfile
     from unittest.mock import patch

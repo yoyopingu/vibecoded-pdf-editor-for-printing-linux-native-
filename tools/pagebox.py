@@ -207,7 +207,7 @@ def add_turned_page(writer, page, rotation):
     return added
 
 
-def write_view_pages(writer, sources, rotations=None, check=None):
+def write_view_pages(writer, sources, rotations=None, check=None, *, require_all=True):
     """Write the pages a page manager shows into `writer`.
 
     `sources` is a list of (path, page_index) in display order, `rotations` a
@@ -260,9 +260,12 @@ def write_view_pages(writer, sources, rotations=None, check=None):
             if check is not None:
                 check()
             reader = reader_for(path)
-            # A stale index (a page that is no longer in the file) is skipped
-            # rather than raised: the page manager can hold one after a failed
-            # insert, and one missing page must not lose the whole document.
+            # Some callers deliberately handle a shortened result themselves.
+            # Save, snapshots and page moves must instead fail before publishing:
+            # a stale index can otherwise silently discard a customer's page.
+            if require_all and any(not 0 <= item[0] < len(reader.pages) for item in items):
+                from tools.i18n import tr
+                raise ValueError(tr('Eine oder mehrere Seiten konnten nicht gelesen werden.'))
             items = [item for item in items if 0 <= item[0] < len(reader.pages)]
             if not items:
                 continue

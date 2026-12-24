@@ -259,6 +259,15 @@ hygiene` passed 55 tests, including a blocked text worker using a real unlocked
 PDF and a failed page-box read followed by a successful retry. Viewer render
 queue tasks and other readers still need their own lifetime audit.
 
+The shared page writer now rejects stale source-page indices by default.
+Previously it could silently omit an invalid page during Ctrl+S, a flattened
+tool view or a page-selection move. Save, snapshot and move explicitly require
+every page before writing or publishing; export and text editing retain their
+existing shortened-result handling. A manager regression covers all three
+paths and verifies the original bytes and selection survive. A source that
+changes while retaining valid page indices is a separate unresolved problem.
+`tests/run.py manage export text_edit pagebox_rules hygiene` passed 78 tests.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

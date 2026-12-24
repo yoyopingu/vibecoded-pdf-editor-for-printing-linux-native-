@@ -585,7 +585,7 @@ def _edit(fitz, work, request):
     expected = request["expected"]
     snapshot = work / "source.pdf"
     with PdfWriter() as writer:
-        if not write_view_pages(writer, [(path, index)]):
+        if not write_view_pages(writer, [(path, index)], require_all=False):
             return {"status": "unsupported"}
         writer.write(snapshot)
     content = work / "content.pdf"
