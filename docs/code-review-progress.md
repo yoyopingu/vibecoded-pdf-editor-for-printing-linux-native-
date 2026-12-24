@@ -527,8 +527,21 @@ printing_spool printing_forms printing_imposition hygiene` passed 88 tests.
 This focused ownership pass does not establish print-output correctness for
 all printers or uncommon form structures.
 
+After the OCR, shortcut, writer-ownership, plugin and merge changes, the
+isolated-module suite passed 667 tests across all modules except the
+known-hanging full `test_app` module. This does not resolve the page-manager
+form-name collision below, the native-crash investigation, or the need for
+physical-printer testing.
+
 ## Follow-up findings from the page-manager pass
 
+- `write_view_pages` can still combine pages from different PDFs that have
+  identically named form fields. A two-document reproduction retained both
+  annotations but `get_fields()` exposed only one value, making the fields
+  ambiguous. The new whole-file merge guard does not cover this path. A fix
+  needs to identify fields on the pages actually selected, preserve intentional
+  same-document shared fields and handle hierarchical field names; rejecting
+  every duplicate in the full source catalogs would also block unrelated pages.
 - The shared page clipboard stores source paths and page indexes, not a stable
   snapshot. Saving or replacing a source before paste can change which pages
   are pasted or make those indexes invalid. Design a snapshot with an owned
