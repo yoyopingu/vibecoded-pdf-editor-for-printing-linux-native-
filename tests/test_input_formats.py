@@ -32,6 +32,44 @@ def test_input_picker_exposes_new_image_office_and_postscript_families():
     assert not ({'.bufr', '.grib', '.h5', '.hdf', '.mpeg', '.mov', '.zip', '.xxx'} & ALL_EXTS)
 
 
+def test_single_image_open_uses_shared_converter_and_cleans_failed_output():
+    from PyQt6.QtWidgets import QMessageBox
+    from tests.support import _dispose
+    from tools.viewer.panel import PageViewerPanel
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        image = os.path.join(folder, 'image.png')
+        Image.new('RGB', (10, 10), 'red').save(image)
+        viewer = PageViewerPanel()
+        seen = []
+        result = object()
+        def convert(path, work):
+            seen.append((path, work))
+            output = os.path.join(work, 'image.pdf')
+            Path(output).write_bytes(b'PDF')
+            return output
+        viewer._add_pdf_tab = lambda path: result
+        try:
+            with patch('tools.multi_open.convert_to_pdf', side_effect=convert), \
+                 patch('tools.viewer.panel.atexit.register') as register:
+                assert viewer._open(image) is result
+                assert seen[0][0] == image and os.path.isdir(seen[0][1])
+                assert register.called
+            import shutil
+            shutil.rmtree(seen[0][1])
+
+            def fail(path, work):
+                seen.append((path, work))
+                Path(work, 'partial.pdf').write_bytes(b'partial')
+                raise ValueError('bad image')
+            with patch('tools.multi_open.convert_to_pdf', side_effect=fail), \
+                 patch.object(QMessageBox, 'warning'):
+                assert viewer._open(image) is None
+            assert not os.path.exists(seen[-1][1])
+        finally:
+            _dispose(viewer)
+
+
 def test_registry_only_exposes_imports_with_a_pdf_exporter():
     xml = '''<oor:data xmlns:oor="http://openoffice.org/2001/registry">
     <oor:component-data oor:name="Types" oor:package="org.openoffice.TypeDetection"><node oor:name="Types">

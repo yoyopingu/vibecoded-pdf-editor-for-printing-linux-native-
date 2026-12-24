@@ -556,7 +556,7 @@ class PageViewerPanel(QWidget):
 
     def _open(self, path=None):
         from tools.multi_open import (ALL_EXTS, IMAGE_EXTS, OFFICE_EXTS, POSTSCRIPT_EXTS,
-                                      file_dialog_filter, images_to_pdf_bytes)
+                                      file_dialog_filter)
         if not path:
             path, _ = QFileDialog.getOpenFileName(
                 self, tr("Datei oeffnen"), "", file_dialog_filter())
@@ -578,45 +578,43 @@ class PageViewerPanel(QWidget):
                 tr('Folio kann "{p0}" nicht oeffnen.').format(p0=ext or "?"))
             return
 
-        if ext in IMAGE_EXTS:
-            try:
-                import tempfile
-                tmp = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False).name
-                with open(tmp, "wb") as f:
-                    f.write(images_to_pdf_bytes([path]))
-                path = tmp
-            except Exception as e:
-                QMessageBox.warning(self, tr("Bild-Konvertierung fehlgeschlagen"), str(e))
-                return
-
-        elif ext in OFFICE_EXTS | POSTSCRIPT_EXTS:
-            # File converters take seconds to start. Keep the existing open
-            # feedback while using the same conversion route as batch input.
+        if ext in IMAGE_EXTS | OFFICE_EXTS | POSTSCRIPT_EXTS:
+            # Every single input follows the same isolated conversion path as
+            # batch opens, including its cleanup on conversion failure.
             self._viewer_info.setText(
                 tr('Konvertiere {p0} …').format(p0=os.path.basename(path)))
             QApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
             QApplication.processEvents()
             try:
-                return self._open_office(path)
+                return self._open_converted(path)
             finally:
                 QApplication.restoreOverrideCursor()
                 self._update_toolbar()
 
         return self._add_pdf_tab(path)
 
-    def _open_office(self, path):
-        """Convert an Office/vector/print file with the shared input converter."""
+    def _open_converted(self, path):
+        """Convert one input with the shared input converter."""
         import tempfile
         from tools.multi_open import convert_to_pdf
         tmp_dir = tempfile.mkdtemp(prefix="copyshop_")
-        atexit.register(shutil.rmtree, tmp_dir, ignore_errors=True)
         try:
             converted = convert_to_pdf(path, tmp_dir)
         except Exception as e:
             shutil.rmtree(tmp_dir, ignore_errors=True)
             QMessageBox.warning(self, tr("Konvertierung fehlgeschlagen"), str(e))
             return None
-        return self._add_pdf_tab(converted)
+        try:
+            tab = self._add_pdf_tab(converted)
+        except Exception:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
+        if tab is None or os.path.abspath(converted) == os.path.abspath(path):
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        else:
+            # A copied page can outlive its tab, so retain its source until exit.
+            atexit.register(shutil.rmtree, tmp_dir, ignore_errors=True)
+        return tab
 
     def _add_pdf_tab(self, path):
         from tools.pdf_access import ensure_openable
