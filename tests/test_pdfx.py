@@ -319,6 +319,52 @@ def test_only_a_cmyk_profile_can_be_installed_as_one():
     return "CMYK accepted, RGB refused, a non-profile refused"
 
 
+def test_profile_installation_preserves_previous_file_on_copy_failure():
+    import tempfile
+    from unittest.mock import patch
+    from tools.panels import _icc
+
+    source = fallback_cmyk_icc()
+    with tempfile.TemporaryDirectory(dir=_TMP) as directory:
+        dest = os.path.join(directory, "press.icc")
+        with open(dest, "wb") as stream:
+            stream.write(b"previous profile")
+
+        def partial_copy(_source, target):
+            with open(target, "wb") as stream:
+                stream.write(b"partial")
+            raise OSError("disk full")
+
+        with patch.object(_icc, "ICC_DIR", directory):
+            with patch("shutil.copyfile", side_effect=partial_copy):
+                try:
+                    _icc.install_profile(source, "press.icc")
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError("copy failure was hidden")
+            with open(dest, "rb") as stream:
+                assert stream.read() == b"previous profile"
+            assert os.listdir(directory) == ["press.icc"]
+            _icc.install_profile(source, "press.icc")
+            assert _icc.icc_colour_space(dest) == "CMYK"
+            _icc.install_profile(dest, "press.icc")
+            assert _icc.icc_colour_space(dest) == "CMYK"
+
+
+def test_profile_description_rejects_truncated_tag_table():
+    from tools.panels._icc import icc_colour_space, profile_description
+    path = os.path.join(_TMP, "icc_bad_tag_count.icc")
+    with open(path, "wb") as stream:
+        stream.write(bytes(128) + (2**32 - 1).to_bytes(4, "big"))
+    assert profile_description(path) is None
+    with open(path, "wb") as stream:
+        header = bytearray(40)
+        header[16:20], header[36:40] = b"CMYK", b"acsp"
+        stream.write(header)
+    assert icc_colour_space(path) is None
+
+
 def test_pdfx_is_an_export_format_without_settings_of_its_own():
     """The whole point of the rework: a conversion, not a form.
 

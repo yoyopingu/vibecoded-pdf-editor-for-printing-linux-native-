@@ -100,7 +100,7 @@ def icc_colour_space(path):
             header = f.read(128)
     except OSError:
         return None
-    if len(header) < 40 or header[36:40] != b"acsp":
+    if len(header) < 128 or header[36:40] != b"acsp":
         return None
     space = header[16:20].decode("latin-1", "replace")
     return space if space.strip() else None
@@ -117,6 +117,10 @@ def profile_description(path):
         with open(path, "rb") as f:
             data = f.read()
         count = int.from_bytes(data[128:132], "big")
+        # A corrupt count used to make the settings dialog loop billions of
+        # times over entries beyond the end of the selected file.
+        if len(data) < 132 or count > (len(data) - 132) // 12:
+            return None
         for i in range(count):
             off = 132 + i * 12
             sig = data[off:off + 4]
@@ -143,12 +147,22 @@ def install_profile(src_path, filename):
     Raises ValueError if it is not a CMYK profile. Returns where it landed.
     """
     import shutil
-    space = icc_colour_space(src_path)
-    if space != "CMYK":
-        raise ValueError(space or "")
+    import tempfile
     os.makedirs(ICC_DIR, exist_ok=True)
     dest = os.path.join(ICC_DIR, filename)
-    shutil.copyfile(src_path, dest)
+    fd, candidate = tempfile.mkstemp(prefix=".icc-", dir=ICC_DIR)
+    os.close(fd)
+    try:
+        # Validate the bytes actually being installed, and keep the old
+        # profile usable if copying or validation fails partway through.
+        shutil.copyfile(src_path, candidate)
+        space = icc_colour_space(candidate)
+        if space != "CMYK":
+            raise ValueError(space or "")
+        os.replace(candidate, dest)
+    finally:
+        if os.path.exists(candidate):
+            os.remove(candidate)
     return dest
 
 
