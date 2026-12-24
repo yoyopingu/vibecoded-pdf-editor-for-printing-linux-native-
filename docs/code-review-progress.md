@@ -168,6 +168,14 @@ and `tests/run.py hygiene` (5 tests).
 A focused regression also opened the same decrypted file in two tabs and
 verified it remains readable until the final tab closes.
 
+After these cross-cutting changes, an isolated-process run of all test modules
+except `test_app` passed 600 tests. An earlier broad run reported two failures;
+its retained summary did not identify them, and they did not recur in the
+subsequent full non-app run. The previously noted full app-module hang remains
+unresolved; all 22 app checks passed when run individually in isolated
+processes. Four local-socket or real-shutdown checks required access outside
+the sandbox and used a private temporary directory.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
