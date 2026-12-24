@@ -395,6 +395,15 @@ temp_ownership manage render hygiene` passed 94 tests after this change, and
 manager-switch queue assertion; the passing rerun does not prove all timing
 interference is eliminated.
 
+Render-queue cancellation now removes pending tasks under the queue lock and
+performs their cancellation and lease cleanup after releasing it. Cleanup may
+delete temporary files, so it must not block other queue operations or re-enter
+the queue under its own lock. Tasks rejected after shutdown are also marked
+cancelled. A regression checks the lock in cleanup for cancellation, shutdown
+and rejected submissions; `tests/run.py render temp_ownership viewer_zoom
+hygiene` passed 75 tests. The queue's bounded shutdown wait remains a separate
+unresolved lifetime issue.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

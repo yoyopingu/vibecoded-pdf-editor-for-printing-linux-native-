@@ -128,56 +128,65 @@ class _RenderQueue:
     def submit(self, task, priority: int = 1):
         with self._cond:
             if self._stop:
-                self._discard(task)
-                return              # shutting down — never start new work
-            self._seq += 1
-            task._priority = priority
-            heapq.heappush(self._heap, (priority, self._seq, task))
-            # P0 (active page) preempts any lower-priority running task so the
-            # user doesn't wait behind thumbnails or pre-renders.
-            if priority == 0 and self._running is not None:
-                if getattr(self._running, '_priority', 0) > 0:
-                    self._running.cancel()
-            self._cond.notify()
+                rejected = True
+            else:
+                rejected = False
+                self._seq += 1
+                task._priority = priority
+                heapq.heappush(self._heap, (priority, self._seq, task))
+                # P0 preempts speculative work so the user need not wait.
+                if priority == 0 and self._running is not None:
+                    if getattr(self._running, '_priority', 0) > 0:
+                        self._running.cancel()
+                self._cond.notify()
+        if rejected:
+            self._cancel_and_discard(task)
 
     def cancel_queued(self, min_priority: int):
         """Cancel all not-yet-started tasks at >= min_priority and remove them from the queue."""
+        dropped = []
         with self._cond:
             kept = []
             for entry in self._heap:
                 if entry[0] < min_priority:
                     kept.append(entry)
                 else:
-                    # Other views retain task references to avoid scheduling
-                    # duplicates; a dropped task must no longer appear active.
-                    try:
-                        entry[2].cancel()
-                    except Exception:
-                        logging.exception("RenderQueue task cancellation failed")
-                    self._discard(entry[2])
+                    dropped.append(entry[2])
             self._heap = kept
             heapq.heapify(self._heap)
+        for task in dropped:
+            self._cancel_and_discard(task)
 
     def shutdown(self, timeout: float = 2.0):
         """Stop the worker and drop every pending task. Idempotent."""
         with self._cond:
             self._stop = True
-            for _, _, task in self._heap:
-                try: task.cancel()
-                except Exception: pass   # cancel is best-effort; a task that will not stop still gets dropped
-                self._discard(task)
+            dropped = [task for _, _, task in self._heap]
             self._heap.clear()
             if self._running is not None:
                 try: self._running.cancel()
                 except Exception: pass   # same: the queue is being cleared either way
             self._cond.notify_all()
+        for task in dropped:
+            self._cancel_and_discard(task)
         if self._thread.is_alive():
             self._thread.join(timeout)
+
+    @classmethod
+    def _cancel_and_discard(cls, task):
+        # Other views retain task references to avoid scheduling duplicates.
+        try:
+            task.cancel()
+        except Exception:
+            logging.exception("RenderQueue task cancellation failed")
+        cls._discard(task)
 
     @staticmethod
     def _discard(task):
         # A dropped task never reaches run(), where its resources are normally
-        # released. Running tasks must instead keep theirs until run returns.
+        # released. Run cleanup outside the queue lock: it can release a file
+        # lease and perform filesystem I/O. Running tasks keep theirs until run
+        # returns.
         cleanup = getattr(task, "_queue_discard", None)
         if cleanup is not None:
             try: cleanup()

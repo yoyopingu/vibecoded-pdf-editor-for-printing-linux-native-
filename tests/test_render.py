@@ -50,6 +50,53 @@ def test_dropping_queued_renders_cancels_tasks_and_preserves_priority():
         queue.shutdown()
 
 
+def test_dropped_render_cleanup_does_not_hold_the_queue_lock():
+    import threading
+    from tools.render.queue import _RenderQueue
+
+    started, release = threading.Event(), threading.Event()
+    queue = _RenderQueue()
+    unlocked = []
+
+    class Task:
+        def __init__(self, block=False):
+            self.block = block
+            self.active = True
+
+        def cancel(self):
+            self.active = False
+
+        def run(self):
+            if self.block:
+                started.set()
+                release.wait(5)
+
+        def _queue_discard(self):
+            acquired = queue._lock.acquire(blocking=False)
+            unlocked.append(acquired)
+            if acquired:
+                queue._lock.release()
+
+    try:
+        queue.submit(Task(block=True), 0)
+        assert started.wait(2)
+        cancelled = Task()
+        queue.submit(cancelled, 2)
+        queue.cancel_queued(2)
+        assert not cancelled.active
+        shutdown_task = Task()
+        queue.submit(shutdown_task, 1)
+        queue.shutdown(timeout=0)
+        assert not shutdown_task.active
+        rejected = Task()
+        queue.submit(rejected, 1)
+        assert not rejected.active
+        assert unlocked == [True, True, True]
+    finally:
+        release.set()
+        queue.shutdown()
+
+
 def test_grayscale_thumbnail_snapshot_leases_follow_queue_lifetime():
     import threading
     from unittest.mock import patch
