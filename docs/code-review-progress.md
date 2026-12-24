@@ -440,6 +440,14 @@ removes the tracked partial file. `tests/run.py temp_ownership manage hygiene`
 passed 62 tests. A persistent deletion error can still leave private temporary
 files until a later sweep, as noted above.
 
+The full-page render cache now accounts for the Python character boxes it
+retains alongside each image. Previously dense text could consume significant
+memory without counting against the cache budget. Shared or interned strings
+can make the estimate conservative, and the cache intentionally retains one
+oversized entry for the current page. `tests/run.py render viewer_zoom hygiene`
+passed 58 tests. Other retained objects and the end-to-end file revision race
+remain outside this focused accounting change.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

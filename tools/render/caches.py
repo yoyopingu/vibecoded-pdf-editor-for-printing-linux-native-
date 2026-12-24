@@ -29,6 +29,7 @@ one image that is about to be painted.
 """
 import threading
 import time
+import sys
 from collections import OrderedDict
 
 from tools.render.document_cache import _stat_key
@@ -56,6 +57,18 @@ def _image_bytes(image):
         return int(image.sizeInBytes())
     except Exception:
         return max(1, image.width() * image.height() * 4)
+
+
+def _full_page_bytes(entry):
+    """Account for retained character geometry as well as the raster.
+
+    Character strings may be shared or interned, so counting each reference
+    can overestimate memory. Under-counting dense text pages lets the cache
+    grow well past the operator's budget, however.
+    """
+    image, _width, _height, _scale, chars = entry
+    return (_image_bytes(image) + sys.getsizeof(chars) +
+            sum(sys.getsizeof(box) + sum(map(sys.getsizeof, box)) for box in chars))
 
 
 def _revision(path):
@@ -309,6 +322,7 @@ class _FullPageCache(_ByteBoundedCache):
         key = cls._key(path, pidx, rot, aw, ah)
         rev = _revision(path)
         _, _, _, new_scale, _ = entry
+        nbytes = _full_page_bytes(entry)
         with cls._lock:
             existing = cls._store.get(key)
             if existing is not None and not force and existing[0] == rev:
@@ -319,7 +333,6 @@ class _FullPageCache(_ByteBoundedCache):
             if existing is not None:
                 cls._bytes -= existing[1]
                 cls._store.pop(key, None)
-            nbytes = _image_bytes(entry[0])
             cls._store[key] = (rev, nbytes, entry)
             cls._bytes += nbytes
             cls._trim_locked()

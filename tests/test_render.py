@@ -961,6 +961,28 @@ def test_render_paths_go_through_the_document_cache():
         dc.close_all()
 
 
+def test_page_cache_budget_includes_character_geometry():
+    from PyQt6.QtGui import QImage
+    from tools.render.caches import _FullPageCache
+
+    previous = _FullPageCache.MAX_BYTES
+    try:
+        _FullPageCache.invalidate()
+        image = QImage(10, 10, QImage.Format.Format_RGB32)
+        chars = [("a", float(i), 0.0, 1.0, 2.0) for i in range(1000)]
+        _FullPageCache.set_max_bytes(100_000)
+        for page in range(2):
+            _FullPageCache.put("/nonexistent/text.pdf", page, 0, 800, 600,
+                               (image, 595.0, 842.0, 1.0, chars), force=True)
+        # One oversized visible entry is deliberately retained; two must not
+        # fit merely because their raster images are tiny.
+        assert len(_FullPageCache._store) == 1
+        assert _FullPageCache._bytes > image.sizeInBytes()
+    finally:
+        _FullPageCache.invalidate()
+        _FullPageCache.set_max_bytes(previous)
+
+
 def test_the_page_cache_is_bounded_by_memory_not_by_a_page_count():
     """How many pages stay rendered depends on how big they are.
 
