@@ -23,6 +23,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Colour scan and verification | NUL-separated PDF colour operands; incomplete scans treated as unknown; verification document cleanup on open failure. | Not a complete audit of colour classification, every form/resource type or verification algorithms. |
 | Shell and plugins | Single-instance message framing; read-only plugin discovery. | Most shell, settings, input handling, crash reporting and plugin behavior remain unchecked. |
 | Page selection | Bounds for large page-selection ranges in `tools/viewer/model.py`. | Most of the viewer, page manager, text editor, tab and drag/drop code remains to be swept. |
+| Page-manager opening and extraction | Traced model mutations, manager history and the two selected-page-to-tab paths; consolidated opening so a move removes pages only after the destination opens. Selected-page extraction now uses the staged tab writer and refuses to replace a source used by the current view. | This was a targeted pass, not a complete undo, save, clipboard or cross-tab audit. See follow-up findings below. |
 | Booklet and N-up imposition | Mixed-size unscaled booklet geometry, annotation flattening checks, and staged booklet publication. | Geometry, marks, all ordering modes and the wider crop/scale pipeline have not received a complete review. |
 | Document export | Snapshot completeness and visible boxes; per-page render isolation; EPUB reader cleanup; overwrite confirmation for dangling symlinks; rollback, recovery and cancellation during publication. | Format-specific fidelity, uncommon filesystems, concurrent filesystem changes and other UI paths still need review. |
 | Other tool output | Staged publication for forms, CMYK, compression, PDF/X and page numbering; page-count validation where fixed. | These changes reviewed specific failure paths, not the full implementation of those tools. |
@@ -31,6 +32,25 @@ The printing suite passed 120 tests during the imposition work; affected
 print-imposition and handling tests were rerun after the booklet publication
 change. Export, cancellation and hygiene tests passed after the latest export
 work. This is historical validation, not a claim about future changes.
+
+The page-manager opening and extraction changes passed `tests/run.py manage`
+(24 tests), `tests/run.py merge_preview` (27 tests) and `tests/run.py hygiene`
+(5 tests). The full suite was not run.
+
+## Follow-up findings from the page-manager pass
+
+- The shared page clipboard stores source paths and page indexes, not a stable
+  snapshot. Saving or replacing a source before paste can change which pages
+  are pasted or make those indexes invalid. Design a snapshot with an owned
+  lifetime that also survives pasting into another tab and undo/redo; account
+  for the cost of flattening large selections on the GUI thread.
+- The split-each and split-every-N actions in `tools/viewer/manage.py` write
+  directly to numbered destinations. Review overwrite confirmation, staged
+  multi-file publication and recovery, including collisions with live source
+  files. The single-selection extraction fix does not cover these actions.
+- File insertion rebuilds the entire model and replaces its source with a
+  temporary PDF. Audit its interactions with UID-based single-page history,
+  clipboard sources and failures before attempting structural changes.
 
 ## Suggested next sections
 

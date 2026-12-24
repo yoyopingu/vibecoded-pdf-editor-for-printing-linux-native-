@@ -712,6 +712,7 @@ _EN: dict[str, str] = {
     "Auswahl speichern als": "Save selection as",
     "Zielordner waehlen": "Choose target folder",
     "Seite(n) gespeichert.": "page(s) saved.",
+    "Bitte eine andere Zieldatei als die Quelldatei wählen.": "Please choose a destination other than the source file.",
     "Dateien erstellt": "files created",
     "Seiten pro Teil": "Pages per part",
     "Wie viele Seiten pro Datei?": "How many pages per file?",

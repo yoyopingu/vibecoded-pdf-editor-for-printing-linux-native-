@@ -31,6 +31,7 @@ class PdfTab(PdfTabBase):
         super().__init__(parent)
         self.pdf_path = pdf_path
         self.model    = None
+        self.open_result_tab = lambda path, title: None
         self._setup()
         self._load()
 

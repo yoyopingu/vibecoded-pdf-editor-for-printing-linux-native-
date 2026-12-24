@@ -628,6 +628,7 @@ class PageViewerPanel(QWidget):
                 self, tr("Datei konnte nicht geoeffnet werden"),
                 tr('{p0}\n\n{p1}').format(p0=os.path.basename(path), p1=e))
             return
+        tab.open_result_tab = self._open_result_tab
         name = os.path.basename(path)
         idx = self.tabs.addTab(tab, name)
         self.tabs.setTabToolTip(idx, name)
@@ -685,6 +686,7 @@ class PageViewerPanel(QWidget):
                 self, tr("Ergebnis konnte nicht geoeffnet werden"),
                 tr('{p0}\n\n{p1}').format(p0=os.path.basename(path), p1=e))
             return
+        tab.open_result_tab = self._open_result_tab
         idx = self.tabs.addTab(tab, title, index=index)
         self.tabs.setTabToolTip(idx, title)
         self.tabs.setCurrentIndex(idx)

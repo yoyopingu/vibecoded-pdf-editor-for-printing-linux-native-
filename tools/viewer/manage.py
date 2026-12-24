@@ -498,22 +498,8 @@ class ManagePanel(QWidget):
         box.exec()
         if box.clickedButton() not in (keep, move):
             return
-        try:
-            path, n = self._write_selection_to_temp()
-            stem = os.path.splitext(os.path.basename(self.pdf_path))[0]
-            # Only remove them here once the new file is safely written.
-            if box.clickedButton() is move:
-                self._save_history()
-                self.model.delete_selected()
-                self.grid._rebuild(); self.grid.order_changed.emit()
-            AppState.get().open_result(path, f"{stem} [{n}S]")
-            self.status.setText(
-                (tr('{p0} Seite(n) in neuen Tab verschoben.')
-                 if box.clickedButton() is move
-                 else tr('{p0} Seite(n) als neuer Tab geoeffnet.')).format(p0=n))
-        except Exception as e:
-            logging.exception("manage: _open_as_tab failed")
-            self.status.setText(tr('Fehler: {p0}').format(p0=e))
+        self.open_selection_in_new_tab(self.tab.open_result_tab,
+                                       move=box.clickedButton() is move)
 
     def _write_selection_to_temp(self):
         """Flatten selected model pages, not the unchanged source PDF on disk.
@@ -535,8 +521,12 @@ class ManagePanel(QWidget):
         count = len(writer.pages)
         tmp = tempfile.NamedTemporaryFile(
             suffix=".pdf", delete=False, prefix="copyshop_sel_")
-        with tmp:
-            writer.write(tmp)
+        try:
+            with tmp:
+                writer.write(tmp)
+        except Exception:
+            os.unlink(tmp.name)
+            raise
         return tmp.name, count
 
     def open_selection_in_new_tab(self, open_tab, *, move):
@@ -691,23 +681,19 @@ class ManagePanel(QWidget):
     # ── Trennen ──────────────────────────────────────────────────────────────
     def _split_selection(self, title=None):
         """Save the selection without creating a tab; that has its own action."""
-        from pypdf import PdfWriter
         if not self.model.selected:
             self.status.setText(tr("Zuerst Seiten auswaehlen.")); return
         path, _ = QFileDialog.getSaveFileName(
             self, title or tr("Auswahl speichern als"), "", tr("PDF (*.pdf)"))
         if not path: return
         try:
-            writer = PdfWriter()
-            sources = []
-            rotations = []
-            for uid in self.model.order:
-                if uid not in self.model.selected: continue
-                src_path, orig = self.model.page_source(uid, self.pdf_path)
-                sources.append((src_path, orig))
-                rotations.append(self.model.get_rotation(uid))
-            write_view_pages(writer, sources, rotations)
-            with open(path, "wb") as f: writer.write(f)
+            # Replacing a source with a subset invalidates the indexes held by
+            # the rest of the model, including unselected foreign pages.
+            target = os.path.realpath(path)
+            if any(os.path.realpath(self.model.page_source(uid, self.pdf_path)[0]) == target
+                   for uid in self.model.order):
+                raise ValueError(tr("Bitte eine andere Zieldatei als die Quelldatei wählen."))
+            self.tab.save_to(path, self.model.selected)
             n = len(self.model.selected)
             self.status.setText(f"OK: {n} {tr('Seite(n) gespeichert.')}")
         except Exception as e:

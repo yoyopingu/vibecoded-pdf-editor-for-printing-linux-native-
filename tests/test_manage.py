@@ -184,6 +184,33 @@ def test_extract_and_save_selection_only_write_files():
         state.open_result = real_open
 
 
+def test_extract_preserves_source_and_existing_destination_on_failure():
+    from PyQt6.QtWidgets import QFileDialog
+    from pypdf import PdfWriter
+
+    tab, panel = _manage(3, "mgr_extract_failure.pdf")
+    panel.model.selected = {panel.model.order[0]}
+    source = tab.pdf_path
+    destination = os.path.join(_TMP, "extract_existing.pdf")
+    with open(destination, "wb") as stream:
+        stream.write(b"previous destination")
+    real_dialog, real_write = QFileDialog.getSaveFileName, PdfWriter.write
+    try:
+        QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (source, ""))
+        panel._extract()
+        assert _page_labels(source) == ["P1", "P2", "P3"]
+        QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (destination, ""))
+        def fail_write(self, stream):
+            stream.write(b"partial PDF")
+            raise OSError("write failed")
+        PdfWriter.write = fail_write
+        panel._extract()
+        with open(destination, "rb") as stream:
+            assert stream.read() == b"previous destination"
+    finally:
+        QFileDialog.getSaveFileName, PdfWriter.write = real_dialog, real_write
+
+
 def test_manage_open_as_tab_copies_or_moves():
     """"Als neuen Tab oeffnen" asks whether the pages should stay. Moving them is
     what the removed "Nach Bereichen..." split was for, only driven by picking
@@ -192,7 +219,7 @@ def test_manage_open_as_tab_copies_or_moves():
     from tools._base import ensure_view_snapshot
     tab, mp = _manage(6, "mgr_tab.pdf")
     opened = []
-    AppState.get().open_result = lambda p, t="": opened.append(p)
+    tab.open_result_tab = lambda p, t="": opened.append(p) or object()
     real = (QMessageBox.exec, QMessageBox.clickedButton)
     try:
       _answer_dialog("Kopieren")
@@ -215,6 +242,24 @@ def test_manage_open_as_tab_copies_or_moves():
       mp._open_as_tab()
       assert len(mp.model.order) == n_before and len(opened) == n_opened, \
         "cancelling must neither open a tab nor touch the pages"
+    finally:
+        QMessageBox.exec, QMessageBox.clickedButton = real
+
+
+def test_manage_move_keeps_pages_when_result_tab_fails():
+    from PyQt6.QtWidgets import QMessageBox
+    tab, panel = _manage(3, "mgr_tab_failure.pdf")
+    tab.model.selected = {tab.model.order[0]}
+    before = list(tab.model.order)
+    paths = []
+    tab.open_result_tab = lambda path, title: paths.append(path)
+    real = (QMessageBox.exec, QMessageBox.clickedButton)
+    try:
+        _answer_dialog("Verschieben")
+        panel._open_as_tab()
+        assert tab.model.order == before
+        assert not panel._history
+        assert paths and not os.path.exists(paths[0])
     finally:
         QMessageBox.exec, QMessageBox.clickedButton = real
 
