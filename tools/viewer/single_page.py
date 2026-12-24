@@ -34,6 +34,7 @@ from tools.app_state import AppState
 from tools.jobs import submit
 from tools.pagebox import crop_page_file, read_display_boxes
 from tools.page_numbering import number_label
+from tools.pdf_access import submit_with_unlocked_sources
 from tools.pdf_text import keep_edited_page, run_text_edit
 from tools.render.caches import _FullPageCache, _ThumbnailCache, _revision
 from tools.render.document_cache import release
@@ -1236,8 +1237,14 @@ class SinglePageView(GuideHost, QWidget):
                 self._box_job = None
                 self._view.set_page_boxes(boxes)
 
-        self._box_job = submit(lambda _job: read_display_boxes(path, index, rotation),
-                               owner=self, name="read-page-boxes", on_done=loaded)
+        def failed(_exc):
+            if not sip.isdeleted(self) and self._box_key == key:
+                self._box_job = None
+                self._box_key = None
+
+        self._box_job = submit_with_unlocked_sources(
+            submit, lambda _job: read_display_boxes(path, index, rotation), [path],
+            owner=self, name="read-page-boxes", on_done=loaded, on_error=failed)
 
     def _show_cached_page(self, src_path, orig, rot, avail_w, avail_h):
         """Put an already-rendered page on screen, if there is one good enough.
@@ -1505,13 +1512,14 @@ class SinglePageView(GuideHost, QWidget):
         self._cancel_colour_job()
         self._cs_pending = want
         self._color_lbl.setText(tr("Farbprofil: …"))
-        job = submit(lambda job: page_colorspaces(src_path, orig),
-                     owner=self, name="colorspace",
-                     on_done=lambda names: self._apply_color_label(want, names))
+        job = submit_with_unlocked_sources(
+            submit, lambda job: page_colorspaces(src_path, orig), [src_path],
+            owner=self, name="colorspace",
+            on_done=lambda names: self._apply_color_label(want, names),
+            on_finished=lambda: self._colour_job_finished(job))
         # Cleared on `finished` rather than on `done`, so a job that fails or is
         # cancelled releases the slot too — otherwise one such job would leave
         # the label convinced an answer was still coming and stop asking.
-        job.signals.finished.connect(lambda j=job: self._colour_job_finished(j))
         self._cs_job = job
 
     def _cancel_colour_job(self):
@@ -1554,9 +1562,10 @@ class SinglePageView(GuideHost, QWidget):
 
         # Behind the page renders and behind the label's own page: this is work
         # for the turns to come, and nothing on screen is waiting for it.
-        job = submit(scan, owner=self, name="colorspace-document", priority=-1,
-                     on_done=lambda result: self._colour_scan_done(revision, result))
-        job.signals.finished.connect(lambda j=job: self._colour_scan_finished(j))
+        job = submit_with_unlocked_sources(
+            submit, scan, [src_path], owner=self, name="colorspace-document", priority=-1,
+            on_done=lambda result: self._colour_scan_done(revision, result),
+            on_finished=lambda: self._colour_scan_finished(job))
         self._cs_scan_job = job
 
     def _colour_scan_finished(self, job):
@@ -1840,8 +1849,8 @@ class SinglePageView(GuideHost, QWidget):
         def work(task):
             return run_text_edit(task, source, index, replacement, expected, formats=formats)
 
-        self._text_job = submit(
-            work, owner=owning_tab(self) or self, name="edit-pdf-text",
+        self._text_job = submit_with_unlocked_sources(
+            submit, work, [source[0]], owner=owning_tab(self) or self, name="edit-pdf-text",
             on_done=done, on_error=failed, on_finished=finish)
 
     def next_page(self):

@@ -15,6 +15,7 @@ from reportlab.pdfgen.canvas import Canvas
 from tests.support import _TMP, _app, _open_single_view, _settle
 from tools.jobs import Job
 from tools.pdf_text import keep_edited_page, run_text_edit
+from tools.pdf_access import discard_unlocked_copy, unlock_to_temp
 from tools.pagebox import write_view_pages
 
 
@@ -409,6 +410,65 @@ def test_rapid_page_turns_wait_for_the_cancelled_text_scan():
             assert [region["text"] for region in single._text_regions] == ["Page 5"]
     finally:
         release.set()
+        viewer.close()
+        viewer.deleteLater()
+        _app.processEvents()
+
+
+def test_text_scan_keeps_unlocked_source_until_worker_finishes():
+    root = Path(_TMP)
+    plain = root / "text_lease_plain.pdf"
+    encrypted = root / "text_lease_encrypted.pdf"
+    canvas = Canvas(str(plain))
+    canvas.drawString(30, 500, "Customer text")
+    canvas.save()
+    with pikepdf.open(plain) as pdf:
+        pdf.save(encrypted, encryption=pikepdf.Encryption(user="secret", owner="secret"))
+    with patch("tools.pdf_access.unlocked_dir", return_value=str(root)):
+        source = unlock_to_temp(str(encrypted), "secret")
+    viewer, single = _open_single_view(source)
+    started, release = Event(), Event()
+
+    def scan(job, page_source, *args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        assert os.path.exists(page_source[0])
+        return run_text_edit(job, page_source, *args, **kwargs)
+
+    try:
+        with patch("tools.viewer.single_page.run_text_edit", side_effect=scan):
+            single._navigation.pen.click()
+            assert _settle(viewer, started.is_set)
+            job = single._text_job
+            discard_unlocked_copy(source)
+            assert os.path.exists(source)
+            release.set()
+            assert _settle(viewer, lambda: job.is_finished)
+            assert not os.path.exists(source)
+    finally:
+        release.set()
+        viewer.close()
+        viewer.deleteLater()
+        _app.processEvents()
+        discard_unlocked_copy(source)
+
+
+def test_failed_page_box_read_can_be_retried():
+    source = os.path.join(_TMP, "page_box_retry.pdf")
+    canvas = Canvas(source)
+    canvas.drawString(30, 500, "Page")
+    canvas.save()
+    viewer, single = _open_single_view(source)
+    try:
+        single._clear_page_boxes()
+        with patch("tools.viewer.single_page.read_display_boxes", side_effect=OSError("read failed")):
+            single._request_page_boxes(source, 0, 0)
+            assert _settle(viewer, lambda: single._box_key is None)
+        single._request_page_boxes(source, 0, 0)
+        assert _settle(viewer, lambda: single._box_job is None)
+        assert single._box_key is not None
+        assert single._view._page_boxes is not None
+    finally:
         viewer.close()
         viewer.deleteLater()
         _app.processEvents()

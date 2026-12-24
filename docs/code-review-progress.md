@@ -249,6 +249,16 @@ The subsequent isolated-module rerun on the corrected code passed 628 tests
 across all modules except `test_app`. The known full app-module hang remains;
 the changed password and single-instance paths were tested individually.
 
+The next viewer pass traced text-edit subprocesses, page-box reads and the
+single-page colour scans. These workers now lease decrypted sources until
+their worker cleanup, including cancellation and submission failure. Colour
+scan completion callbacks are connected before submission so a fast job cannot
+finish before its slot is registered. A failed page-box read clears its request
+key so a subsequent request can retry. `tests/run.py text_edit tools_crop
+hygiene` passed 55 tests, including a blocked text worker using a real unlocked
+PDF and a failed page-box read followed by a successful retry. Viewer render
+queue tasks and other readers still need their own lifetime audit.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
