@@ -45,6 +45,20 @@ application processes share a crash mailbox and rotating log, and startup can
 truncate the mailbox while another instance is alive. A safe per-process design
 must preserve old crash reports and avoid claiming a live process's file.
 
+### Conversion-verification pass — 2026-12-24
+
+Systematically read `tools/pageverify.py` and traced in-process and subprocess
+callers through `tools/panels/_verify.py`. Reviewed page indexing, geometry and
+pixel comparison, callback failures, worker output and document ownership.
+Each page and bitmap now closes explicitly after its pixels have been copied;
+both documents are registered for cleanup as soon as they open, including if
+the second open or a close fails. The in-process caller holds `PDFIUM_LOCK`; a
+worker uses its own process. Failure-injection covers bitmap and page cleanup.
+`verify_pool`, `tools_colour`, `pdfx` and `hygiene` passed 103 tests.
+The pixel comparison remains a low-resolution gross-damage heuristic, not a
+proof of visual or colour fidelity. The wider GC/lock and subprocess lifecycle
+in `_verify.py` remains a follow-up; only `pageverify.py` is marked reviewed.
+
 The recorded review work begins with `6e5f170` and continues through the
 entries below. Older commits may contain further reviews, but their scope has
 not been reconstructed here.

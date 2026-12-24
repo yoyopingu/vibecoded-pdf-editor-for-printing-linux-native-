@@ -380,3 +380,37 @@ def test_verify_range_closes_source_once_if_candidate_cannot_open():
         assert source.closed == 1
     finally:
         pageverify._open_pdf = original
+
+
+def test_verify_range_closes_bitmap_and_page_on_success_and_failure():
+    from PIL import Image
+    from unittest.mock import patch
+    import tools.pageverify as pageverify
+
+    events = []
+
+    class Bitmap:
+        def __init__(self, fail): self.fail = fail
+        def to_pil(self):
+            if self.fail:
+                raise ValueError('bad bitmap')
+            return Image.new('RGB', (10, 10), 'white')
+        def close(self): events.append('bitmap')
+
+    class Page:
+        def __init__(self, fail): self.fail = fail
+        def render(self, scale): return Bitmap(self.fail)
+        def close(self): events.append('page')
+
+    class Document:
+        def __init__(self, fail): self.fail = fail
+        def get_page_size(self, index): return (100, 100)
+        def __getitem__(self, index): return Page(self.fail)
+        def close(self): events.append('document')
+
+    for fail in (False, True):
+        events.clear()
+        with patch.object(pageverify, '_open_pdf', side_effect=[Document(False), Document(fail)]):
+            bad = verify_range('source', 'candidate', [0])
+        assert bool(bad) == fail
+        assert events == ['bitmap', 'page', 'bitmap', 'page', 'document', 'document']

@@ -23,6 +23,7 @@ cross the boundary.
 """
 import json
 import sys
+from contextlib import ExitStack
 from tools.render.document_cache import open_document as _open_pdf
 
 
@@ -53,6 +54,19 @@ def conversion_damage(ref_l, got_l):
     return hit(light, now_black), hit(dark, now_blank)
 
 
+def _render_luma(document, index, scale):
+    """Copy pixels before closing the bitmap and page that own the buffer."""
+    page = document[index]
+    try:
+        bitmap = page.render(scale=scale)
+        try:
+            return bitmap.to_pil().convert("L")
+        finally:
+            bitmap.close()
+    finally:
+        page.close()
+
+
 def verify_range(src, cand, indices, scale=VERIFY_SCALE, on_page=None):
     """Which of `indices` came out damaged in `cand` compared with `src`.
 
@@ -70,12 +84,13 @@ def verify_range(src, cand, indices, scale=VERIFY_SCALE, on_page=None):
     pdfium outright, and the in-process caller holds the lock around the call.
     """
     bad = {}
-    src_doc = cand_doc = None
-    try:
-        # The finally also covers a failure opening the second document. Close
-        # the first only there: closing it twice can mask the original failure.
+    with ExitStack() as stack:
+        # Each opened document is owned immediately, including when opening
+        # the second one fails. ExitStack attempts both closes if one fails.
         src_doc = _open_pdf(src)
+        stack.callback(src_doc.close)
         cand_doc = _open_pdf(cand)
+        stack.callback(cand_doc.close)
         for i in indices:
             if on_page is not None:
                 on_page(i)
@@ -88,8 +103,8 @@ def verify_range(src, cand, indices, scale=VERIFY_SCALE, on_page=None):
                        for a, b in zip(ref_size, got_size)):
                     bad[i] = "unverified"
                     continue
-                ref = src_doc[i].render(scale=scale).to_pil().convert("L")
-                got = cand_doc[i].render(scale=scale).to_pil().convert("L")
+                ref = _render_luma(src_doc, i, scale)
+                got = _render_luma(cand_doc, i, scale)
                 blacked, vanished = conversion_damage(ref, got)
             except Exception:
                 # Could not check it — treat as damaged rather than assume it
@@ -101,10 +116,6 @@ def verify_range(src, cand, indices, scale=VERIFY_SCALE, on_page=None):
                 bad[i] = f"{blacked * 100:.1f}% schwarz"
             elif vanished > BLACKOUT_LIMIT:
                 bad[i] = f"{vanished * 100:.1f}% verschwunden"
-    finally:
-        for d in (src_doc, cand_doc):
-            if d is not None:
-                d.close()
     return bad
 
 

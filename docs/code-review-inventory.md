@@ -51,7 +51,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/multi_open.py`
 - [x] `tools/page_numbering.py` — 2026-12-24; see shared preview and numbering pass in progress record.
 - [ ] `tools/pagebox.py`
-- [ ] `tools/pageverify.py`
+- [x] `tools/pageverify.py` — 2026-12-24; see conversion-verification pass in progress record.
 - [ ] `tools/paper.py`
 - [ ] `tools/pdf_access.py`
 - [ ] `tools/pdf_text.py`
