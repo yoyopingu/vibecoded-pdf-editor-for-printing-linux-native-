@@ -20,6 +20,31 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Shared preview and numbering pass — 2026-12-24
+
+Systematically read `tools/preview_status.py`, `tools/thumbnail_size.py` and
+`tools/page_numbering.py`, and traced their consumers in the viewer, merge,
+grayscale and page-number export paths. The review covered status updates and
+theme registration, screen-size fallback and bounds, numbering skips and
+substitution, and all six placement choices. Filename labels and tooltips now
+display markup-like names literally. Tests cover screen-size fallback and
+bounds, the status label, and numbering previews and exports on cropped and
+rotated pages (`thumbnail_size`, `scrollbar`, `visible_page`, `hygiene`: 20
+passed). Physical visual appearance for every platform and all six placements
+was not independently verified. These three small files are marked in the
+inventory; their consumers are not thereby considered fully reviewed.
+
+A partial pass through `tools/shell/crash_report.py` and `tools/logging_setup.py`
+found that a multi-thread native traceback was being treated as proof of a
+specific crash cause. Hints now identify references without blaming the PDF
+or a particular Qt lifetime error. Missing-file diagnoses use the missing
+path's basename before claiming an executable is missing, including named
+poppler and CUPS programs. `crash_report`, `scrollbar` and `hygiene` passed 23
+tests. The logging/crash lifecycle is not fully reviewed: multiple concurrent
+application processes share a crash mailbox and rotating log, and startup can
+truncate the mailbox while another instance is alive. A safe per-process design
+must preserve old crash reports and avoid claiming a live process's file.
+
 The recorded review work begins with `6e5f170` and continues through the
 entries below. Older commits may contain further reviews, but their scope has
 not been reconstructed here.

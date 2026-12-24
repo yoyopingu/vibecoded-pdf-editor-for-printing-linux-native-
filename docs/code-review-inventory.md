@@ -49,19 +49,19 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/leased_render.py`
 - [ ] `tools/logging_setup.py`
 - [ ] `tools/multi_open.py`
-- [ ] `tools/page_numbering.py`
+- [x] `tools/page_numbering.py` — 2026-12-24; see shared preview and numbering pass in progress record.
 - [ ] `tools/pagebox.py`
 - [ ] `tools/pageverify.py`
 - [ ] `tools/paper.py`
 - [ ] `tools/pdf_access.py`
 - [ ] `tools/pdf_text.py`
 - [ ] `tools/plugin_manager.py`
-- [ ] `tools/preview_status.py`
+- [x] `tools/preview_status.py` — 2026-12-24; see shared preview and numbering pass in progress record.
 - [ ] `tools/scrollbar.py`
 - [ ] `tools/source_lifetime.py`
 - [ ] `tools/temp_ownership.py`
 - [ ] `tools/theme.py`
-- [ ] `tools/thumbnail_size.py`
+- [x] `tools/thumbnail_size.py` — 2026-12-24; see shared preview and numbering pass in progress record.
 
 ### tools/panels
 

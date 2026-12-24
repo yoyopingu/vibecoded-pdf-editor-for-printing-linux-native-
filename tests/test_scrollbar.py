@@ -11,6 +11,18 @@ from tools.preview_status import PreviewStatusBar
 from tools.viewer.navigation import DocumentNavigation
 
 
+def test_preview_status_treats_document_name_as_plain_text():
+    status = PreviewStatusBar()
+    try:
+        status._update_file('/tmp/<b>customer & order.pdf')
+        assert status.file_label.textFormat() == Qt.TextFormat.PlainText
+        assert status.file_label.text() == '<b>customer & order.pdf'
+        assert status.file_label.toolTip() == '<qt>&lt;b&gt;customer &amp; order.pdf</qt>'
+    finally:
+        status.deleteLater()
+        _app.processEvents()
+
+
 def test_scroll_arrows_do_not_overlap_the_draggable_thumb():
     for orientation in (Qt.Orientation.Vertical, Qt.Orientation.Horizontal):
         bar = SlimScrollBar(orientation)

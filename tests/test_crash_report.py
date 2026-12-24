@@ -230,6 +230,25 @@ def test_an_unrecognised_failure_says_so_rather_than_inventing_a_cause():
     assert "something entirely unfamiliar 4f3a9" in shown[0]["detail"]
 
 
+def test_native_stack_hints_do_not_claim_the_crash_cause():
+    from tools.shell.crash_report import _guess_native
+
+    for frame in ('PyQt6', 'pdfium', 'libgs'):
+        hint = _guess_native(frame)
+        assert hint and 'nicht sicher bestimmen' in hint
+        assert 'beschaedigten PDF' not in hint
+
+
+def test_missing_document_with_program_name_is_not_called_missing_binary():
+    from tools.shell.crash_report import _guess
+
+    for path in ('/jobs/gs/auftrag.pdf', '/jobs/tesseract.pdf'):
+        error = FileNotFoundError(2, 'No such file', path)
+        assert 'Datei' in _guess(type(error), error, '')
+    error = FileNotFoundError(2, 'No such file', '/usr/bin/pdftoppm')
+    assert 'pdftoppm' in _guess(type(error), error, '')
+
+
 def test_the_last_dialog_still_says_what_it_knows():
     """Seen in the running app: the note about further errors going only to
     the log was written over the cause instead of after it, so the dialog most

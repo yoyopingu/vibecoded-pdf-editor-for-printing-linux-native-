@@ -1,5 +1,6 @@
 """The status strip used below document and tool previews."""
 
+import html
 import os
 
 from PyQt6.QtCore import Qt
@@ -19,6 +20,8 @@ class PreviewStatusBar(QWidget):
         self.row.setSpacing(20)
         self.file_label = QLabel()
         self.file_label.setObjectName("dimLabel")
+        # A document name can look like HTML; it must still be shown literally.
+        self.file_label.setTextFormat(Qt.TextFormat.PlainText)
         self.file_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         # Expanding with an ignored size hint gives the name the remaining
         # middle area without letting a long name widen the whole window.
@@ -35,7 +38,9 @@ class PreviewStatusBar(QWidget):
     def _update_file(self, path):
         name = os.path.basename(path) if path else ""
         self.file_label.setText(name)
-        self.file_label.setToolTip(name)
+        # Tooltips also interpret rich text; escape the filename inside an
+        # explicit rich-text wrapper so '<' and '&' remain literal.
+        self.file_label.setToolTip(f"<qt>{html.escape(name)}</qt>" if name else "")
         self.file_label.setVisible(bool(name))
 
     def add_label(self, text=""):

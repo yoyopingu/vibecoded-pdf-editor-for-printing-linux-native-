@@ -270,20 +270,18 @@ _EN: dict[str, str] = {
     "verschachtelten Strukturen kann das vorkommen.":
         "Something was nested too deeply — PDFs with very deeply nested "
         "structures can cause this.",
-    "Der Absturz geschah in der Qt-Anbindung, meist wenn ein Fenster-Element "
-    "benutzt wird, nachdem Qt es geloescht hat. Das ist ein Fehler in dieser "
-    "Anwendung, nicht an Ihrer Datei.":
-        "The crash happened in the Qt bindings, usually when a window element "
-        "is used after Qt has deleted it. That is a bug in this application, "
-        "not a problem with your file.",
-    "Der Absturz geschah beim Darstellen einer Seite. Meist liegt das an "
-    "einer beschaedigten PDF-Datei, die die Darstellungs-Bibliothek nicht "
-    "verarbeiten kann.":
-        "The crash happened while rendering a page. Usually this is a damaged "
-        "PDF the rendering library cannot handle.",
-    "Der Absturz geschah in Ghostscript, waehrend eine Datei konvertiert "
-    "wurde.":
-        "The crash happened inside Ghostscript, while converting a file.",
+    "Der Absturzbericht verweist auf die Qt-Anbindung. "
+    "Die genaue Ursache laesst sich daraus nicht sicher bestimmen.":
+        "The crash report references the Qt bindings. Its exact cause cannot "
+        "be determined from this alone.",
+    "Der Absturzbericht verweist auf die PDF-Darstellung. "
+    "Die genaue Ursache laesst sich daraus nicht sicher bestimmen.":
+        "The crash report references PDF rendering. Its exact cause cannot "
+        "be determined from this alone.",
+    "Der Absturzbericht verweist auf Ghostscript. "
+    "Die genaue Ursache laesst sich daraus nicht sicher bestimmen.":
+        "The crash report references Ghostscript. Its exact cause cannot "
+        "be determined from this alone.",
 
     # ── Sidebar ───────────────────────────────────────────────────────────────
     "Seiten-Viewer": "Page Viewer",

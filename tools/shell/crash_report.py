@@ -24,6 +24,7 @@ answer and keeps the guesses that are offered worth reading.
 """
 
 import logging
+import os
 import re
 
 from PyQt6.QtCore import QObject, Qt, QUrl, pyqtSignal
@@ -49,6 +50,10 @@ _EXTERNAL_TOOLS = (
     (r"\btesseract\b",                 "Tesseract"),
     (r"libreoffice|\bsoffice\b",       "LibreOffice"),
     (r"\bqpdf\b",                      "qpdf"),
+    (r"\bpdftoppm\b",                  "pdftoppm"),
+    (r"\bocrmypdf\b",                  "ocrmypdf"),
+    (r"\blpstat\b",                    "lpstat"),
+    (r"\blp\b",                        "lp"),
 )
 
 # Naming one of those programs is not the same as it being absent: qpdf
@@ -107,8 +112,17 @@ def _guess(exc_type, exc_value, text):
     # Word-bounded for the same reason in miniature — "gs" as a loose
     # substring is inside "settings".
     if name == "FileNotFoundError" or _MISSING.search(msg):
+        filename = getattr(exc_value, "filename", None)
+        candidate = os.path.basename(os.fsdecode(filename)) if filename else msg
+        if filename and candidate.lower().endswith('.exe'):
+            candidate = candidate[:-4]
         for pattern, label in _EXTERNAL_TOOLS:
-            if re.search(pattern, msg, re.I):
+            # A missing customer's file can contain a program's name in a
+            # directory or extension. When the OS supplies the missing path,
+            # require its basename to be the executable itself.
+            match = (re.fullmatch(pattern, candidate, re.I) if filename
+                     else re.search(pattern, candidate, re.I))
+            if match:
                 return tr("{p0} wurde nicht gefunden. Dieses Programm wird "
                           "separat installiert — siehe README, Abschnitt "
                           "Requirements.").format(p0=label)
@@ -153,17 +167,14 @@ def _guess_native(text):
     the names of the libraries on the stack."""
     low = text.lower()
     if "sip" in low or "pyqt" in low:
-        return tr("Der Absturz geschah in der Qt-Anbindung, meist wenn ein "
-                  "Fenster-Element benutzt wird, nachdem Qt es geloescht hat. "
-                  "Das ist ein Fehler in dieser Anwendung, nicht an Ihrer "
-                  "Datei.")
+        return tr("Der Absturzbericht verweist auf die Qt-Anbindung. "
+                  "Die genaue Ursache laesst sich daraus nicht sicher bestimmen.")
     if "pdfium" in low:
-        return tr("Der Absturz geschah beim Darstellen einer Seite. Meist "
-                  "liegt das an einer beschaedigten PDF-Datei, die die "
-                  "Darstellungs-Bibliothek nicht verarbeiten kann.")
+        return tr("Der Absturzbericht verweist auf die PDF-Darstellung. "
+                  "Die genaue Ursache laesst sich daraus nicht sicher bestimmen.")
     if "ghostscript" in low or "libgs" in low:
-        return tr("Der Absturz geschah in Ghostscript, waehrend eine Datei "
-                  "konvertiert wurde.")
+        return tr("Der Absturzbericht verweist auf Ghostscript. "
+                  "Die genaue Ursache laesst sich daraus nicht sicher bestimmen.")
     return None
 
 
