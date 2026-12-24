@@ -217,6 +217,37 @@ def test_a_worker_that_dies_is_a_fallback_not_a_pass():
     return "dead worker -> in-process answer, page 5 still caught"
 
 
+def test_incomplete_or_mismatched_worker_verdicts_do_not_pass():
+    import json
+    from subprocess import CompletedProcess
+
+    class Report:
+        def __init__(self, outputs):
+            self.outputs = outputs
+
+        def __call__(self, _message):
+            pass
+
+        def run_many(self, _cmds, **_kwargs):
+            return [CompletedProcess([], 0, json.dumps(output), "")
+                    for output in self.outputs]
+
+    correct_first = {"checked": [0, 2], "bad": {}}
+    correct_second = {"checked": [1, 3], "bad": {}}
+    cases = [
+        [correct_first],
+        [correct_first, {"checked": [1], "bad": {}}],
+        [correct_first, {"checked": [1, 3], "bad": {"0": "damaged"}}],
+        [correct_first, {"bad": {}}],
+    ]
+    for outputs in cases:
+        assert _verify._verify_in_workers("src", "candidate", [0, 1, 2, 3],
+                                          Report(outputs), "", 2) is None
+    assert _verify._verify_in_workers("src", "candidate", [0, 1, 2, 3],
+                                      Report([correct_first, correct_second]),
+                                      "", 2) == {}
+
+
 def test_stopping_is_not_mistaken_for_a_broken_worker():
     """Stop must travel, not be swallowed by the fallback.
 

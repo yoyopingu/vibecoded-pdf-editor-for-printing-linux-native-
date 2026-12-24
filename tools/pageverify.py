@@ -112,7 +112,7 @@ def main(argv):
     """Worker entry point: one JSON job in, one JSON verdict out.
 
     The job file carries {src, cand, indices, scale}; stdout carries
-    {"bad": {index: reason}}. A file rather than argv because a 145-page
+    {"checked": [indices], "bad": {index: reason}}. A file rather than argv because a 145-page
     selection is a long list, and stdout rather than a file because the verdict
     is small and the parent is already reading the pipe.
 
@@ -125,9 +125,11 @@ def main(argv):
         return 2
     with open(argv[1]) as f:
         job = json.load(f)
+    checked = []
     bad = verify_range(job["src"], job["cand"], job["indices"],
-                       job.get("scale", VERIFY_SCALE))
-    json.dump({"bad": {str(k): v for k, v in bad.items()}}, sys.stdout)
+                       job.get("scale", VERIFY_SCALE), on_page=checked.append)
+    json.dump({"checked": checked, "bad": {str(k): v for k, v in bad.items()}},
+              sys.stdout)
     return 0
 
 

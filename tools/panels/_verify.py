@@ -118,14 +118,22 @@ def _verify_in_workers(src, cand, wanted, report, label, workers):
         env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
         results = report.run_many(cmds, text=True, errors="replace", env=env)
 
+        # A partial batch is not evidence that the missing pages passed.
+        if len(results) != len(lots):
+            raise ValueError("incomplete page verification worker results")
         bad = {}
-        for r in results:
+        for r, lot in zip(results, lots):
             if r.returncode != 0:
                 logging.error("page verification worker failed (exit %d): %s",
                               r.returncode, (r.stderr or "").strip()[:400])
                 return None
             payload = json.loads(r.stdout)
-            bad.update({int(k): v for k, v in payload["bad"].items()})
+            if payload["checked"] != lot:
+                raise ValueError("page verification worker checked an unexpected set")
+            verdicts = {int(k): v for k, v in payload["bad"].items()}
+            if not set(verdicts).issubset(lot):
+                raise ValueError("page verification worker returned an unrelated page")
+            bad.update(verdicts)
         return bad
     except Cancelled:
         # Stop is not a failure to fall back from. Cancelled is an Exception,
