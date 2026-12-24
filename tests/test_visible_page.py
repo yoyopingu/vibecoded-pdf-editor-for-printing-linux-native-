@@ -13,7 +13,8 @@ from tools.panels.page_numbers import PageNumbersPanel
 from tools.panels.preflight import _preflight
 from tools.export import export_document, export_formats
 from tools.printing.spool import _place_on_sheet, _scale_pages, FIT
-from tests.support import FX, _TMP, _open, _app, _open_single_view
+from tests.support import (FX, _TMP, _open, _app, _open_single_view,
+                           _sync_async, _wait_for)
 
 
 def _cropped(name, rotate=0, bar=False):
@@ -102,6 +103,7 @@ def _numbers(src, name):
     out = os.path.join(_TMP, name + ".pdf")
     p.save_pdf = lambda *a, **k: out
     p.open_result = lambda *a, **k: None
+    _sync_async(p)
     p._run_action()
     return out
 
@@ -131,6 +133,7 @@ def test_page_numbers_preserve_destination_if_write_fails():
     out = os.path.join(_TMP, "page_numbers_existing.pdf")
     panel.save_pdf = lambda *_args: out
     panel.open_result = lambda *_args: None
+    _sync_async(panel)
     with open(out, "wb") as file:
         file.write(b"existing output")
 
@@ -147,6 +150,44 @@ def test_page_numbers_preserve_destination_if_write_fails():
             raise AssertionError("write failure was swallowed")
     with open(out, "rb") as file:
         assert file.read() == b"existing output"
+
+
+def test_page_numbering_cancelled_after_write_preserves_destination():
+    from unittest.mock import patch
+    from pypdf import PdfWriter
+    from tools.jobs import Cancelled
+    from tools.panels.page_numbers import _number_pages
+
+    class Progress:
+        cancelled = False
+
+        def check(self):
+            if self.cancelled:
+                raise Cancelled()
+
+        def __call__(self, _message):
+            pass
+
+    progress = Progress()
+    out = os.path.join(_TMP, "page_numbers_cancelled.pdf")
+    with open(out, "wb") as stream:
+        stream.write(b"existing output")
+    original_write = PdfWriter.write
+
+    def cancel_after_write(writer, stream):
+        result = original_write(writer, stream)
+        progress.cancelled = True
+        return result
+
+    with patch.object(PdfWriter, "write", cancel_after_write):
+        try:
+            _number_pages(FX["normal"], out, (0, 1, 10, 20, 0, "", ""), progress)
+        except Cancelled:
+            pass
+        else:
+            raise AssertionError("cancelled numbering was published")
+    with open(out, "rb") as stream:
+        assert stream.read() == b"existing output"
 
 
 def test_page_numbers_preview_updates_the_open_page_without_exporting():
@@ -184,7 +225,8 @@ def test_page_numbers_preview_updates_the_open_page_without_exporting():
         panel.save_pdf = lambda *_: out
         panel.open_result = lambda path, _title: AppState.get().open_pdf(path)
         panel._run_action()
-        assert AppState.get().preview_overlay is None
+        assert _wait_for(lambda: AppState.get().preview_overlay is None), \
+            "the completed job did not open its result"
 
         panel.hide(); _app.processEvents()
         assert not single._number_status.isVisible()

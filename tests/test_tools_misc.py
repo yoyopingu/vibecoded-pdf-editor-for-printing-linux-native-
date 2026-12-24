@@ -593,7 +593,7 @@ def test_the_heavy_tools_hand_their_work_to_a_worker():
     _open(FX["color"])
     handed_off = []
     for cls in (CompressPanel, ColourProfilePanel, PdfxPanel,
-                ImposePanel, CropResizePanel):
+                ImposePanel, CropResizePanel, PageNumbersPanel):
         p = cls()
         if cls is CropResizePanel:
             p.nup.button.setChecked(True)

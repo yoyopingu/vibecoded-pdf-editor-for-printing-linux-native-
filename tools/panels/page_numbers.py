@@ -2,6 +2,8 @@
 Seitenzahlen — stamp page numbers onto the pages.
 """
 import io
+import os
+import tempfile
 from PyQt6.QtWidgets import QVBoxLayout, QLineEdit, QSpinBox, QComboBox, QGroupBox
 from tools.app_state import AppState
 from tools._base import BasePanel
@@ -100,53 +102,67 @@ class PageNumbersPanel(BasePanel):
             field.valueChanged.connect(self._settings_changed)
 
     def _run_action(self):
-        import os
-        import tempfile
         src = self.require_pdf()
         out = self.save_pdf("PDF mit Seitenzahlen speichern als")
-        if not out: raise ValueError(tr("Kein Ausgabepfad."))
-        from pypdf import PdfReader, PdfWriter
-        from reportlab.pdfgen import canvas as rl_canvas
-        reader = PdfReader(src, strict=False); writer = PdfWriter()
-        n=len(reader.pages); skip=self.skip_spin.value()
-        start=self.start_spin.value(); fs=self.font_spin.value()
-        margin=self.margin_spin.value(); pos_idx=self.pos.currentIndex()
-        prefix=self.prefix.text(); suffix=self.suffix.text()
-        # The pages go in through the same seam as the rest of the app: the
-        # number is stamped on the writer's copy, and the document's form
-        # survives the numbering.
-        pages = write_view_pages(writer, [(src, i) for i in range(n)])
-        for i, page in enumerate(pages):
-            label = number_label(i, n, skip, start, prefix, suffix)
-            if label is None: continue
-            # Draw in the space the viewer shows, then map back into the file.
-            # The MediaBox is the uncropped sheet and /Rotate only affects
-            # display, so a number placed from those landed in the hidden
-            # margin, or on the side of a rotated page.
-            box = _visible_box(page)
-            pw, ph = _visible_size(page)
-            packet = io.BytesIO()
-            c = rl_canvas.Canvas(packet, pagesize=(pw, ph))
-            c.setFont("Helvetica", fs)
-            x, y, alignment = number_position(
-                pw, ph, fs, margin, pos_idx)
-            if alignment == "center":
-                c.drawCentredString(x, y, label)
-            elif alignment == "left":
-                c.drawString(x, y, label)
-            else:
-                c.drawRightString(x, y, label)
-            c.save(); packet.seek(0)
-            from pypdf import PdfReader as PR
-            placed = _mat_inv(_display_matrix(box, _inherited_rotate(page)))
-            page.merge_transformed_page(
-                PR(packet).pages[0], placed, expand=False)
-        # A failed write must not truncate an existing destination.
-        with tempfile.TemporaryDirectory(prefix=".copyshop-numbers-",
-                                         dir=os.path.dirname(os.path.abspath(out))) as stage:
-            candidate = os.path.join(stage, "result.pdf")
-            with open(candidate, "wb") as f: writer.write(f)
-            os.replace(candidate, out)
-        self._result_path = out
-        self.open_result(out, tr("Mit Seitenzahlen"))
-        return tr('Seitenzahlen auf {p0} Seiten hinzugefuegt').format(p0=max(0, n - skip))
+        if not out:
+            raise ValueError(tr("Kein Ausgabepfad."))
+        settings = (self.skip_spin.value(), self.start_spin.value(),
+                    self.font_spin.value(), self.margin_spin.value(),
+                    self.pos.currentIndex(), self.prefix.text(), self.suffix.text())
+
+        def done(count):
+            self._result_path = out
+            self.open_result(out, tr("Mit Seitenzahlen"))
+            self.log.log(tr('Seitenzahlen auf {p0} Seiten hinzugefuegt').format(p0=count))
+
+        self.run_async(lambda report: _number_pages(src, out, settings, report),
+                       on_done=done, source_paths=(src,))
+
+
+def _number_pages(src, out, settings, report):
+    """Stamp the captured view in a worker and publish only a complete file."""
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.pdfgen import canvas as rl_canvas
+
+    skip, start, fs, margin, pos_idx, prefix, suffix = settings
+    report.check()
+    reader = PdfReader(src, strict=False)
+    writer = PdfWriter()
+    n = len(reader.pages)
+    # Append preserves the document's form and stamps only the writer's copy.
+    pages = write_view_pages(writer, [(src, i) for i in range(n)])
+    for i, page in enumerate(pages):
+        report.check()
+        label = number_label(i, n, skip, start, prefix, suffix)
+        if label is None:
+            continue
+        # Place the number in displayed CropBox coordinates, then map it
+        # back: a MediaBox or unrotated coordinate puts it outside the view.
+        box = _visible_box(page)
+        pw, ph = _visible_size(page)
+        packet = io.BytesIO()
+        c = rl_canvas.Canvas(packet, pagesize=(pw, ph))
+        c.setFont("Helvetica", fs)
+        x, y, alignment = number_position(pw, ph, fs, margin, pos_idx)
+        if alignment == "center":
+            c.drawCentredString(x, y, label)
+        elif alignment == "left":
+            c.drawString(x, y, label)
+        else:
+            c.drawRightString(x, y, label)
+        c.save()
+        packet.seek(0)
+        placed = _mat_inv(_display_matrix(box, _inherited_rotate(page)))
+        page.merge_transformed_page(PdfReader(packet).pages[0], placed, expand=False)
+        report(tr("Seite {p0} / {p1}").format(p0=i + 1, p1=n))
+
+    report.check()
+    # A failed or cancelled write must not truncate an existing destination.
+    with tempfile.TemporaryDirectory(prefix=".copyshop-numbers-",
+                                     dir=os.path.dirname(os.path.abspath(out))) as stage:
+        candidate = os.path.join(stage, "result.pdf")
+        with open(candidate, "wb") as f:
+            writer.write(f)
+        report.check()
+        os.replace(candidate, out)
+    return max(0, n - skip)
