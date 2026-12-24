@@ -46,6 +46,7 @@ def tr(text: str) -> str:
 
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
+    "Die Exportziele sind unvollständig oder mehrfach angegeben.": "Export destinations are incomplete or duplicated.",
     "Ein Papierformat braucht einen Namen.": "A paper size needs a name.",
     "Papiernamen dürfen nicht mit „Custom.“ beginnen.": "Paper names must not start with ‘Custom.’.",
     "{p0} ist bereits ein mitgeliefertes Format.": "{p0} is already a built-in size.",

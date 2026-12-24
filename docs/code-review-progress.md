@@ -424,6 +424,15 @@ uses a real child and simulates a communication failure. `tests/run.py cancel
 gs_pool hygiene` passed 45 tests. This does not resolve bounded shutdown or
 subprocess descendants outside the direct child's ownership.
 
+The export publication boundary now rejects mismatched lists and repeated
+destination paths before replacing anything; otherwise `zip` could publish a
+partial job, or a duplicate path could overwrite a previously published page.
+Split-PDF writers are also closed on success and failure, as the shared export
+snapshot writer already was. `tests/run.py export hygiene` passed 30 tests,
+including new checks that invalid publication preserves existing outputs and
+staged files. This is a boundary check, not an audit of every converter or of
+the cancellation/publication race documented below.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

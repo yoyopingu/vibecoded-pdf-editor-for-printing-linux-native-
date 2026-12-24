@@ -326,6 +326,11 @@ def _epub(src, target, stage, report):
 
 
 def _publish(staged, destinations, report):
+    # zip() silently truncates mismatched lists, and repeated destinations
+    # would overwrite an earlier page while the export reported success.
+    keys = [os.path.normcase(os.path.abspath(path)) for path in destinations]
+    if len(staged) != len(destinations) or len(set(keys)) != len(keys):
+        raise ValueError(tr('Die Exportziele sind unvollständig oder mehrfach angegeben.'))
     # Backups live outside the conversion staging directory: if rollback
     # itself fails, TemporaryDirectory must not delete the only old copy.
     backups = {}
@@ -390,14 +395,17 @@ def export_pdf_parts(parts, destinations, protected_sources, report):
         for index, part in enumerate(parts):
             report.check()
             writer = PdfWriter()
-            write_view_pages(writer, [(path, page) for path, page, _ in part],
-                             [rotation for _, _, rotation in part], check=report.check,
-                             require_all=False)
-            if len(writer.pages) != len(part):
-                raise ValueError(tr('Eine oder mehrere Seiten konnten nicht gelesen werden.'))
-            path = os.path.join(stage, f'{index:05d}.pdf')
-            with open(path, 'wb') as stream:
-                writer.write(stream)
+            try:
+                write_view_pages(writer, [(path, page) for path, page, _ in part],
+                                 [rotation for _, _, rotation in part], check=report.check,
+                                 require_all=False)
+                if len(writer.pages) != len(part):
+                    raise ValueError(tr('Eine oder mehrere Seiten konnten nicht gelesen werden.'))
+                path = os.path.join(stage, f'{index:05d}.pdf')
+                with open(path, 'wb') as stream:
+                    writer.write(stream)
+            finally:
+                writer.close()
             staged.append(path)
         report.check()
         _publish(staged, destinations, report)

@@ -417,6 +417,26 @@ def test_multi_file_publish_failure_rolls_back_already_replaced_pages():
         assert [Path(p).read_bytes() for p in targets] == [b'original-0', b'original-1']
 
 
+def test_publisher_rejects_mismatched_or_duplicate_destinations_before_writing():
+    from tools.export import _publish
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        staged = [os.path.join(folder, 'staged1'), os.path.join(folder, 'staged2')]
+        target = os.path.join(folder, 'output')
+        for path in staged:
+            Path(path).write_bytes(b'new')
+        Path(target).write_bytes(b'original')
+        for destinations in ([target], [target, os.path.join(folder, '.', 'output')]):
+            try:
+                _publish(staged, destinations, null_progress())
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('invalid publication was accepted')
+            assert Path(target).read_bytes() == b'original'
+            assert all(Path(path).read_bytes() == b'new' for path in staged)
+
+
 def test_failed_export_rollback_preserves_backups_and_restores_other_pages():
     fmt = next(f for f in export_formats() if f.key == 'png')
     with tempfile.TemporaryDirectory(dir=_TMP) as folder:
