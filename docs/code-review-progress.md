@@ -12,7 +12,7 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
-The recorded review commits run from `6e5f170` through `7ac7518`. Older commits
+The recorded review commits run from `6e5f170` through `1fa42d9`. Older commits
 may contain further reviews, but their scope has not been reconstructed here.
 
 | Area | Examined and fixed | Important limits |
@@ -403,6 +403,11 @@ cancelled. A regression checks the lock in cleanup for cancellation, shutdown
 and rejected submissions; `tests/run.py render temp_ownership viewer_zoom
 hygiene` passed 75 tests. The queue's bounded shutdown wait remains a separate
 unresolved lifetime issue.
+
+After the shared ownership and queue changes, the isolated-module suite passed
+648 tests across every module except the known-hanging full `test_app` module.
+This does not replace physical-printer testing or close the intermittent native
+crash and other lifetime investigations documented above and below.
 
 ## Follow-up findings from the page-manager pass
 
