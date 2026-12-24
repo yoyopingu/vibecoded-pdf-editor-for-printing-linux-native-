@@ -11,6 +11,7 @@ import os
 import tempfile
 import traceback
 import uuid
+from PyQt6 import sip
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFileDialog, QListWidget, QListWidgetItem, QFrame, QGroupBox,
@@ -787,7 +788,7 @@ class BasePanel(QWidget):
             nonlocal restored
             # done/error and finished are separate queued signals. A done
             # callback may start a new job before the old finished arrives.
-            if restored or self._async_token is not token:
+            if restored or sip.isdeleted(self) or self._async_token is not token:
                 return
             restored = True
             self._async_running = False
@@ -806,17 +807,17 @@ class BasePanel(QWidget):
                 self.log.log(tr("Abgebrochen — es wurde nichts geschrieben."))
 
         def _progress(msg):
-            if self._async_token is token and not restored:
+            if not sip.isdeleted(self) and self._async_token is token and not restored:
                 (on_progress or self.log.log)(msg)
 
         def _done(result):
-            if self._async_token is not token or restored:
+            if sip.isdeleted(self) or self._async_token is not token or restored:
                 return
             _restore()
             on_done(result)
 
         def _error(exc):
-            if self._async_token is not token or restored:
+            if sip.isdeleted(self) or self._async_token is not token or restored:
                 return
             _restore()
             if on_error:

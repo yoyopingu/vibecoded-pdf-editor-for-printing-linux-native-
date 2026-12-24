@@ -289,3 +289,42 @@ def test_failed_job_submission_restores_panel_controls():
         assert not panel.stop_btn.isVisibleTo(panel)
     finally:
         panel.deleteLater(); _app.processEvents()
+
+
+def test_queued_job_callbacks_ignore_a_deleted_panel():
+    import threading
+    from PyQt6 import sip
+    from tools._base import BasePanel
+
+    class Panel(BasePanel):
+        def build_ui(self, layout):
+            pass
+
+    panel = Panel()
+    started, release = threading.Event(), threading.Event()
+    callbacks = []
+
+    def work(report):
+        started.set()
+        release.wait(5)
+        report("late progress")
+        return "late result"
+
+    try:
+        panel.run_async(work, on_done=lambda result: callbacks.append(result),
+                        on_progress=lambda message: callbacks.append(message))
+        job = panel._async_job
+        assert started.wait(2)
+        sip.delete(panel)
+        release.set()
+        for _ in range(500):
+            _spin(2)
+            if job.is_finished:
+                break
+        assert job.is_finished
+        _spin(20)
+        assert callbacks == [], "a deleted panel received a job callback"
+    finally:
+        release.set()
+        if not sip.isdeleted(panel):
+            sip.delete(panel)
