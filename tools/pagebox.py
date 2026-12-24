@@ -211,6 +211,50 @@ def add_turned_page(writer, page, rotation):
     return added
 
 
+def _page_form_names(page):
+    """Find names in field trees cloned through this page's widgets.
+
+    Cloning a widget also clones its parent and siblings, even when those
+    siblings are on unselected pages. Parent names are catalog entries too.
+    """
+    for reference in page.get('/Annots', ()):
+        node = reference.get_object()
+        if node.get('/Subtype') != '/Widget':
+            continue
+        widget_id = id(node)
+        visited = set()
+        while True:
+            node = node.get_object()
+            identity = id(node)
+            if identity in visited:
+                from tools.i18n import tr
+                raise ValueError(tr('Die Formularstruktur konnte nicht sicher gelesen werden.'))
+            visited.add(identity)
+            parent = node.get('/Parent')
+            if parent is None:
+                break
+            node = parent
+
+        # Walk the whole reachable tree: cloning /Kids can bring fields from
+        # other pages along with the selected widget.
+        stack = [(node, ())]
+        visited = set()
+        while stack:
+            field, parts = stack.pop()
+            field = field.get_object()
+            identity = id(field)
+            if identity in visited:
+                continue
+            visited.add(identity)
+            if '/T' in field:
+                parts = parts + (str(field['/T']),)
+                yield '.'.join(parts)
+            stack.extend((child, parts) for child in field.get('/Kids', ()))
+        if widget_id not in visited:
+            from tools.i18n import tr
+            raise ValueError(tr('Die Formularstruktur konnte nicht sicher gelesen werden.'))
+
+
 def write_view_pages(writer, sources, rotations=None, check=None, *, require_all=True):
     """Write the pages a page manager shows into `writer`.
 
@@ -252,6 +296,9 @@ def write_view_pages(writer, sources, rotations=None, check=None, *, require_all
             runs.append((original, [item]))
 
     def reader_for(path):
+        # A symlink or relative spelling of the same source must reuse the
+        # same translation table, including its shared form fields.
+        path = os.path.realpath(path)
         reader = readers.get(path)
         if reader is None:
             reader = readers[path] = PdfReader(path, strict=False)
@@ -260,6 +307,30 @@ def write_view_pages(writer, sources, rotations=None, check=None, *, require_all
         return reader
 
     try:
+        # Separate source documents can use the same field name for different
+        # values. pypdf retains both widgets but exposes only one field in the
+        # merged catalog. Check trees reached by selected widgets before
+        # modifying the writer; unrelated field trees must not block a subset.
+        owners = {}
+        for path, items in runs:
+            if check is not None:
+                check()
+            reader = reader_for(path)
+            owner = os.path.realpath(path)
+            for index in {item[0] for item in items}:
+                if not 0 <= index < len(reader.pages):
+                    if require_all:
+                        from tools.i18n import tr
+                        raise ValueError(tr('Eine oder mehrere Seiten konnten nicht gelesen werden.'))
+                    continue
+                for name in _page_form_names(reader.pages[index]):
+                    previous = owners.setdefault(name, owner)
+                    if previous != owner:
+                        from tools.i18n import tr
+                        raise ValueError(tr(
+                            'Formularfeld „{p0}“ kommt in mehreren Dateien vor. '
+                            'Bitte vor dem Zusammenführen umbenennen oder reduzieren.'
+                        ).format(p0=name))
         for path, items in runs:
             if check is not None:
                 check()

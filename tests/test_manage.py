@@ -1371,6 +1371,54 @@ def _field_value(path, name="kunde"):
     return fields[name].get("/V")
 
 
+def test_view_rejects_duplicate_selected_fields_but_allows_unselected_ones():
+    from contextlib import closing
+    from tools.pagebox import write_view_pages
+    from pypdf import PdfWriter
+
+    paths = [os.path.join(_TMP, 'field_collision_%s.pdf' % i) for i in range(2)]
+    for i, path in enumerate(paths):
+        document = canvas.Canvas(path, pagesize=A4)
+        document.acroForm.textfield(name='kunde', value=str(i), x=60, y=700)
+        document.showPage()
+        document.drawString(60, 700, 'no field')
+        document.showPage()
+        document.save()
+
+    with closing(PdfWriter()) as writer:
+        try:
+            write_view_pages(writer, [(paths[0], 0), (paths[1], 0)])
+        except ValueError as exc:
+            assert 'kunde' in str(exc)
+        else:
+            raise AssertionError('duplicate fields were accepted')
+        assert len(writer.pages) == 0
+
+    output = os.path.join(_TMP, 'selected_field.pdf')
+    with closing(PdfWriter()) as writer:
+        # A repeated page from the same document is intentional. The other
+        # document's equally named field is on a page that was not selected.
+        write_view_pages(writer, [(paths[0], 0), (paths[1], 1), (paths[0], 0)])
+        writer.write(output)
+    assert _field_value(output) == '0'
+    assert len(PdfReader(output).pages) == 3
+
+
+def test_view_form_names_follow_widget_parents():
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
+    from tools.pagebox import _page_form_names
+
+    parent = DictionaryObject({NameObject('/T'): TextStringObject('customer')})
+    child = DictionaryObject({NameObject('/T'): TextStringObject('name'),
+                              NameObject('/Parent'): parent})
+    widget = DictionaryObject({NameObject('/Subtype'): NameObject('/Widget'),
+                               NameObject('/Parent'): child})
+    parent[NameObject('/Kids')] = ArrayObject([child])
+    child[NameObject('/Kids')] = ArrayObject([widget])
+    page = DictionaryObject({NameObject('/Annots'): ArrayObject([widget])})
+    assert list(_page_form_names(page)) == ['customer', 'customer.name']
+
+
 def test_the_form_survives_the_page_manager():
     """A document with a form keeps its fields when the page manager has
     edited it.

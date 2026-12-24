@@ -533,15 +533,19 @@ known-hanging full `test_app` module. This does not resolve the page-manager
 form-name collision below, the native-crash investigation, or the need for
 physical-printer testing.
 
+The shared page-view writer now checks field trees reached by selected page
+widgets before adding pages. It rejects cross-document duplicate field names
+with an actionable message, instead of writing a catalog with ambiguous
+values. It follows hierarchical parents and siblings, because pypdf can clone
+an entire field tree from one widget, and reuses a reader for path aliases.
+Unrelated field trees on unselected pages do not block a selection. This is a
+guard, not automatic field renaming: the operator must rename or flatten
+conflicting fields. Tests for page management, export, text edits, pagebox
+rules and hygiene passed (82). Unusual malformed forms and form scripts still
+need broader interoperability testing.
+
 ## Follow-up findings from the page-manager pass
 
-- `write_view_pages` can still combine pages from different PDFs that have
-  identically named form fields. A two-document reproduction retained both
-  annotations but `get_fields()` exposed only one value, making the fields
-  ambiguous. The new whole-file merge guard does not cover this path. A fix
-  needs to identify fields on the pages actually selected, preserve intentional
-  same-document shared fields and handle hierarchical field names; rejecting
-  every duplicate in the full source catalogs would also block unrelated pages.
 - The shared page clipboard stores source paths and page indexes, not a stable
   snapshot. Saving or replacing a source before paste can change which pages
   are pasted or make those indexes invalid. Design a snapshot with an owned
