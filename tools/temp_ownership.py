@@ -5,6 +5,8 @@ import re
 import stat
 import tempfile
 
+from tools.i18n import tr
+
 
 def private_temp_dir(kind):
     """Use separate stores for different users sharing the system temp area."""
@@ -21,10 +23,12 @@ def check_private_dir(path, *, create=False):
             pass
     info = os.lstat(path)
     if not stat.S_ISDIR(info.st_mode):
-        raise OSError(f"Unsafe temporary-document directory: {path}")
+        raise OSError(tr("Unsicheres Verzeichnis für temporäre Dokumente: {p0}")
+                      .format(p0=path))
     if os.name == "posix" and (info.st_uid != os.geteuid() or
                                info.st_mode & 0o077):
-        raise OSError(f"Unsafe temporary-document directory permissions: {path}")
+        raise OSError(tr("Unsichere Zugriffsrechte für temporäre Dokumente: {p0}")
+                      .format(p0=path))
 
 
 def owned_prefix(kind):

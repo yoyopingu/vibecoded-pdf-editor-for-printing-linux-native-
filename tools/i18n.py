@@ -1227,6 +1227,10 @@ _EN: dict[str, str] = {
     "N-Up läuft …": "N-Up running …",
     "Pruefung abgeschlossen.": "Check complete.",
     "Ghostscript-Fehler": "Ghostscript error",
+    "Unsicheres Verzeichnis für temporäre Dokumente: {p0}":
+        "Unsafe temporary-document directory: {p0}",
+    "Unsichere Zugriffsrechte für temporäre Dokumente: {p0}":
+        "Unsafe temporary-document directory permissions: {p0}",
     "Für jeden Ghostscript-Seitenbereich muss eine Seitenzahl vorliegen.":
         "A page count is required for every Ghostscript chunk.",
     "Ghostscript-Seitenbereich {p0} enthält {p1} Seiten; erwartet wurden {p2}.":
