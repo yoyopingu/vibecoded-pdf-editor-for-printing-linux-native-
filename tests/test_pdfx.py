@@ -520,6 +520,70 @@ def test_preflight_reports_failed_image_scan_and_partial_page_coverage():
     assert not issues
 
 
+def test_pdfx_font_check_covers_pages_after_preflight_limit():
+    from tools.panels._prepress import unembedded_fonts
+
+    path = os.path.join(_TMP, "pdfx_late_unembedded_font.pdf")
+    pdf = pikepdf.new()
+    for _ in range(201):
+        page = pdf.add_blank_page()
+        page.TrimBox = page.MediaBox
+    pdf.pages[-1].Resources = Dictionary(Font=Dictionary(
+        F1=Dictionary(Type=Name("/Font"), Subtype=Name("/Type1"),
+                      BaseFont=Name("/Helvetica"))))
+    profile = pdf.make_stream(b"fixture profile")
+    profile.N = 4
+    pdf.Root.OutputIntents = Array([Dictionary(DestOutputProfile=profile)])
+    pdf.docinfo["/GTS_PDFXVersion"] = String("PDF/X-4")
+    pdf.save(path)
+    pdf.close()
+
+    assert unembedded_fonts(path) == []
+    assert unembedded_fonts(path, max_pages=None) == ["Helvetica"]
+    try:
+        _check_conformance(path, "x4")
+    except RuntimeError as exc:
+        assert "Helvetica" in str(exc)
+    else:
+        raise AssertionError("the PDF/X check missed a font after page 200")
+
+
+def test_preflight_reports_unreadable_font_resources():
+    from tools.i18n import tr
+    from tools.panels.preflight import _press_readiness
+
+    path = os.path.join(_TMP, "preflight_invalid_font.pdf")
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page()
+    page.Resources = Dictionary(Font=Dictionary(F1=42))
+    pdf.save(path)
+    pdf.close()
+    issues, oks = _press_readiness(path, {"fonts": True}, 300, null_progress(), 1)
+    assert tr("Schriften auf Seite {p0} konnten nicht geprüft werden.").format(p0=1) in issues
+    assert tr("Alle Schriften eingebettet") not in oks
+
+
+def test_unembedded_fonts_are_found_inside_nested_form_resources():
+    from tools.panels._prepress import unembedded_fonts
+
+    path = os.path.join(_TMP, "preflight_nested_font.pdf")
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page()
+    form = pdf.make_stream(b"")
+    form.Type = Name("/XObject")
+    form.Subtype = Name("/Form")
+    form.BBox = Array([0, 0, 10, 10])
+    form.Resources = Dictionary(
+        Font=Dictionary(F1=Dictionary(Type=Name("/Font"),
+                                       Subtype=Name("/Type1"),
+                                       BaseFont=Name("/Courier"))),
+        XObject=Dictionary(Self=form))
+    page.Resources = Dictionary(XObject=Dictionary(Fm=form))
+    pdf.save(path)
+    pdf.close()
+    assert unembedded_fonts(path) == ["Courier"]
+
+
 def _vector_fixture():
     """A page of pure vector artwork — no images, no transparency."""
     path = os.path.join(_TMP, "pdfx_src_vector.pdf")

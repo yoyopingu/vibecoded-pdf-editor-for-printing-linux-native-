@@ -313,7 +313,9 @@ def _check_conformance(path, standard=DEFAULT_STANDARD, exact_version=True):
             if key in names:
                 raise RuntimeError(tr("Die Ausgabe enthaelt {p0}.").format(p0=why))
 
-    not_embedded = unembedded_fonts(path)
+    # A conformance verdict covers the whole output, unlike the bounded
+    # advisory preflight report.
+    not_embedded = unembedded_fonts(path, max_pages=None)
     if not_embedded:
         raise RuntimeError(tr("Schriften nicht eingebettet: {p0}").format(
             p0=", ".join(not_embedded[:6])))

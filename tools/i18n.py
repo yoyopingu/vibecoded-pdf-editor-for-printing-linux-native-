@@ -55,6 +55,8 @@ _EN: dict[str, str] = {
         "Multiple selections in form field “{p0}” are not supported.",
     "Die Auswahlliste „{p0}“ wird nicht unterstützt.":
         "The choice list “{p0}” is not supported.",
+    "Schriften auf Seite {p0} konnten nicht geprüft werden.":
+        "Fonts on page {p0} could not be checked.",
     "Das Dokument wurde geändert. Bitte Formularfelder erneut laden.":
         "The document has changed. Please reload the form fields.",
     "Eine Quelldatei wurde während der Vorbereitung geändert.":

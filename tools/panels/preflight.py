@@ -137,12 +137,16 @@ def _press_readiness(src, checks, min_dpi, report, page_count):
 
     if checks.get("fonts"):
         report(tr("Schriften …"))
-        missing = _prepress.unembedded_fonts(src)
-        if missing:
-            issues.append(tr('Schriften nicht eingebettet: {p0}').format(
-                p0=", ".join(missing[:6])))
+        try:
+            missing = _prepress.unembedded_fonts(src)
+        except RuntimeError as exc:
+            issues.append(str(exc))
         else:
-            oks.append(tr("Alle Schriften eingebettet"))
+            if missing:
+                issues.append(tr('Schriften nicht eingebettet: {p0}').format(
+                    p0=", ".join(missing[:6])))
+            else:
+                oks.append(tr("Alle Schriften eingebettet"))
 
     if checks.get("dpi"):
         report(tr("Bildauflösung …"))

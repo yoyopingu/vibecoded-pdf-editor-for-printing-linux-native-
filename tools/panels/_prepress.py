@@ -95,7 +95,7 @@ def page_bleed(path):
     return measured, bleeds, untrimmed
 
 
-def unembedded_fonts(path, *, page_index=None):
+def unembedded_fonts(path, *, page_index=None, max_pages=MAX_PAGES):
     """Names of fonts the file only references.
 
     A base-14 font like Helvetica carries no /FontDescriptor at all, which is
@@ -108,28 +108,62 @@ def unembedded_fonts(path, *, page_index=None):
     def check(font):
         descriptor = font.get("/FontDescriptor")
         if descriptor is None:
-            for child in font.get("/DescendantFonts") or []:
-                check(child)
+            children = font.get("/DescendantFonts") or []
+            if children:
+                for child in children:
+                    check(child)
                 return
             missing.add(str(font.get("/BaseFont", "?")).lstrip("/"))
             return
         if not any(k in descriptor for k in ("/FontFile", "/FontFile2", "/FontFile3")):
             missing.add(str(font.get("/BaseFont", "?")).lstrip("/"))
 
+    def check_resources(resources, seen, depth=0):
+        if resources is None:
+            return
+        if depth > 64:
+            raise ValueError("resource nesting exceeds 64 levels")
+        identity = getattr(resources, "objgen", (0, 0))
+        if identity != (0, 0):
+            if identity in seen:
+                return
+            seen.add(identity)
+        for font in (resources.get("/Font") or {}).values():
+            check(font)
+
+        def nested(obj):
+            object_id = getattr(obj, "objgen", (0, 0))
+            if object_id != (0, 0):
+                if object_id in seen:
+                    return
+                seen.add(object_id)
+            check_resources(obj.get("/Resources"), seen, depth + 1)
+
+        # Text can live inside form XObjects or tiling patterns, not only in
+        # the page's immediate font dictionary. Shared and cyclic resources
+        # must be visited once without recursively looping forever.
+        for obj in (resources.get("/XObject") or {}).values():
+            if str(obj.get("/Subtype", "")) == "/Form":
+                nested(obj)
+        for pattern in (resources.get("/Pattern") or {}).values():
+            nested(pattern)
+
     with pikepdf.open(path) as pdf:
         if page_index is None:
-            indices = range(min(len(pdf.pages), MAX_PAGES))
+            count = len(pdf.pages) if max_pages is None else min(len(pdf.pages), max_pages)
+            indices = range(count)
         else:
             indices = (page_index,)
         for i in indices:
             page = pdf.pages[i]
-            fonts = (page.obj.get("/Resources") or {}).get("/Font")
-            for font in (fonts or {}).values():
-                try:
-                    check(font)
-                except Exception:
-                    logging.debug("could not read a font on page %d of %s",
-                                  i + 1, path, exc_info=True)
+            try:
+                check_resources(page.obj.get("/Resources"), set())
+            except Exception as exc:
+                logging.debug("could not read fonts on page %d of %s",
+                              i + 1, path, exc_info=True)
+                raise RuntimeError(tr(
+                    "Schriften auf Seite {p0} konnten nicht geprüft werden.")
+                    .format(p0=i + 1)) from exc
     return sorted(missing)
 
 
