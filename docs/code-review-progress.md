@@ -99,6 +99,24 @@ tests, and 13 targeted checks passed after consolidating the cross logic.
 The helper is marked reviewed; its upstream geometry, downstream production
 and physical cutting workflow have not been comprehensively verified.
 
+### Shared application-state pass — 2026-12-24
+
+Read `tools/app_state.py` and traced document changes, page notifications,
+overlay ownership, appearance settings, palette updates and result opening to
+their consumers. The result status previously claimed a file was opened even
+when `PdfTab` failed and the viewer reported an error. Success is now emitted
+by the viewer only after the result tab opens. Focused tests cover that failure
+and success, overlay ownership and repeated page selection. `merge_preview`,
+`visible_page`, `tools_misc` and `hygiene` passed 81 tests; the new app-state,
+result-opening and hygiene checks passed 8. The state module is marked reviewed;
+its consumers and all cross-thread state transitions have not been audited.
+
+After the temporary-store, verification and crop-mark changes, the full
+isolated-module suite excluding the known-hanging full `test_app` module passed
+683 tests. This was before the subsequent application-state change, which was
+checked with the targeted tests above. It does not resolve the native crash or
+replace physical-printer validation.
+
 The recorded review work begins with `6e5f170` and continues through the
 entries below. Older commits may contain further reviews, but their scope has
 not been reconstructed here.

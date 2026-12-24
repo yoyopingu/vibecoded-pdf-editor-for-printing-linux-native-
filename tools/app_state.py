@@ -12,7 +12,6 @@ Verwendung:
     state.open_result(path, title) # Ergebnis in neuem Tab öffnen
 """
 from PyQt6.QtCore import QObject, QSettings, pyqtSignal
-from tools.i18n import tr
 
 # The live palette a tool panel asks for by name, through theme_color(). Filled
 # from tools/theme.py — the single source — and updated in place by
@@ -106,7 +105,6 @@ class AppState(QObject):
             import os
             title = os.path.basename(path)
         self.result_ready.emit(path, title)
-        self.status_message.emit(tr('Ergebnis geöffnet: {p0}').format(p0=title))
 
     def has_pdf(self) -> bool:
         import os

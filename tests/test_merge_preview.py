@@ -9,6 +9,29 @@ import tools.app as MAIN
 from tests.support import FX, _TMP, _app, _pdfium_page_text, _settle, _spin, _wait_for, _dispose
 
 
+def test_result_status_is_emitted_only_when_the_result_opens():
+    from unittest.mock import patch
+    from tools.app_state import AppState
+    from tools.viewer.panel import PageViewerPanel
+
+    viewer = PageViewerPanel()
+    state = AppState.get()
+    messages = []
+    state.status_message.connect(messages.append)
+    try:
+        with patch('tools.viewer.panel.PdfTab', side_effect=ValueError('bad PDF')), \
+             patch('tools.viewer.panel.QMessageBox.critical') as error:
+            state.open_result('missing.pdf', 'Failed result')
+        error.assert_called_once()
+        assert not messages, 'failed result was reported as opened'
+        state.open_result(FX['single'], 'Opened result')
+        assert any('Opened result' in message for message in messages)
+        assert viewer.tabs.count() == 1
+    finally:
+        state.status_message.disconnect(messages.append)
+        _dispose(viewer)
+
+
 def test_deferred_page_focus_survives_viewer_destruction():
     from unittest.mock import patch
     from PyQt6 import sip

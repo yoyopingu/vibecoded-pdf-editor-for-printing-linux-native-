@@ -210,7 +210,7 @@ class PageViewerPanel(QWidget):
         self.active_tool_preview = None  # MainWindow's visible output-sheet pane
         self._pre_manage_idx    = None   # gespeicherter Stack-Index vor Manage-Modus
         self._setup_ui()
-        AppState.get().result_ready.connect(self._open_result_tab)
+        AppState.get().result_ready.connect(self._open_tool_result)
         # Qt removes the filter when its parent destroys it. Calling back
         # into the viewer from its destroyed signal can hit a dead wrapper.
         self._key_filter = _ViewerKeyFilter(self)
@@ -693,6 +693,12 @@ class PageViewerPanel(QWidget):
             QSettings("Folio", "Folio").setValue("general/last_file", path)
         except Exception:
             logging.debug("could not record the last opened file", exc_info=True)
+
+    def _open_tool_result(self, path, title):
+        # A request is not an opened result until PdfTab has accepted it.
+        if self._open_result_tab(path, title) is not None:
+            AppState.get().status_message.emit(
+                tr('Ergebnis geöffnet: {p0}').format(p0=title))
 
     def _open_result_tab(self, path, title, *, index=None):
         # Reached from AppState.result_ready, i.e. from a tool that just wrote a

@@ -39,7 +39,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/__init__.py`
 - [ ] `tools/_base.py`
 - [ ] `tools/app.py`
-- [ ] `tools/app_state.py`
+- [x] `tools/app_state.py` — 2026-12-24; see shared application-state pass in progress record.
 - [ ] `tools/colorspace.py`
 - [ ] `tools/export.py`
 - [ ] `tools/ghostscript.py`
