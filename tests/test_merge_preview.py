@@ -365,6 +365,39 @@ def test_tab_bar_split_and_later_file_manager_delivery_follow_focus():
     _dispose(vp)
 
 
+def test_file_card_drop_keeps_source_if_any_file_disappears_or_open_fails():
+    import shutil
+    from tools.viewer.panel import PageViewerPanel
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        present = os.path.join(folder, 'present.pdf')
+        missing = os.path.join(folder, 'missing.pdf')
+        shutil.copyfile(FX['normal'], present)
+        shutil.copyfile(FX['single'], missing)
+        viewer = PageViewerPanel()
+        viewer.resize(900, 600)
+        viewer.show()
+        try:
+            source = viewer.show_merge_tab([present, missing])
+            source._grid._selected = {0, 1}
+            source._grid._update_selection()
+            os.unlink(missing)
+            assert not viewer._drop_card_on_tab_bar(source._grid._cards[0])
+            assert source._grid.get_paths() == [present, missing]
+            assert viewer.tabs.count() == 1 and not source._history
+
+            real_open = viewer.show_merge_tab
+            viewer.show_merge_tab = lambda *args, **kwargs: None
+            try:
+                assert not viewer._drop_card_on_tab_bar(source._grid._cards[0])
+                assert source._grid.get_paths() == [present, missing]
+                assert not source._history
+            finally:
+                viewer.show_merge_tab = real_open
+        finally:
+            _dispose(viewer)
+
+
 def test_page_manager_tab_bar_drop_opens_selected_pages_as_pdf():
     """The new tab gets the selected live pages in view order, and the source
     loses them only after the destination was opened successfully."""

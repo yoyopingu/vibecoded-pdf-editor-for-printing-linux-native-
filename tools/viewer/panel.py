@@ -517,7 +517,18 @@ class PageViewerPanel(QWidget):
                      if 0 <= i < len(grid._paths)]
             if not paths:
                 return False
-            self.show_merge_tab(paths, dedupe=False, index=index)
+            # A source can disappear after its card was created. A normal open
+            # filters missing files, but moving a selection must be all-or-none:
+            # otherwise the missing cards are removed without reaching the new tab.
+            try:
+                destination = self.show_merge_tab(paths, dedupe=False, index=index,
+                                                  require_all=True)
+            except Exception as exc:
+                logging.exception("file-card drop could not open a destination")
+                AppState.get().status_message.emit(tr('Fehler: {p0}').format(p0=exc))
+                return False
+            if destination is None:
+                return False
             owner._save_history()
             grid._selected = set(positions)
             grid.remove_selected()
@@ -786,12 +797,20 @@ class PageViewerPanel(QWidget):
         # exiting manage mode when clicked while already inside it.
         self._toggle_manage()
 
-    def show_merge_tab(self, file_paths, *, dedupe=True, index=None):
+    def show_merge_tab(self, file_paths, *, dedupe=True, index=None, require_all=False):
         """Preview for several picked files, shown as a tab in the same style as
         the page manager: sort them, then either merge them into one document or
         open them as separate tabs."""
         import tempfile
-        file_paths = [p for p in file_paths if os.path.isfile(p)]
+        file_paths = list(file_paths)
+        if require_all:
+            missing = next((p for p in file_paths if not os.path.isfile(p)), None)
+            if missing is not None:
+                AppState.get().status_message.emit(
+                    tr('Die Datei existiert nicht mehr:\n{p0}').format(p0=missing))
+                return None
+        else:
+            file_paths = [p for p in file_paths if os.path.isfile(p)]
         if not file_paths:
             return
         logging.debug(f"show_merge_tab: {len(file_paths)} Dateien: {file_paths}")
