@@ -134,6 +134,7 @@ def main(selection, timings=False):
             print(f"  TESTS {stem}: {time.perf_counter() - import_start:.3f}s including import")
     print(f"\n{passed} passed, {failed} failed")
     shutil.rmtree(support._TMP, ignore_errors=True)
+    support._suite_temp.cleanup()
     sys.stdout.flush()
     # Skip Qt / daemon-thread teardown, which segfaults harmlessly on the way
     # out and would turn a green run into a non-zero exit.

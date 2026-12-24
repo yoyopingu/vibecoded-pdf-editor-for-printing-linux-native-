@@ -1266,6 +1266,18 @@ def test_closing_a_tab_takes_its_flattened_copy_with_it():
 
 
 def test_quitting_and_restarting_leave_no_flattened_copies_behind():
+    import tempfile
+    from unittest.mock import patch
+    import tools._base as B
+
+    # The orphan sweep must only see fixtures, never a real running or crashed
+    # application's snapshots in the user's shared temporary directory.
+    with tempfile.TemporaryDirectory(dir=_TMP) as directory, \
+            patch.object(B, 'snapshot_dir', return_value=directory):
+        return _check_snapshot_shutdown_and_orphans()
+
+
+def _check_snapshot_shutdown_and_orphans():
     """Two halves of the same leak: what this run made goes on the way out,
     and what a run that crashed left behind goes at the next start. A snapshot
     is only ever a cache, so removing one costs a rewrite at worst."""

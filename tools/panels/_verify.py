@@ -19,7 +19,7 @@ import time
 
 from tools.ghostscript import MAX_WORKERS, unlink
 from tools.jobs import Cancelled
-from tools.pageverify import VERIFY_SCALE as _VERIFY_SCALE, verify_range
+from tools.pageverify import VERIFY_SCALE as _VERIFY_SCALE, _render_luma, verify_range
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from tools.i18n       import tr
 from tools.render.document_cache import open_document as _open_pdf
@@ -55,7 +55,7 @@ def _page_luma(path, index, scale=_VERIFY_SCALE):
         with _pdfium_lock:
             doc = _open_pdf(path)
             try:
-                return doc[index].render(scale=scale).to_pil().convert("L")
+                return _render_luma(doc, index, scale)
             finally:
                 doc.close()
     finally:
@@ -100,10 +100,10 @@ def _verify_in_workers(src, cand, wanted, report, label, workers):
         cmds = []
         for lot in lots:
             fd, job = tempfile.mkstemp(suffix=".json")
+            jobs.append(job)
             with os.fdopen(fd, "w") as f:
                 json.dump({"src": src, "cand": cand, "indices": lot,
                            "scale": _VERIFY_SCALE}, f)
-            jobs.append(job)
             cmds.append([sys.executable, "-m", "tools.pageverify", job])
 
         if report:

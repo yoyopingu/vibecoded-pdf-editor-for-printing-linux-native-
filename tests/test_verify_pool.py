@@ -414,3 +414,21 @@ def test_verify_range_closes_bitmap_and_page_on_success_and_failure():
             bad = verify_range('source', 'candidate', [0])
         assert bool(bad) == fail
         assert events == ['bitmap', 'page', 'bitmap', 'page', 'document', 'document']
+
+
+def test_failed_worker_job_write_removes_partial_json():
+    import tempfile
+    from unittest.mock import patch
+    from tools.panels import _verify
+
+    with tempfile.TemporaryDirectory() as root:
+        original_mkstemp = tempfile.mkstemp
+
+        def make_job(*args, **kwargs):
+            return original_mkstemp(*args, dir=root, **kwargs)
+
+        with patch.object(_verify.tempfile, 'mkstemp', side_effect=make_job), \
+             patch.object(_verify.json, 'dump', side_effect=OSError('disk full')):
+            assert _verify._verify_in_workers('source', 'candidate', [0, 1],
+                                               _report(), '', 2) is None
+        assert os.listdir(root) == []

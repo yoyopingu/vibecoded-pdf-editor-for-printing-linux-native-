@@ -11,13 +11,19 @@ Import order below is not arbitrary; see the note on main.
 """
 import os, sys, time, tempfile
 
+# Application startup and shutdown sweep their own temporary document stores.
+# Give tests and their subprocesses a private store before importing the app,
+# so those sweeps can never touch a real user's snapshots or decrypted files.
+_suite_temp = tempfile.TemporaryDirectory(prefix="folio_test_run_")
+os.environ["TMPDIR"] = _suite_temp.name
+tempfile.tempdir = _suite_temp.name
+
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 # Before tools.app is imported below, because importing it is what configures
 # logging. Left unset, every test run appended its fixture chatter to the log
 # the user's real installation writes to — a day of runs buried the actual
 # tracebacks under a megabyte of /tmp paths.
-os.environ.setdefault("FOLIO_LOG_DIR",
-                      os.path.join(tempfile.gettempdir(), "folio_test_logs"))
+os.environ["FOLIO_LOG_DIR"] = os.path.join(_suite_temp.name, "logs")
 # The settings store, for the same reason as the log dir above — and forced,
 # not defaulted, so a real XDG_CONFIG_HOME in the environment cannot leak the
 # user's store back into the run. The print dialog remembers its last printer

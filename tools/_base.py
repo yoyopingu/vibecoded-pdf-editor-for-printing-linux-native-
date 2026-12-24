@@ -140,7 +140,8 @@ def ensure_view_snapshot(base_path: str) -> str:
     writer = None
     try:
         from pypdf import PdfReader, PdfWriter
-        n_file = len(PdfReader(base_path, strict=False).pages)
+        with PdfReader(base_path, strict=False) as reader:
+            n_file = len(reader.pages)
         # Identity view — the file already *is* what the user sees.
         if (not any(model.rotations.values()) and not model.foreign_src
                 and [model.src.get(u) for u in model.order] == list(range(n_file))):

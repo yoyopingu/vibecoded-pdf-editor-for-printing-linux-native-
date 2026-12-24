@@ -14,6 +14,20 @@ from tools.temp_ownership import abandoned_by_dead_process, check_private_dir
 from tests.support import _app
 
 
+def test_suite_uses_private_temp_store_for_app_and_subprocesses():
+    from tests import support
+
+    root = os.path.realpath(support._suite_temp.name)
+    assert os.path.realpath(tempfile.gettempdir()) == root
+    assert os.path.commonpath((root, os.path.realpath(os.environ['FOLIO_LOG_DIR']))) == root
+    assert os.path.commonpath((root, os.path.realpath(base.snapshot_dir()))) == root
+    assert os.path.commonpath((root, os.path.realpath(access.unlocked_dir()))) == root
+    child_temp = subprocess.check_output(
+        [sys.executable, '-c', 'import tempfile; print(tempfile.gettempdir())'],
+        text=True).strip()
+    assert os.path.realpath(child_temp) == root
+
+
 def test_sweep_preserves_live_and_unknown_owners_and_removes_dead_owners():
     with tempfile.TemporaryDirectory() as root:
         views = os.path.join(root, "views")

@@ -59,6 +59,26 @@ The pixel comparison remains a low-resolution gross-damage heuristic, not a
 proof of visual or colour fidelity. The wider GC/lock and subprocess lifecycle
 in `_verify.py` remains a follow-up; only `pageverify.py` is marked reviewed.
 
+A follow-up uses the same explicitly owned bitmap/page renderer for individual
+grayscale retry comparisons. Worker job files are registered for cleanup before
+JSON is written, so a failed write cannot leave a partial job in temp storage.
+The view-snapshot identity check also closes its pypdf reader. These are
+targeted ownership fixes, not complete reviews of `_verify.py` or `_base.py`.
+
+### Test temporary-store isolation — 2026-12-24
+
+The page-manager orphan-sweep test could inspect the normal shared temp store:
+an unisolated run failed on another process's retained snapshot, and its sweep
+could remove snapshots whose owner was gone. Its fixture now uses a dedicated
+directory. More broadly, `tests/support.py` creates a private per-process temp
+root before importing the app and passes it to subprocesses; it also forces the
+test log directory inside that root. The module runner cleans the root before
+its deliberate `os._exit`. Targeted manager, temp ownership, verification,
+logging, crash-report and hygiene modules passed 105 tests in an additionally
+isolated outer temp directory. This does not resolve the known full-app test
+hang or native heap fault; abnormal test termination can leave its private
+temporary directory behind.
+
 The recorded review work begins with `6e5f170` and continues through the
 entries below. Older commits may contain further reviews, but their scope has
 not been reconstructed here.
