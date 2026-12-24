@@ -17,14 +17,15 @@ from PyQt6 import sip
 from PyQt6.QtCore import Qt, QRect, QRectF
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QVBoxLayout, QGroupBox, QCheckBox, QLabel
-from tools._base import BasePanel, _lease_source_paths, _release_source_paths, make_label
+from tools._base import BasePanel, make_label
+from tools.source_lifetime import _lease_source_paths, _release_source_paths
 from tools.app_state import AppState
 from tools.i18n import tr
 from tools.jobs import submit
 from tools.panels._shared import PaperFormatSelector, _visible_size, PreviewPane, PreviewPageBar, MM_TO_PT
 from tools.panels._imposition import (
     full_scale_problem, _booklet_sides, _largest_size, _largest_page, _build_impose)
-from tools.panels._leased_render import LeasedThumbTask
+from tools.leased_render import LeasedThumbTask
 from tools.render.caches import cached_screen_page
 from tools.render.document_cache import _stat_key
 from tools.render.placeholder import paint_page_number

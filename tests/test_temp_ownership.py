@@ -365,6 +365,48 @@ def test_sheet_preview_metadata_keeps_unlocked_sources_until_finished():
                 access.discard_all_unlocked_copies()
 
 
+def test_all_render_task_types_keep_unlocked_inputs_until_run_or_discard():
+    from tools.leased_render import (LeasedPageTask, LeasedRegionTask,
+                                     LeasedThumbTask, LeasedWindowTask)
+    from tools.render.queue import (_PageRenderTask, _RegionRenderTask,
+                                    _ThumbTask, _WindowRenderTask)
+
+    task_types = (
+        (LeasedPageTask, _PageRenderTask,
+         lambda path: (0, path, 0, 0, 100, 100, 1.0)),
+        (LeasedRegionTask, _RegionRenderTask,
+         lambda path: (0, path, 0, 0, 1.0, (0, 0, 50, 50), None)),
+        (LeasedThumbTask, _ThumbTask,
+         lambda path: (0, 0, path, 0, 0, 100, None)),
+        (LeasedWindowTask, _WindowRenderTask,
+         lambda path: ("key", path, 0, 0, (100, 100), (0, 0, 50, 50), None)),
+    )
+    for task_type, base_type, arguments in task_types:
+        for discard in (False, True):
+            with tempfile.TemporaryDirectory() as root:
+                path = _unlocked_fixture(root)
+                reads = []
+
+                def render(task):
+                    with pikepdf.open(task._path) as pdf:
+                        reads.append(len(pdf.pages))
+
+                try:
+                    with patch.object(base_type, "run", render):
+                        task = task_type(*arguments(path))
+                        access.discard_unlocked_copy(path)
+                        assert os.path.exists(path)
+                        if discard:
+                            task._queue_discard()
+                            task._queue_discard()
+                        else:
+                            task.run()
+                        assert reads == ([] if discard else [1])
+                        assert not os.path.exists(path)
+                finally:
+                    access.discard_all_unlocked_copies()
+
+
 def test_sheet_preview_thumbnail_tasks_retain_unlocked_sources():
     from tools.panels.crop_resize import CropResizePanel
     from tools.panels.impose import ImposePanel

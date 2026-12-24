@@ -12,14 +12,14 @@ from PyQt6.QtCore import Qt, QEvent, QRect, QRectF, QPointF, QSignalBlocker
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6 import sip
 from tools.app_state import AppState
-from tools._base import (BasePanel, _lease_source_paths, _release_source_paths,
-                         make_separator)
+from tools._base import BasePanel, make_separator
+from tools.source_lifetime import _lease_source_paths, _release_source_paths
 from tools.i18n import tr
 from tools.pagebox import is_quarter_turned, transform_rect
 from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, PreviewPageBar, size_text
 from tools.panels._crop_controls import BoxSection, Insets, field_pair, measurement
 from tools.panels._cropmarks import DEFAULT_TRIM_MARK_PATTERN
-from tools.panels._leased_render import LeasedThumbTask
+from tools.leased_render import LeasedThumbTask
 from tools.panels._press_boxes import (DEFAULT_TRIM_MM, PagePreparation, PressBoxes, read_piece_boxes,
                                       resolve_sheet, write_press_boxes)
 from tools.panels.nup import NUpSettings, _nup_sheet_count, _nup_sheet_pages, write_nup

@@ -39,7 +39,9 @@ from tools.pdf_text import keep_edited_page, run_text_edit
 from tools.render.caches import _FullPageCache, _ThumbnailCache, _revision
 from tools.render.document_cache import release
 from tools.render.images import MAX_RENDER_PX, _SCALE_EPS, _good_enough
-from tools.render.queue import _PageRenderTask, _PageSignals, _RegionRenderTask, _RegionSignals, prerender_enabled, _render_queue, _target_scale
+from tools.render.queue import _PageSignals, _RegionSignals, prerender_enabled, _render_queue, _target_scale
+from tools.leased_render import (LeasedPageTask as _PageRenderTask,
+                                 LeasedRegionTask as _RegionRenderTask)
 from tools.render.region import cached_page_size_pt, covers, page_px_size, region_for_viewport, snap_scale
 from tools.viewer.canvas import PdfPageCanvas
 from tools.viewer.navigation import DocumentNavigation, physical_dpi

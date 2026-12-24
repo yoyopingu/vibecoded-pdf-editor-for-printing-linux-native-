@@ -13,7 +13,8 @@ from tools.scrollbar import SlimScrollBar
 from tools.preview_status import PreviewStatusBar
 from tools.render.caches import _revision
 from tools.render.images import MAX_RENDER_PX, _SCALE_EPS
-from tools.render.queue import _WindowRenderTask, _WindowSignals, _render_queue
+from tools.render.queue import _WindowSignals, _render_queue
+from tools.leased_render import LeasedWindowTask as _WindowRenderTask
 from tools.render.region import covers, region_for_viewport
 from tools.viewer.navigation import DocumentNavigation, physical_dpi
 from tools.viewer.rulers import GuideHost, GuideSurface, RulerBar, RulerCorner

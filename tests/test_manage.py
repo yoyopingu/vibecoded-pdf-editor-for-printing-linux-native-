@@ -203,7 +203,8 @@ def test_snapshot_tracks_source_revisions_and_rejects_changes_during_write():
 
 def test_snapshot_lives_until_all_background_readers_finish():
     import threading
-    from tools._base import BasePanel, _lease_snapshots, _release_snapshots
+    from tools._base import BasePanel
+    from tools.source_lifetime import _lease_snapshots, _release_snapshots
     import tools._base as base
 
     class Panel(BasePanel):
@@ -261,9 +262,10 @@ def test_cancelled_queued_job_releases_snapshot_without_gui_events():
     tab, _panel = _manage(2, "snapshot_queued_cancel.pdf")
     tab.model.order.reverse()
     snapshot = base.ensure_view_snapshot(tab.pdf_path)
-    leases = base._lease_snapshots((snapshot,))
+    from tools.source_lifetime import _lease_snapshots, _release_snapshots
+    leases = _lease_snapshots((snapshot,))
     job = Job(lambda _job: (_ for _ in ()).throw(AssertionError("cancelled job ran")),
-              on_cleanup=lambda: base._release_snapshots(leases))
+              on_cleanup=lambda: _release_snapshots(leases))
     base.discard_snapshots_for(tab.pdf_path)
     assert os.path.isfile(snapshot)
     job.cancel()

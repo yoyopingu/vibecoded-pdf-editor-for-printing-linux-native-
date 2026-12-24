@@ -366,6 +366,20 @@ The focused input-format run covers cancellation at both points. This preserves
 the result's one-entry-per-input contract; other conversion edge cases remain
 outside this pass.
 
+Temporary-source lease bookkeeping now lives in `tools/source_lifetime.py`
+instead of the panel widget base. One shared render-task mixin applies it to
+viewer thumbnails, full pages and regions, plus detailed output-sheet windows;
+panel thumbnails use the same implementation. Tasks keep decrypted copies and
+managed snapshots until they finish or are discarded by the queue, while
+missing ordinary sources still reach the renderers' existing error paths. A
+regression exercises all four task types with a real decrypted PDF, including
+discard and repeated cleanup. `tests/run.py temp_ownership render manage
+viewer_zoom tools_booklet_preview tools_nup hygiene` passed 145 tests. Two
+earlier runs failed the manager-switch timing assertion because unrelated
+pre-render requests appeared in the shared queue mock; the isolated assertion
+and a later full module passed. Other asynchronous readers still need auditing,
+and source leases do not freeze ordinary files against external modification.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

@@ -53,7 +53,7 @@ def test_dropping_queued_renders_cancels_tasks_and_preserves_priority():
 def test_grayscale_thumbnail_snapshot_leases_follow_queue_lifetime():
     import threading
     from unittest.mock import patch
-    import tools._base as base
+    import tools.source_lifetime as base
     from tools.panels.grayscale import _LeasedThumbTask
     from tools.render.queue import _RenderQueue, _ThumbTask
 
@@ -97,7 +97,7 @@ def test_grayscale_thumbnail_snapshot_leases_follow_queue_lifetime():
 
 
 def test_stopped_render_queue_discards_new_thumbnail_lease():
-    import tools._base as base
+    import tools.source_lifetime as base
     from tools.panels.grayscale import _LeasedThumbTask
     from tools.render.queue import _RenderQueue
 

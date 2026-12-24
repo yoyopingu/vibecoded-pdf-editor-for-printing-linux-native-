@@ -19,7 +19,7 @@ from tools.ghostscript import (failed, ghostscript_binary, page_range_flags,
 from tools.i18n import tr
 from tools.jobs import Cancelled
 from tools.panels._colour import _colour_histogram, _hist_stats
-from tools.panels._leased_render import LeasedThumbTask as _LeasedThumbTask
+from tools.leased_render import LeasedThumbTask as _LeasedThumbTask
 from tools.panels._shared import compact_number
 from tools.pageverify import BLACKOUT_LIMIT, conversion_damage
 from tools.panels._verify import _page_luma, _verify_pages_intact

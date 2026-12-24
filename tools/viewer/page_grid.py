@@ -13,7 +13,8 @@ from PyQt6.QtGui import (QPixmap, QImage, QColor, QDrag, QPainter, QPen,
 from tools.i18n import tr
 from tools.render.caches import _ThumbnailCache, _revision, cached_screen_page
 from tools.render.placeholder import paint_page_number
-from tools.render.queue import _ThumbSignals, _ThumbTask, _render_queue, _thumb_render_width
+from tools.render.queue import _ThumbSignals, _render_queue, _thumb_render_width
+from tools.leased_render import LeasedThumbTask as _ThumbTask
 from tools.theme import (STATUS, _DROP_THICKNESS, _TV, _paint_drop_marker,
                          _register_themed)
 from tools.thumbnail_size import CARD_W, CARD_H, default_card_width, card_height
