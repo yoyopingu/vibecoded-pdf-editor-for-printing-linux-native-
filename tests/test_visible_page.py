@@ -190,6 +190,37 @@ def test_page_numbering_cancelled_after_write_preserves_destination():
         assert stream.read() == b"existing output"
 
 
+def test_page_numbering_closes_writer_if_view_assembly_is_cancelled():
+    from unittest.mock import patch
+    from pypdf import PdfWriter
+    from tools.jobs import Cancelled
+    from tools.panels.page_numbers import _number_pages
+
+    class Progress:
+        checks = 0
+        def check(self):
+            self.checks += 1
+            if self.checks == 2:
+                raise Cancelled()
+        def __call__(self, _message): pass
+
+    original_close = PdfWriter.close
+    closed = []
+    def close(writer):
+        closed.append(writer)
+        original_close(writer)
+
+    with patch.object(PdfWriter, 'close', close):
+        try:
+            _number_pages(FX['normal'], os.path.join(_TMP, 'cancel_assembly.pdf'),
+                          (0, 1, 10, 20, 0, '', ''), Progress())
+        except Cancelled:
+            pass
+        else:
+            raise AssertionError('cancelled assembly continued')
+    assert len(closed) == 1
+
+
 def test_page_numbers_preview_updates_the_open_page_without_exporting():
     """Option edits stamp the visible page and clearing the tool removes it."""
     vp, single = _open_single_view(FX["normal"])

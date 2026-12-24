@@ -3,6 +3,7 @@ OCR — make a scanned PDF searchable: ocrmypdf where it is installed, and
 tesseract's own PDF renderer where it is not.
 """
 import os, subprocess, shutil
+from contextlib import closing
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from PyQt6.QtWidgets import QVBoxLayout, QComboBox, QGroupBox, QCheckBox
 from tools._base import BasePanel, make_label
@@ -146,7 +147,7 @@ def _ocr_with_tesseract(src, out, lang, deskew, skip, report):
     done = skipped = 0
     with open(src, 'rb') as stream, \
             tempfile.TemporaryDirectory(prefix="folio_ocr_") as tmp, \
-            PdfWriter() as writer:
+            closing(PdfWriter()) as writer:
         reader = PdfReader(stream, strict=False)
         count = len(reader.pages)
         if not count:

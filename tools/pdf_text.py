@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unicodedata
 from collections import Counter
+from contextlib import closing
 from difflib import SequenceMatcher
 from functools import lru_cache
 from html import escape
@@ -584,7 +585,7 @@ def _edit(fitz, work, request):
     selected = request["region"]
     expected = request["expected"]
     snapshot = work / "source.pdf"
-    with PdfWriter() as writer:
+    with closing(PdfWriter()) as writer:
         if not write_view_pages(writer, [(path, index)], require_all=False):
             return {"status": "unsupported"}
         writer.write(snapshot)

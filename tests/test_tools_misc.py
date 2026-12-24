@@ -263,6 +263,7 @@ def test_ocr_cancel_during_page_render_preserves_destination():
 
 def test_ocr_skip_text_check_failure_preserves_existing_output():
     from unittest.mock import patch
+    from pypdf import PdfWriter
     from tools.panels.ocr import _run_ocr
 
     class Report:
@@ -277,15 +278,22 @@ def test_ocr_skip_text_check_failure_preserves_existing_output():
             stream.write(b'old output')
         def which(name):
             return None if name == 'ocrmypdf' else '/usr/bin/' + name
+        original_close = PdfWriter.close
+        closed = []
+        def close(writer):
+            closed.append(writer)
+            original_close(writer)
         with patch('tools.panels.ocr.tesseract_langs', return_value=['eng']), \
              patch('tools.panels.ocr.shutil.which', side_effect=which), \
-             patch('tools.panels.ocr._open_pdf', side_effect=OSError('unreadable')):
+             patch('tools.panels.ocr._open_pdf', side_effect=OSError('unreadable')), \
+             patch.object(PdfWriter, 'close', close):
             try:
                 _run_ocr(FX['single'], out, 'eng', False, True, Report())
             except RuntimeError as exc:
                 assert 'Seite 1' in str(exc) and 'unreadable' in str(exc)
             else:
                 raise AssertionError('failed text check was treated as a scan')
+        assert len(closed) == 1
         with open(out, 'rb') as stream:
             assert stream.read() == b'old output'
 
