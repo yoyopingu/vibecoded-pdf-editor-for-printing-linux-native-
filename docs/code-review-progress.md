@@ -17,7 +17,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 
 | Area | Examined and fixed | Important limits |
 | --- | --- | --- |
-| Render cache and queue | Revision-cache bounds and locking; document-handle/page-cache ownership; dropped-task cancellation and queue ordering. | The rest of raster, region, image, appearance and viewer-render behavior still needs a systematic pass. |
+| Render cache and queue | Revision-cache bounds and locking; document-handle/page-cache ownership; dropped-task cancellation and queue ordering. File revisions now include device, inode and change time, and the document cache retries a bounded number of times if a file changes while PDFium opens it. | Screen revision checks use a 100 ms cache. Render results can still race a source change while they are being drawn or published; more work is needed to bind geometry, pixels and text to one stable input revision. The rest of raster, region, image, appearance and viewer-render behavior still needs a systematic pass. |
 | Render metadata and text boxes | Reviewed `region.py`, `raster.py`, `images.py`, form-appearance recovery and the full-page cache interaction. Protected page-size and character caches with a lock outside pdfium/revision locks; failed or partial character reads are retried and are not retained inside full-page bitmap cache entries. | This was a targeted pass, not an exhaustive audit of raster geometry or form appearances. A permanently malformed character can cause repeated text extraction and full-page rendering; region-render results can retain partial character boxes until the next render. |
 | Input conversion | Image orientation, dimensions and cancellation in `tools/multi_open.py`; single-image opening now uses the same isolated converter as other single/batch input and cleans its work directory on failure. Converted sources are retained until process exit so copied pages remain usable. | This was not a comprehensive audit of every input format or open path. Single-file conversion still runs synchronously. |
 | Paper and jobs | Saved custom paper validation; bounded subprocess worker threads and timeout handling; recovery errors after cancellation. | Other settings, job lifecycle and concurrent interactions remain to be examined. |
@@ -270,6 +270,17 @@ changes while retaining valid page indices is a separate unresolved problem.
 Because the writer is shared across the application, the isolated-module suite
 was also rerun with a private temporary directory: 631 tests passed across all
 modules except `test_app`, whose known full-module hang remains unresolved.
+
+The next render-cache pass found that replacing a PDF with another file of the
+same size and modification time could retain the old parsed document and screen
+image. Revision keys now include device, inode and change time. The document
+cache checks the revision after parsing, discards a parse of a changed file,
+and retries at most three times; it also finds revisions installed by other
+threads during the parse. New tests exercise timestamp-preserving replacement,
+replacement during open and repeated changes, including closing discarded PDFium
+documents. `tests/run.py render viewer_zoom tools_colour tools_booklet_preview
+tools_nup hygiene` passed 134 tests. Revision metadata is not a content hash;
+the 100 ms screen-cache TTL and changes during rendering remain limitations.
 
 ## Follow-up findings from the page-manager pass
 

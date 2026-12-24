@@ -420,6 +420,112 @@ def test_document_cache_reuses_and_reloads():
     assert dc.stats()["open"] == 0, "close_all left documents open"
 
 
+def test_same_size_and_timestamp_replacement_invalidates_document_and_thumbnail():
+    from unittest.mock import patch
+    from PyQt6.QtGui import QImage
+    from pypdf import PdfWriter
+    from tools.render import caches, document_cache as dc
+    from tools.render.region import page_size_pt
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        path = os.path.join(folder, "source.pdf")
+        replacement = os.path.join(folder, "replacement.pdf")
+        for target, width in ((path, 100), (replacement, 200)):
+            writer = PdfWriter()
+            writer.add_blank_page(width=width, height=300)
+            writer.write(target)
+        original = os.stat(path)
+        assert os.stat(replacement).st_size == original.st_size
+        os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+        key = (path, 0, 0, 128)
+        dc.close_all()
+        caches._ThumbnailCache.invalidate(path)
+        caches.invalidate_revision(path)
+        try:
+            with patch.object(caches, "_REVISION_TTL", 0):
+                assert page_size_pt(path, 0)[0] == 100
+                image = QImage(1, 1, QImage.Format.Format_RGB32)
+                caches._ThumbnailCache.put(key, image)
+                assert caches._ThumbnailCache.get(key) is not None
+                os.replace(replacement, path)
+                assert os.stat(path).st_mtime_ns == original.st_mtime_ns
+                assert caches._ThumbnailCache.get(key) is None
+                assert page_size_pt(path, 0)[0] == 200
+        finally:
+            caches._ThumbnailCache.invalidate(path)
+            caches.invalidate_revision(path)
+            dc.release(path)
+
+
+def test_document_cache_retries_when_file_changes_during_open():
+    from unittest.mock import patch
+    from pypdf import PdfWriter
+    from tools.render import document_cache as dc
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        path = os.path.join(folder, "source.pdf")
+        replacement = os.path.join(folder, "replacement.pdf")
+        for target, width in ((path, 100), (replacement, 200)):
+            writer = PdfWriter()
+            writer.add_blank_page(width=width, height=300)
+            writer.write(target)
+        dc.close_all()
+        opened = []
+        original_open = dc.open_document
+
+        def replace_during_open(name):
+            doc = original_open(name)
+            opened.append(doc)
+            if len(opened) == 1:
+                os.replace(replacement, path)
+            return doc
+
+        try:
+            with patch.object(dc, "open_document", side_effect=replace_during_open):
+                with dc.open_page(path, 0) as page:
+                    assert page.get_width() == 200
+            assert len(opened) == 2
+            assert not opened[0].raw
+            assert dc.stats()["open"] == 1
+        finally:
+            dc.close_all()
+
+
+def test_document_cache_bounds_retries_for_a_continuously_changing_file():
+    from unittest.mock import patch
+    from pypdf import PdfWriter
+    from tools.render import document_cache as dc
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        path = os.path.join(folder, "changing.pdf")
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=300)
+        writer.write(path)
+        dc.close_all()
+        opened = []
+        original_open = dc.open_document
+
+        def change_during_open(name):
+            doc = original_open(name)
+            opened.append(doc)
+            info = os.stat(name)
+            os.utime(name, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000))
+            return doc
+
+        try:
+            with patch.object(dc, "open_document", side_effect=change_during_open):
+                try:
+                    dc._checkout(path)
+                except RuntimeError as exc:
+                    assert "changed repeatedly" in str(exc)
+                else:
+                    raise AssertionError("a continuously changing file was cached")
+            assert len(opened) == 3 and all(not doc.raw for doc in opened)
+            assert dc.stats()["open"] == 0
+        finally:
+            dc.close_all()
+
+
 def test_document_cache_never_closes_a_document_in_use():
     """Eviction drops a handle from the registry at once but must leave the
     close to its last user. Closing a document mid-render is a use-after-free in

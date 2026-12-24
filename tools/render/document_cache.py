@@ -212,17 +212,18 @@ def _forget_pages(handle):
 
 
 def _stat_key(path):
-    """(path, mtime, size) — or None when the file cannot be stat'd.
+    """File identity and revision, or None when the file cannot be stat'd.
 
-    Nanosecond mtime on purpose: a PDF rewritten twice within the same
-    millisecond, which is exactly what the page manager does with its temp
-    files, must not come back from the cache as the previous revision.
+    Size and nanosecond mtime alone miss an atomic replacement that preserves
+    timestamps. Include the device, inode and change time so that replacement
+    and ordinary in-place rewrites invalidate documents and screen pixels.
     """
     try:
         st = os.stat(path)
     except (OSError, TypeError, ValueError):
         return None
-    return (os.path.abspath(path), st.st_mtime_ns, st.st_size)
+    return (os.path.abspath(path), st.st_dev, st.st_ino, st.st_size,
+            st.st_mtime_ns, st.st_ctime_ns)
 
 
 def _close_docs(docs):
@@ -257,47 +258,52 @@ def _checkout(path):
 
     Returns None when the path cannot be stat'd, i.e. cannot be cached.
     """
-    key = _stat_key(path)
-    if key is None:
-        return None
+    # A file can be replaced while pdfium parses it. Do not register a parse
+    # under the revision observed before that replacement. Bound the retries
+    # so a file being continuously rewritten cannot occupy a worker forever.
+    for _attempt in range(3):
+        key = _stat_key(path)
+        if key is None:
+            return None
 
-    with _registry_lock:
-        handle = _registry.get(key)
+        with _registry_lock:
+            handle = _registry.get(key)
+            if handle is not None:
+                _registry.move_to_end(key)
+                handle.users += 1
+                return handle
+
+        # A large parse must not hold up the registry. PDFium still needs its
+        # process-wide lock, which must never overlap the registry lock.
+        with PDFIUM_LOCK:
+            doc = open_document(path)
+
+        doomed = []
+        with _registry_lock:
+            if _stat_key(path) != key:
+                doomed.append(doc)
+                handle = None
+            else:
+                # Discover stale revisions now, including ones another thread
+                # installed while this thread was parsing.
+                for stale in [k for k in _registry if k[0] == key[0] and k != key]:
+                    _retire_locked(_registry.pop(stale), doomed)
+                handle = _registry.get(key)
+                if handle is not None:
+                    doomed.append(doc)
+                    _registry.move_to_end(key)
+                else:
+                    handle = DocumentHandle(path, key, doc)
+                    _registry[key] = handle
+                # Reserve before eviction so this caller can safely use it.
+                handle.users += 1
+                while len(_registry) > MAX_DOCUMENTS:
+                    _, victim = _registry.popitem(last=False)
+                    _retire_locked(victim, doomed)
+        _close_docs(doomed)
         if handle is not None:
-            _registry.move_to_end(key)
-            handle.users += 1
             return handle
-        # Same file, different revision: the old parse is worthless now.
-        stale = [k for k in _registry if k[0] == key[0]]
-
-    # Parsing happens outside the registry lock — a large PDF must not hold up
-    # every other thread's bookkeeping — but inside PDFIUM_LOCK like any other
-    # pdfium call.
-    with PDFIUM_LOCK:
-        doc = open_document(path)
-
-    doomed = []
-    with _registry_lock:
-        for k in stale:
-            victim = _registry.pop(k, None)
-            if victim is not None:
-                _retire_locked(victim, doomed)
-        handle = _registry.get(key)
-        if handle is not None:
-            # Another thread opened the same document while we were parsing.
-            doomed.append(doc)
-            _registry.move_to_end(key)
-        else:
-            handle = DocumentHandle(path, key, doc)
-            _registry[key] = handle
-        # Reserved before eviction runs, so even being evicted immediately
-        # cannot close a document this caller is about to use.
-        handle.users += 1
-        while len(_registry) > MAX_DOCUMENTS:
-            _, victim = _registry.popitem(last=False)
-            _retire_locked(victim, doomed)
-    _close_docs(doomed)
-    return handle
+    raise RuntimeError("PDF changed repeatedly while it was being opened")
 
 
 def _checkin(handle):

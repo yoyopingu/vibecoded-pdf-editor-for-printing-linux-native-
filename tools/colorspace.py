@@ -182,9 +182,8 @@ _PDF_DELIMITERS = frozenset(b"\x00\t\n\f\r ()<>[]{}/%")
 def document_revision(path):
     """What the caches key on: the file *as it is now*.
 
-    (path, mtime, size), the same identity the document cache uses, so a file
-    rewritten in place — which the page manager does constantly — is never
-    answered from the entries made before the rewrite.
+    Use the same identity as the document cache, so a replacement or in-place
+    rewrite is not answered from entries made for an earlier revision.
     """
     return _stat_key(path) or (path, None, None)
 

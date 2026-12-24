@@ -59,7 +59,7 @@ def _image_bytes(image):
 
 
 def _revision(path):
-    """What the file at `path` is right now — size and mtime, or None if it
+    """What the file at `path` is right now — identity and timestamps, or None if it
     cannot be stat'd. Two renders of the same path with different revisions are
     renders of different documents.
 
