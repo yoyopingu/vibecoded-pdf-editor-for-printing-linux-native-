@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pikepdf
 import tools._base as base
 import tools.pdf_access as access
-from tools.temp_ownership import abandoned_by_dead_process
+from tools.temp_ownership import abandoned_by_dead_process, check_private_dir
 from tests.support import _app
 
 
@@ -18,8 +18,8 @@ def test_sweep_preserves_live_and_unknown_owners_and_removes_dead_owners():
     with tempfile.TemporaryDirectory() as root:
         views = os.path.join(root, "views")
         unlocked = os.path.join(root, "unlocked")
-        os.mkdir(views)
-        os.mkdir(unlocked)
+        os.mkdir(views, 0o700)
+        os.mkdir(unlocked, 0o700)
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         paths = []
         try:
@@ -70,6 +70,30 @@ def test_failed_unlock_does_not_leave_a_temporary_file():
             else:
                 raise AssertionError("wrong password was accepted")
             assert os.listdir(destination) == []
+
+
+def test_unlocked_directory_is_private_and_rejects_unsafe_existing_paths():
+    if os.name != "posix":
+        return
+    with tempfile.TemporaryDirectory() as root:
+        directory = os.path.join(root, "copies")
+        check_private_dir(directory, create=True)
+        assert os.stat(directory).st_mode & 0o777 == 0o700
+        os.chmod(directory, 0o755)
+        try:
+            check_private_dir(directory, create=True)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("accepted an accessible directory")
+        os.rmdir(directory)
+        os.symlink(root, directory)
+        try:
+            check_private_dir(directory, create=True)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("accepted a symlink")
 
 
 def test_unlock_reports_io_failure_instead_of_claiming_wrong_password():

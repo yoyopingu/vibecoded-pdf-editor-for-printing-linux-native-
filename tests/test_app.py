@@ -142,7 +142,7 @@ def test_forwarded_launch_does_not_sweep_live_instance_files():
     with tempfile.TemporaryDirectory(dir=_TMP) as root:
         view_dir = os.path.join(root, "view")
         unlock_dir = os.path.join(root, "unlocked")
-        os.mkdir(view_dir); os.mkdir(unlock_dir)
+        os.mkdir(view_dir, 0o700); os.mkdir(unlock_dir, 0o700)
         child = subprocess.Popen([sys.executable, "-c", "pass"])
         child.wait()
         view = os.path.join(view_dir, f"view_p{child.pid}_orphan.pdf")

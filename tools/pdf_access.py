@@ -28,7 +28,8 @@ import tempfile
 import threading
 
 from tools.i18n import tr
-from tools.temp_ownership import abandoned_by_dead_process, owned_prefix
+from tools.temp_ownership import (abandoned_by_dead_process, check_private_dir,
+                                  owned_prefix, private_temp_dir)
 
 
 def encryption_state(path):
@@ -67,7 +68,7 @@ _UNLOCKED_RETAINED: set = set()
 
 def unlocked_dir():
     """Where decrypted copies live."""
-    return os.path.join(tempfile.gettempdir(), "folio_unlocked")
+    return private_temp_dir("unlocked")
 
 
 def unlock_to_temp(path, password):
@@ -87,7 +88,7 @@ def unlock_to_temp(path, password):
     """
     import pikepdf
     out_dir = unlocked_dir()
-    os.makedirs(out_dir, exist_ok=True)
+    check_private_dir(out_dir, create=True)
     # Keep the 0600 file descriptor for the whole write. Saving by pathname
     # could replace the file before a later chmod and briefly expose bytes.
     fd, dest = tempfile.mkstemp(prefix=owned_prefix("unlocked"), suffix=".pdf", dir=out_dir)
@@ -198,10 +199,12 @@ def discard_all_unlocked_copies():
 def sweep_orphan_unlocked_copies():
     """Remove tagged decrypted copies only when their owning process is gone."""
     try:
-        for name in os.listdir(unlocked_dir()):
+        directory = unlocked_dir()
+        check_private_dir(directory)
+        for name in os.listdir(directory):
             if not abandoned_by_dead_process(name, "unlocked"):
                 continue
-            path = os.path.join(unlocked_dir(), name)
+            path = os.path.join(directory, name)
             if path in _UNLOCKED_COPIES:
                 continue        # this run is using it
             try:

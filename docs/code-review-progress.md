@@ -324,6 +324,17 @@ directory permissions and normal-exit cleanup. `tests/run.py crop_draw manage
 text_edit hygiene` passed 58 tests. Abnormal termination and older crop files
 still need a conservative orphan-cleanup design.
 
+Decrypted copies and flattened page-manager views used predictable shared temp
+directories without checking the directory owner or permissions. Both now use
+per-user stores on POSIX, created with mode 0700, and a common check rejects
+symlinks, foreign owners and directories accessible to other users before
+writing or sweeping. `tests/run.py temp_ownership manage hygiene` and two
+focused app startup/unlock tests passed 60 tests. Old `folio_unlocked` and
+`folio_view` directories are no longer swept by new versions: they can contain
+customer PDFs, including tagged files, and need manual cleanup after all older
+instances have closed. Non-POSIX access-control semantics are not validated by
+the POSIX mode check. This does not address other temporary-document paths.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

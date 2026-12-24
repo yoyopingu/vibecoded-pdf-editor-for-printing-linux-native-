@@ -1251,7 +1251,7 @@ def test_quitting_and_restarting_leave_no_flattened_copies_behind():
 
     # A run that died leaves files nothing is tracking; the next start clears
     # them — and touches nothing that is not one of ours.
-    os.makedirs(B.snapshot_dir(), exist_ok=True)
+    os.makedirs(B.snapshot_dir(), mode=0o700, exist_ok=True)
     child = subprocess.Popen([sys.executable, "-c", "pass"])
     child.wait()
     orphan  = os.path.join(B.snapshot_dir(), f"view_p{child.pid}_deadbeef.pdf")

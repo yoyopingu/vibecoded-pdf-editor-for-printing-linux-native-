@@ -111,7 +111,8 @@ def _release_source_paths(leases):
 
 def snapshot_dir():
     """Where the flattened copies live."""
-    return os.path.join(tempfile.gettempdir(), "folio_view")
+    from tools.temp_ownership import private_temp_dir
+    return private_temp_dir("view")
 
 
 def discard_snapshots_for(base_path):
@@ -139,12 +140,14 @@ def discard_all_snapshots():
 
 def sweep_orphan_snapshots():
     """Remove tagged snapshots only when their owning process is gone."""
-    from tools.temp_ownership import abandoned_by_dead_process
+    from tools.temp_ownership import abandoned_by_dead_process, check_private_dir
     try:
-        for name in os.listdir(snapshot_dir()):
+        directory = snapshot_dir()
+        check_private_dir(directory)
+        for name in os.listdir(directory):
             if not abandoned_by_dead_process(name, "view"):
                 continue
-            path = os.path.join(snapshot_dir(), name)
+            path = os.path.join(directory, name)
             with _SNAPSHOT_LOCK:
                 if path not in _SNAPSHOT_PATHS and path not in _RETIRED_SNAPSHOTS:
                     _remove_snapshot(path)
@@ -227,8 +230,8 @@ def ensure_view_snapshot(base_path: str) -> str:
             rotations.append(model.get_rotation(uid))
         write_view_pages(writer, sources, rotations, require_all=True)
         tmp_dir = snapshot_dir()
-        os.makedirs(tmp_dir, exist_ok=True)
-        from tools.temp_ownership import owned_prefix
+        from tools.temp_ownership import check_private_dir, owned_prefix
+        check_private_dir(tmp_dir, create=True)
         fd, out = tempfile.mkstemp(prefix=owned_prefix("view"), suffix=".pdf", dir=tmp_dir)
         with os.fdopen(fd, "wb") as f:
             writer.write(f)

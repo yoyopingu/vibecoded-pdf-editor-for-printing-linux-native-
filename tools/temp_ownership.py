@@ -2,6 +2,29 @@
 import errno
 import os
 import re
+import stat
+import tempfile
+
+
+def private_temp_dir(kind):
+    """Use separate stores for different users sharing the system temp area."""
+    suffix = f"_{os.geteuid()}" if hasattr(os, "geteuid") else ""
+    return os.path.join(tempfile.gettempdir(), "folio_" + kind + suffix)
+
+
+def check_private_dir(path, *, create=False):
+    """Reject symlinks and directories accessible to other POSIX users."""
+    if create:
+        try:
+            os.mkdir(path, 0o700)
+        except FileExistsError:
+            pass
+    info = os.lstat(path)
+    if not stat.S_ISDIR(info.st_mode):
+        raise OSError(f"Unsafe temporary-document directory: {path}")
+    if os.name == "posix" and (info.st_uid != os.geteuid() or
+                               info.st_mode & 0o077):
+        raise OSError(f"Unsafe temporary-document directory permissions: {path}")
 
 
 def owned_prefix(kind):
