@@ -558,7 +558,10 @@ in those cloned trees. Each reachable tree is now scanned once per operation
 while its reader stays open, and later widgets are checked against the cached
 membership; this avoids repeatedly walking a large shared tree. The affected
 manager, print, export and hygiene modules passed 103 tests. Uncommon form
-structures and scripts still need interoperability testing.
+structures and scripts still need interoperability testing. Whole-file merge
+now also checks underlying names as well as `get_fields()` mapping names: two
+fields with the same `/T` and different `/TM` values previously bypassed its
+guard. Merge-preview and hygiene tests passed 37 tests.
 
 Temporary allocation in PDF/X, grayscale, imposition and both vector print
 paths is now inside cleanup scopes. A failed second allocation no longer

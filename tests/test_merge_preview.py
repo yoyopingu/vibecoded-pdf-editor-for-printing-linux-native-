@@ -181,6 +181,7 @@ def test_merge_keeps_form_fields_from_each_document():
 
 
 def test_merge_refuses_ambiguous_form_field_names():
+    import pikepdf
     from reportlab.pdfgen import canvas
     from tools.viewer.panel import PageViewerPanel
     from tools.viewer.merge import MergeOrderWidget
@@ -194,6 +195,11 @@ def test_merge_refuses_ambiguous_form_field_names():
                                         x=40, y=700, width=120, height=20)
             document.showPage()
             document.save()
+            # Different mapping names make get_fields() look distinct even
+            # though the underlying PDF field name still collides.
+            with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+                pdf.Root.AcroForm.Fields[0]['/TM'] = pikepdf.String(f'mapped{index}')
+                pdf.save(path)
             paths.append(path)
         viewer = PageViewerPanel()
         viewer.resize(900, 600)

@@ -929,10 +929,12 @@ class PageViewerPanel(QWidget):
                 return
             try:
                 from pypdf import PdfReader, PdfWriter
+                from tools.pagebox import check_form_field_collisions
                 with closing(PdfWriter()) as writer:
                     # Append whole documents, not individual pages: add_page
                     # drops the catalog's AcroForm and its editable fields.
                     field_names = set()
+                    field_owners = {}
                     for path in valid:
                         with PdfReader(path, strict=False) as reader:
                             names = set((reader.get_fields() or {}).keys())
@@ -945,6 +947,9 @@ class PageViewerPanel(QWidget):
                                     'Bitte vor dem Zusammenführen umbenennen oder reduzieren.'
                                 ).format(p0=sorted(duplicates)[0]))
                             field_names.update(names)
+                            seen_trees = {}
+                            for page in reader.pages:
+                                check_form_field_collisions(page, path, field_owners, seen_trees)
                             writer.append(reader, import_outline=False)
                     out = os.path.join(merge_widget.tmp_dir, "zusammengefuehrt.pdf")
                     with open(out, "wb") as f:
