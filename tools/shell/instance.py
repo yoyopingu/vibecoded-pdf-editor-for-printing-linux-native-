@@ -3,6 +3,7 @@ One app, one window: a second launch hands its files to the running
 instance over a local socket instead of opening another window.
 """
 import os
+import time
 try:
     # Imported here, not lazily: loading this extension module later — once the
     # render threads are running — can segfault inside the import machinery.
@@ -21,6 +22,11 @@ def _forward_to_running_instance(paths) -> bool:
     that is already open, not start a second copy of the app."""
     if QLocalSocket is None:
         return False
+    # The receiver has its own working directory. Newlines cannot be framed
+    # by this protocol, so open such a path in this process instead.
+    lines = [os.path.abspath(path) for path in paths]
+    if any("\n" in path or "\r" in path for path in lines):
+        return False
     sock = QLocalSocket()
     sock.connectToServer(_IPC_KEY)
     if not sock.waitForConnected(300):
@@ -29,21 +35,28 @@ def _forward_to_running_instance(paths) -> bool:
     # *this* process because the user just launched it, and it is the only thing
     # that lets the already-running instance legitimately raise itself on
     # Wayland. Sent as a control line so it can never be mistaken for a path.
-    lines = list(paths)
     token = os.environ.get("XDG_ACTIVATION_TOKEN", "")
-    if token:
+    if token and "\n" not in token and "\r" not in token:
         lines.insert(0, _IPC_TOKEN_PREFIX + token)
     # The final newline distinguishes an empty request from a truncated one;
     # the receiver waits for disconnect before interpreting the complete list.
-    sock.write(("\n".join(lines) + "\n").encode("utf-8"))
+    payload = ("\n".join(lines) + "\n").encode("utf-8")
+    if sock.write(payload) != len(payload):
+        sock.abort()
+        return False
     # Make sure the bytes have actually left this process before the socket is
     # dropped: this call is immediately followed by the launcher exiting, and an
     # unflushed message means the file never opens in the running instance.
     # (waitForBytesWritten reports False when flush already sent everything, so
     # ask bytesToWrite instead of trusting its return value.)
     sock.flush()
-    if sock.bytesToWrite():
-        sock.waitForBytesWritten(2000)
+    deadline = time.monotonic() + 2.0
+    while sock.bytesToWrite():
+        remaining = int((deadline - time.monotonic()) * 1000)
+        if remaining <= 0 or not sock.waitForBytesWritten(remaining):
+            if sock.bytesToWrite():
+                sock.abort()
+                return False
     # Disconnect from this side. Waiting for the receiver to hang up first looks
     # tidier but does not work: the bytes only reach the other end's readyRead
     # once this socket closes, so waiting for a close that the receiver is

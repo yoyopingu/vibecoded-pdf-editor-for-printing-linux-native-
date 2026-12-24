@@ -231,6 +231,15 @@ the tab cannot be constructed. `tests/run.py temp_ownership hygiene` passed
 20 tests; the existing password-handling app regression also passed with a
 private TMPDIR.
 
+Single-instance forwarding now resolves relative paths before sending them,
+rejects filenames that the line protocol cannot represent, and detects failed
+or incomplete socket writes. `tests/run.py instance hygiene` passed 8 tests;
+the actual two-process forwarding regression passed outside the sandbox with
+a private socket key and TMPDIR. This is still not an acknowledged handoff:
+a truncated multi-file request ending after an earlier newline can be mistaken
+for a complete shorter request, so fallback may open those earlier files twice.
+An incompatible framing change also needs a transition for older instances.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
