@@ -380,6 +380,21 @@ pre-render requests appeared in the shared queue mock; the isolated assertion
 and a later full module passed. Other asynchronous readers still need auditing,
 and source leases do not freeze ordinary files against external modification.
 
+Decrypted copies and retired view snapshots now remain tracked when deletion
+fails, so shutdown retries transient failures instead of forgetting sensitive
+files that still exist. A regression simulates denied deletion, then verifies
+both kinds are removed on retry. Failures after the final shutdown attempt can
+still leave files for a later startup sweep; persistent OS errors cannot be
+repaired by the application.
+
+A hidden single-page view could also submit speculative renders when an old
+timer fired. It now skips that work and resets its aim so showing the view can
+schedule fresh work. A regression checks the hidden-view path. `tests/run.py
+temp_ownership manage render hygiene` passed 94 tests after this change, and
+`tests/run.py viewer_zoom` passed 17. One previous combined run still hit the
+manager-switch queue assertion; the passing rerun does not prove all timing
+interference is eliminated.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

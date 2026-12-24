@@ -859,6 +859,23 @@ def test_closing_a_tab_releases_the_parsed_document():
         dc.close_all()
 
 
+def test_hidden_view_does_not_schedule_speculative_renders():
+    from unittest.mock import patch
+    from tools.render.queue import _render_queue
+
+    vp, sv = _open_single_view(FX["booklet32"])
+    try:
+        vp.hide()
+        assert not sv.isVisible()
+        sv._prerender_aim = 0
+        with patch.object(_render_queue, "submit") as submit:
+            sv._prerender_all()
+        assert not submit.called
+        assert sv._prerender_aim is None
+    finally:
+        vp.deleteLater(); _app.processEvents()
+
+
 def test_the_prerender_window_follows_the_reader():
     """Pre-rendering ran once, 400 ms after the file opened, over a window around
     page 1 — so it warmed pages the user had already seen and never the ones

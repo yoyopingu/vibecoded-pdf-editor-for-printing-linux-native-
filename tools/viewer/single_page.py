@@ -1072,6 +1072,11 @@ class SinglePageView(GuideHost, QWidget):
         Thumbnails are rendered on-demand by PageGrid — we don't bulk-pre-render
         them here to avoid flooding the pool for large PDFs.
         """
+        # A timer can fire after its tab or window was hidden. Warming that
+        # view wastes the shared render worker and delays the visible one.
+        if not self.isVisible():
+            self._prerender_aim = None
+            return
         if self._manager_active or not prerender_enabled():
             return
         if not self.pdf_path or not self.model:
