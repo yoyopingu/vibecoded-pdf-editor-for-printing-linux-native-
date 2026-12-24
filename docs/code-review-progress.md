@@ -492,6 +492,15 @@ deleted the widget before using it. A destroyed-widget regression passed in
 the shell-preferences module in the same 57-test run. This does not constitute
 a complete audit of deferred callbacks throughout the shell.
 
+Plugin replacement now copies into a temporary directory on the destination
+filesystem and only replaces the installed file after the copy succeeds;
+dangling destination symlinks also trigger the replacement confirmation.
+`tests/run.py tools_misc hygiene` passed 36 tests, including failed-copy and
+symlink cases. Discovery still imports and executes plugin modules when the
+manager refreshes, even though its UI says plugins become active on restart;
+separating metadata discovery from execution needs a compatible plugin design
+and was not addressed by this publication fix.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

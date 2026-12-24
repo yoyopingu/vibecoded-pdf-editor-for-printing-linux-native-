@@ -1,5 +1,5 @@
 """Plugin Manager v3"""
-import os, sys, importlib.util, logging
+import os, sys, importlib.util, logging, shutil, tempfile
 from PyQt6.QtWidgets import (
     QVBoxLayout, QPushButton,
     QListWidget, QListWidgetItem, QTextEdit, QFileDialog, QGroupBox
@@ -9,6 +9,16 @@ from tools._base import BasePanel, make_label
 from tools.i18n import tr
 
 PLUGIN_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "plugins")
+
+
+def _install_plugin(src, dest):
+    """Publish a complete plugin while keeping any old version on failure."""
+    directory = os.path.dirname(os.path.abspath(dest))
+    os.makedirs(directory, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.folio-plugin-', dir=directory) as stage:
+        candidate = os.path.join(stage, 'plugin.py')
+        shutil.copy2(src, candidate)
+        os.replace(candidate, dest)
 
 
 def discover_plugins(plugin_dir=PLUGIN_DIR):
@@ -95,7 +105,6 @@ class PluginManagerPanel(BasePanel):
         from PyQt6.QtWidgets import QMessageBox
         src, _ = QFileDialog.getOpenFileName(self,tr("Plugin auswählen"),"",tr("Python-Dateien (*.py)"))
         if not src: return
-        import shutil
         dest = os.path.join(PLUGIN_DIR, os.path.basename(src))
         # Every step here can fail on a real machine — an unreadable source, a
         # read-only plugin folder — and an exception in a slot takes the app
@@ -103,15 +112,14 @@ class PluginManagerPanel(BasePanel):
         if os.path.abspath(src) == os.path.abspath(dest):
             self.log.log(tr("Plugin ist bereits installiert."))
             return
-        if os.path.exists(dest):
+        if os.path.lexists(dest):
             if QMessageBox.question(
                     self, tr("Plugin ersetzen?"),
                     tr('"{p0}" ist bereits installiert. Ersetzen?').format(
                         p0=os.path.basename(dest))) != QMessageBox.StandardButton.Yes:
                 return
         try:
-            os.makedirs(PLUGIN_DIR, exist_ok=True)
-            shutil.copy2(src, dest)
+            _install_plugin(src, dest)
         except Exception as e:
             self.log.log(tr('Installation fehlgeschlagen: {p0}').format(p0=e), error=True)
             QMessageBox.warning(self, tr("Installation fehlgeschlagen"), str(e))

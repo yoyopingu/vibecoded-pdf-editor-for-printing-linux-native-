@@ -863,6 +863,69 @@ def test_plugin_discovery_tolerates_missing_or_unreadable_directory():
             assert discover_plugins(root) == []
 
 
+def test_plugin_replacement_stages_before_replacing_existing_file():
+    from unittest.mock import patch
+    from tools.plugin_manager import _install_plugin
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        source = os.path.join(root, 'new.py')
+        target = os.path.join(root, 'plugins', 'tool.py')
+        os.mkdir(os.path.dirname(target))
+        with open(source, 'w') as stream:
+            stream.write('new plugin')
+        with open(target, 'w') as stream:
+            stream.write('old plugin')
+
+        def partial_copy(_source, candidate):
+            with open(candidate, 'w') as stream:
+                stream.write('incomplete')
+            raise OSError('disk full')
+
+        with patch('tools.plugin_manager.shutil.copy2', side_effect=partial_copy):
+            try:
+                _install_plugin(source, target)
+            except OSError:
+                pass
+            else:
+                raise AssertionError('failed plugin copy was accepted')
+        with open(target) as stream:
+            assert stream.read() == 'old plugin'
+        assert os.listdir(os.path.dirname(target)) == ['tool.py']
+        _install_plugin(source, target)
+        with open(target) as stream:
+            assert stream.read() == 'new plugin'
+
+
+def test_plugin_install_asks_before_replacing_dangling_symlink():
+    from unittest.mock import patch
+    from PyQt6.QtWidgets import QMessageBox
+    import tools.plugin_manager as plugins
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        source_dir = os.path.join(root, 'source')
+        plugin_dir = os.path.join(root, 'plugins')
+        os.mkdir(source_dir)
+        os.mkdir(plugin_dir)
+        source = os.path.join(source_dir, 'tool.py')
+        with open(source, 'w') as stream:
+            stream.write('pass')
+        target = os.path.join(plugin_dir, 'tool.py')
+        os.symlink(os.path.join(root, 'missing'), target)
+        with patch.object(plugins, 'PLUGIN_DIR', plugin_dir), \
+             patch.object(plugins, 'discover_plugins', return_value=[]), \
+             patch.object(plugins.QFileDialog, 'getOpenFileName', return_value=(source, '')), \
+             patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.No) as ask:
+            panel = plugins.PluginManagerPanel()
+            try:
+                panel._install()
+                ask.assert_called_once()
+                assert os.path.islink(target)
+            finally:
+                panel.close()
+                panel.deleteLater()
+                _app.processEvents()
+
+
 def test_form_flatten_refuses_an_incomplete_page_comparison():
     from tools.panels import forms
 
