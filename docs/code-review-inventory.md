@@ -1,0 +1,147 @@
+# Code review inventory
+
+This is the file-level checklist for the ongoing review; read it together with
+[the review progress record](code-review-progress.md). It was created from the
+source tree on 2026-12-24. An unchecked box means that a file-level systematic
+review has not been recorded here. It does **not** mean the file was never
+examined: the progress record describes many targeted earlier reviews and fixes.
+No past work has been promoted to a complete review without evidence.
+
+## How to use this inventory
+
+- Before choosing work, reconcile this list against `rg --files -g '*.py' -g
+  '!tests/**' -g '!build/**' -g '!dist/**'` and add or remove paths as needed.
+  Record renames rather than silently transferring a completion mark.
+- Pick an unchecked area by user impact and risk. Read the progress record and
+  prior file notes before starting, so revisiting a file has a specific purpose.
+  Follow cross-file dependencies even if that means briefly revisiting a file.
+- Keep a box unchecked for a targeted fix or partial pass. In the progress
+  record, identify the paths and behaviors actually examined, fixes, tests and
+  remaining gaps. Only check a file after a systematic pass over its relevant
+  behavior, edge cases, ownership and interactions; link the evidence in the
+  progress record. A checked box is a dated review record, not a bug-free
+  guarantee, and must be revisited after material changes.
+- Review tests and non-Python assets along with their feature. The checklist
+  below inventories application Python, not the whole repository: packaging,
+  installation, configuration, translations, test infrastructure and external
+  integrations also need deliberate review. Record their scope separately.
+- Report completed and unchecked file counts as inventory counts only. Do not
+  treat files, lines, commits or tests as a precise percentage of risk reviewed.
+
+## Application Python files
+
+### root
+
+- [ ] `main.py`
+
+### tools
+
+- [ ] `tools/__init__.py`
+- [ ] `tools/_base.py`
+- [ ] `tools/app.py`
+- [ ] `tools/app_state.py`
+- [ ] `tools/colorspace.py`
+- [ ] `tools/export.py`
+- [ ] `tools/ghostscript.py`
+- [ ] `tools/i18n.py`
+- [ ] `tools/input_formats.py`
+- [ ] `tools/jobs.py`
+- [ ] `tools/leased_render.py`
+- [ ] `tools/logging_setup.py`
+- [ ] `tools/multi_open.py`
+- [ ] `tools/page_numbering.py`
+- [ ] `tools/pagebox.py`
+- [ ] `tools/pageverify.py`
+- [ ] `tools/paper.py`
+- [ ] `tools/pdf_access.py`
+- [ ] `tools/pdf_text.py`
+- [ ] `tools/plugin_manager.py`
+- [ ] `tools/preview_status.py`
+- [ ] `tools/scrollbar.py`
+- [ ] `tools/source_lifetime.py`
+- [ ] `tools/temp_ownership.py`
+- [ ] `tools/theme.py`
+- [ ] `tools/thumbnail_size.py`
+
+### tools/panels
+
+- [ ] `tools/panels/__init__.py`
+- [ ] `tools/panels/_colour.py`
+- [ ] `tools/panels/_crop_controls.py`
+- [ ] `tools/panels/_cropmarks.py`
+- [ ] `tools/panels/_icc.py`
+- [ ] `tools/panels/_images.py`
+- [ ] `tools/panels/_imposition.py`
+- [ ] `tools/panels/_prepress.py`
+- [ ] `tools/panels/_press_boxes.py`
+- [ ] `tools/panels/_shared.py`
+- [ ] `tools/panels/_verify.py`
+- [ ] `tools/panels/colour_profile.py`
+- [ ] `tools/panels/compress.py`
+- [ ] `tools/panels/crop_resize.py`
+- [ ] `tools/panels/export_file.py`
+- [ ] `tools/panels/forms.py`
+- [ ] `tools/panels/grayscale.py`
+- [ ] `tools/panels/impose.py`
+- [ ] `tools/panels/nup.py`
+- [ ] `tools/panels/ocr.py`
+- [ ] `tools/panels/page_numbers.py`
+- [ ] `tools/panels/pdfx.py`
+- [ ] `tools/panels/preflight.py`
+
+### tools/printing
+
+- [ ] `tools/printing/__init__.py`
+- [ ] `tools/printing/content.py`
+- [ ] `tools/printing/dialog.py`
+- [ ] `tools/printing/handling.py`
+- [ ] `tools/printing/prefs.py`
+- [ ] `tools/printing/preview.py`
+- [ ] `tools/printing/progress.py`
+- [ ] `tools/printing/spool.py`
+
+### tools/render
+
+- [ ] `tools/render/__init__.py`
+- [ ] `tools/render/caches.py`
+- [ ] `tools/render/document_cache.py`
+- [ ] `tools/render/form_appearances.py`
+- [ ] `tools/render/images.py`
+- [ ] `tools/render/placeholder.py`
+- [ ] `tools/render/queue.py`
+- [ ] `tools/render/raster.py`
+- [ ] `tools/render/region.py`
+
+### tools/shell
+
+- [ ] `tools/shell/__init__.py`
+- [ ] `tools/shell/crash_report.py`
+- [ ] `tools/shell/inputs.py`
+- [ ] `tools/shell/instance.py`
+- [ ] `tools/shell/settings.py`
+- [ ] `tools/shell/style.py`
+- [ ] `tools/shell/titlebar.py`
+- [ ] `tools/shell/window.py`
+
+### tools/viewer
+
+- [ ] `tools/viewer/__init__.py`
+- [ ] `tools/viewer/box_overlay.py`
+- [ ] `tools/viewer/canvas.py`
+- [ ] `tools/viewer/dimensions.py`
+- [ ] `tools/viewer/document_tabs.py`
+- [ ] `tools/viewer/manage.py`
+- [ ] `tools/viewer/merge.py`
+- [ ] `tools/viewer/model.py`
+- [ ] `tools/viewer/navigation.py`
+- [ ] `tools/viewer/page_grid.py`
+- [ ] `tools/viewer/panel.py`
+- [ ] `tools/viewer/rulers.py`
+- [ ] `tools/viewer/scrollbar.py`
+- [ ] `tools/viewer/shortcuts.py`
+- [ ] `tools/viewer/single_page.py`
+- [ ] `tools/viewer/tab.py`
+- [ ] `tools/viewer/tab_base.py`
+- [ ] `tools/viewer/text_editor.py`
+- [ ] `tools/viewer/viewport.py`
+

@@ -6,14 +6,23 @@ listed here means only the described paths were examined; it does not certify
 the entire file or rule out other bugs. Do not equate changed files or passing
 tests with complete review coverage.
 
+Use [the file-level inventory](code-review-inventory.md) to choose and track
+remaining work. Reconcile it with the current tree at the start of a sweep,
+record the actual scope and remaining gaps here, and mark a file complete only
+after a systematic review supported by a specific entry. Its initial unchecked
+boxes mean file-level coverage has not been established, not that the earlier
+targeted work below did not happen. Follow-up fixes may legitimately revisit
+reviewed files; explain why rather than counting them as new coverage.
+
 The user prefers sustained sweeps across multiple sections when practical,
 with fixes, suitable tests and separate reviewable commits, rather than stopping
 after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
-The recorded review commits run from `6e5f170` through `1fa42d9`. Older commits
-may contain further reviews, but their scope has not been reconstructed here.
+The recorded review work begins with `6e5f170` and continues through the
+entries below. Older commits may contain further reviews, but their scope has
+not been reconstructed here.
 
 | Area | Examined and fixed | Important limits |
 | --- | --- | --- |
