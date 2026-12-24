@@ -554,9 +554,11 @@ stops before writing the subset; the check covers both ordinary hierarchical
 names and pypdf's `/TM` mapping names. It also recognizes a content-edited
 page as belonging to its original source. Selected widget trees can include
 siblings on unselected pages, so the guard conservatively rejects a collision
-in those cloned trees. Scanning a shared large field tree once per widget can
-be expensive and needs profiling; uncommon form structures and scripts still
-need interoperability testing.
+in those cloned trees. Each reachable tree is now scanned once per operation
+while its reader stays open, and later widgets are checked against the cached
+membership; this avoids repeatedly walking a large shared tree. The affected
+manager, print, export and hygiene modules passed 103 tests. Uncommon form
+structures and scripts still need interoperability testing.
 
 Temporary allocation in PDF/X, grayscale, imposition and both vector print
 paths is now inside cleanup scopes. A failed second allocation no longer

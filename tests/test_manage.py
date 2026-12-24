@@ -1420,6 +1420,18 @@ def test_view_form_names_follow_widget_parents():
     parent[NameObject('/TM')] = TextStringObject('mapped')
     assert set(_page_form_names(page)) == {
         'customer', 'mapped', 'customer.name', 'mapped.name'}
+    seen = {}
+    assert list(_page_form_names(page, seen))
+    assert list(_page_form_names(page, seen)) == []
+    orphan = DictionaryObject({NameObject('/Subtype'): NameObject('/Widget'),
+                               NameObject('/Parent'): parent})
+    orphan_page = DictionaryObject({NameObject('/Annots'): ArrayObject([orphan])})
+    try:
+        list(_page_form_names(orphan_page, seen))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('unreachable widget was accepted from a cached tree')
 
 
 def test_the_form_survives_the_page_manager():

@@ -553,6 +553,7 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None,
     writer = PdfWriter()
     skipped = []
     field_owners = {}
+    seen_field_trees = {}
     try:
         for index, pos in enumerate(pages):
             _check_progress(progress)
@@ -571,7 +572,7 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None,
                 # PDFium regenerates appearances from the subset's form
                 # catalog. Same-name fields from different PDFs can otherwise
                 # make both pages print the first document's value.
-                check_form_field_collisions(page, src_path, field_owners)
+                check_form_field_collisions(page, src_path, field_owners, seen_field_trees)
                 page_update(page_progress, "collect", pages, index, stage, 1)
         if not writer.pages:
             raise RuntimeError(tr("Keine Seiten konnten gelesen werden (Datei beschädigt?)."))

@@ -211,7 +211,7 @@ def add_turned_page(writer, page, rotation):
     return added
 
 
-def _page_form_names(page):
+def _page_form_names(page, seen_trees=None):
     """Find names in field trees cloned through this page's widgets.
 
     Cloning a widget also clones its parent and siblings, even when those
@@ -234,6 +234,15 @@ def _page_form_names(page):
             if parent is None:
                 break
             node = parent
+
+        # A form can have thousands of widgets under one root. The same tree
+        # only needs to be inspected once while its source reader stays open.
+        if seen_trees is not None:
+            if id(node) in seen_trees:
+                if widget_id not in seen_trees[id(node)]:
+                    from tools.i18n import tr
+                    raise ValueError(tr('Die Formularstruktur konnte nicht sicher gelesen werden.'))
+                continue
 
         # Walk the whole reachable tree: cloning /Kids can bring fields from
         # other pages along with the selected widget.
@@ -259,13 +268,15 @@ def _page_form_names(page):
         if widget_id not in visited:
             from tools.i18n import tr
             raise ValueError(tr('Die Formularstruktur konnte nicht sicher gelesen werden.'))
+        if seen_trees is not None:
+            seen_trees[id(node)] = visited
 
 
-def check_form_field_collisions(page, path, owners):
+def check_form_field_collisions(page, path, owners, seen_trees=None):
     """Reject form names already reached from a different source document."""
     original = _content_source(path)
     owner = os.path.realpath(original[0] if original else path)
-    for name in _page_form_names(page):
+    for name in _page_form_names(page, seen_trees):
         previous = owners.setdefault(name, owner)
         if previous != owner:
             from tools.i18n import tr
@@ -332,6 +343,7 @@ def write_view_pages(writer, sources, rotations=None, check=None, *, require_all
         # merged catalog. Check trees reached by selected widgets before
         # modifying the writer; unrelated field trees must not block a subset.
         owners = {}
+        seen_trees = {}
         for path, items in runs:
             if check is not None:
                 check()
@@ -342,7 +354,7 @@ def write_view_pages(writer, sources, rotations=None, check=None, *, require_all
                         from tools.i18n import tr
                         raise ValueError(tr('Eine oder mehrere Seiten konnten nicht gelesen werden.'))
                     continue
-                check_form_field_collisions(reader.pages[index], path, owners)
+                check_form_field_collisions(reader.pages[index], path, owners, seen_trees)
         for path, items in runs:
             if check is not None:
                 check()
