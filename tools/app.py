@@ -65,8 +65,8 @@ def main():
     except Exception:
         pass   # no running instance reachable — carry on and open normally
 
-    # Stop the render worker before anything gets torn down, so a task can't
-    # finish and emit into receivers we are about to delete below.
+    # Ask render and pool workers to stop before teardown. The shutdown wait is
+    # bounded, so an unresponsive worker may still outlive the window.
     app.aboutToQuit.connect(shutdown_render_queue)
 
     # The flattened copies the tools read from are whole documents in the temp

@@ -208,22 +208,21 @@ def shutdown_render_queue(timeout: float = 2.0):
     """Stop the background render thread before the widget tree is torn down.
 
     The worker emits Qt signals (``_ThumbSignals`` / ``_PageSignals``) at the
-    end of every task. main() now deletes the whole window on the way out, so
-    the worker has to be stopped *first* — otherwise a render finishing a
-    moment later would emit into half-deleted receivers.
+    end of every task. main() deletes the window on the way out, so request
+    cancellation and wait before teardown to reduce late signal delivery.
 
     Wired to QApplication.aboutToQuit, which runs before app.exec() returns,
     and registered with atexit as a backstop for anything that exits without an
-    event loop (tests, scripts). Joining is what makes it deterministic: the
-    thread is a daemon, so without it shutdown ordering is left to chance.
+    event loop (tests, scripts). The join is bounded: a blocked render can
+    outlive this function and still overlap widget teardown.
     """
     try:
         _render_queue.shutdown(timeout)
     except Exception:
         pass          # never let shutdown noise mask the real exit path
     try:
-        # Pool jobs first: they emit into widgets, and main() deletes the window
-        # right after this. cancel_all waits for the pool to drain.
+        # Ask pool jobs to stop before the window is deleted. This wait is
+        # bounded too, so it cannot guarantee a blocked worker has exited.
         # int() matters: waitForDone takes milliseconds as an int, and a float
         # raised a TypeError that the except below swallowed — shutdown quietly
         # cancelled nothing at all until a test went looking.
@@ -233,8 +232,8 @@ def shutdown_render_queue(timeout: float = 2.0):
     except Exception:
         logging.exception("shutdown: cancelling background jobs failed")
     try:
-        # Only after the workers have stopped: closing a document that a render
-        # is still inside would be exactly the thing the handle locks prevent.
+        # Retire cached documents after the bounded waits. Handle ownership
+        # keeps a document in use alive until its last reader releases it.
         close_all()
     except Exception:
         logging.exception("shutdown: closing cached documents failed")

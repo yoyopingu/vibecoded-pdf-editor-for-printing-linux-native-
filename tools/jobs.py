@@ -21,8 +21,8 @@ lacked:
   ``job.cancelled`` at points where stopping is safe. cancel_owner() takes a
   whole group at once — everything a tab or a dialog started — and cancel_all()
   runs at shutdown.
-* **Waited for.** cancel_all() joins the pool, so nothing is still touching Qt
-  objects while the widget tree is being torn down.
+* **Waited for.** cancel_all() gives the pool a bounded time to drain before
+  widget teardown. Work that does not stop within that time may outlive it.
 
 _RenderQueue is deliberately *not* built on this; see its own comment.
 """
@@ -392,9 +392,11 @@ def cancel_owner(owner):
 
 
 def cancel_all(wait_ms=2000):
-    """Cancel every job and wait for the pool to drain. Called at shutdown,
-    before the widget tree is taken apart — a job still running then would be
-    emitting into half-deleted receivers."""
+    """Cancel every job and wait up to wait_ms for the pool at shutdown.
+
+    A job that exceeds the limit can still be running during widget teardown;
+    callbacks must guard their receivers and work must observe cancellation.
+    """
     with _jobs_lock:
         victims = list(_jobs)
     for job in victims:
