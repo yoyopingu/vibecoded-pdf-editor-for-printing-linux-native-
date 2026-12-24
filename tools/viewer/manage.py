@@ -9,11 +9,12 @@ from PyQt6 import sip
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QIntValidator
 from PyQt6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                             QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy,
+                             QLineEdit, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy,
                              QToolButton, QVBoxLayout, QWidget)
 from tools.app_state import AppState
+from tools.export import export_pdf_parts
 from tools.i18n import tr
-from tools.jobs import submit
+from tools.jobs import Cancelled, Progress, submit
 from tools.pagebox import displayed_size, write_view_pages
 from tools.scrollbar import use_slim_scrollbars
 from tools.theme import _TV, _register_themed
@@ -481,7 +482,6 @@ class ManagePanel(QWidget):
         Asks whether to copy or move them. Moving is the case the separate
         "Nach Bereichen..." split button used to cover, and it is easier to do
         by picking the pages you want than by typing ranges into a prompt."""
-        from PyQt6.QtWidgets import QMessageBox
         if not self.model.selected:
             self.status.setText(tr("Zuerst Seiten auswaehlen.")); return
         box = QMessageBox(self)
@@ -701,54 +701,76 @@ class ManagePanel(QWidget):
             self.status.setText(tr('Fehler: {p0}').format(p0=e))
 
     def _split_each(self):
-        from pypdf import PdfWriter
         out_dir = QFileDialog.getExistingDirectory(self, tr("Zielordner waehlen"))
         if not out_dir: return
-        try:
-            stem = os.path.splitext(os.path.basename(self.pdf_path))[0]
-            # If pages are selected only split those, otherwise split all in model order
-            uids = ([uid for uid in self.model.order if uid in self.model.selected]
-                    if self.model.selected else list(self.model.order))
-            for i, uid in enumerate(uids):
-                src_path, orig = self.model.page_source(uid, self.pdf_path)
-                w = PdfWriter()
-                write_view_pages(w, [(src_path, orig)],
-                                 [self.model.get_rotation(uid)])
-                p = os.path.join(out_dir, f"{stem}_seite{i+1:03d}.pdf")
-                with open(p, "wb") as f: w.write(f)
-            self.status.setText(f"OK: {len(uids)} {tr('Dateien erstellt')}")
-        except Exception as e:
-            logging.exception("manage: _split_each failed")
-            self.status.setText(tr('Fehler: {p0}').format(p0=e))
+        self._split_to_files(out_dir, 1, "seite")
 
     def _split_n(self):
         from PyQt6.QtWidgets import QInputDialog
-        from pypdf import PdfWriter
         n, ok = QInputDialog.getInt(self, tr("Seiten pro Teil"),
                                     tr("Wie viele Seiten pro Datei?"), 1, 1, 9999)
         if not ok: return
         out_dir = QFileDialog.getExistingDirectory(self, tr("Zielordner waehlen"))
         if not out_dir: return
-        try:
-            stem = os.path.splitext(os.path.basename(self.pdf_path))[0]
-            uids = ([uid for uid in self.model.order if uid in self.model.selected]
-                    if self.model.selected else list(self.model.order))
-            chunk = 0
-            for start in range(0, len(uids), n):
-                chunk += 1; w = PdfWriter()
-                sources = []
-                rotations = []
-                for uid in uids[start:start+n]:
-                    src_path, orig = self.model.page_source(uid, self.pdf_path)
-                    sources.append((src_path, orig))
-                    rotations.append(self.model.get_rotation(uid))
-                write_view_pages(w, sources, rotations)
-                p = os.path.join(out_dir, f"{stem}_teil{chunk:03d}.pdf")
-                with open(p, "wb") as f: w.write(f)
-            self.status.setText(f"OK: {chunk} {tr('Dateien erstellt')}")
-        except Exception as e:
-            logging.exception("manage: _split_n failed")
-            self.status.setText(tr('Fehler: {p0}').format(p0=e))
+        self._split_to_files(out_dir, n, "teil")
+
+    def _split_to_files(self, out_dir, per_file, suffix):
+        active = getattr(self.tab, '_export_job', None)
+        if active is not None and not active.is_finished:
+            self.status.setText(tr("Vorgang läuft bereits — bitte warten."))
+            return
+        uids = [uid for uid in self.model.order
+                if not self.model.selected or uid in self.model.selected]
+        if not uids:
+            self.status.setText(tr("Keine PDF geladen."))
+            return
+        sources = tuple((*self.model.page_source(uid, self.pdf_path),
+                         self.model.get_rotation(uid)) for uid in uids)
+        parts = tuple(sources[i:i + per_file] for i in range(0, len(sources), per_file))
+        stem = os.path.splitext(os.path.basename(self.pdf_path))[0]
+        targets = tuple(os.path.join(out_dir, f"{stem}_{suffix}{i + 1:03d}.pdf")
+                        for i in range(len(parts)))
+        # Include unselected pages: replacing any live source breaks its indexes.
+        protected = tuple(self.model.page_source(uid, self.pdf_path)[0]
+                          for uid in self.model.order)
+        protected_paths = {os.path.realpath(path) for path in protected}
+        if any(os.path.realpath(path) in protected_paths for path in targets):
+            self.status.setText(tr('Wählen Sie für den Export einen anderen Dateinamen.'))
+            return
+        if any(os.path.lexists(path) for path in targets):
+            if QMessageBox.question(self, tr('Speichern als'),
+                                    tr('Vorhandene Dateien überschreiben?'),
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return
+        progress = QProgressDialog(tr('Datei wird konvertiert …'), tr('Abbrechen'), 0, 0, self.tab)
+        progress.setWindowTitle(tr('Speichern als'))
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.show()
+
+        def alive():
+            return not sip.isdeleted(self) and not sip.isdeleted(self.tab)
+
+        def done(paths):
+            if alive():
+                self.status.setText(f"OK: {len(paths)} {tr('Dateien erstellt')}")
+
+        def error(exc):
+            if alive() and not isinstance(exc, Cancelled):
+                self.status.setText(tr('Fehler: {p0}').format(p0=exc))
+                QMessageBox.warning(self, tr('Speichern als'), str(exc))
+
+        def finished():
+            if not sip.isdeleted(progress):
+                progress.close()
+                progress.deleteLater()
+
+        job = submit(lambda task: export_pdf_parts(parts, targets, protected, Progress(task)),
+                     owner=self.tab, name='split-pdf', on_done=done, on_error=error,
+                     on_finished=finished)
+        self.tab._export_job = job
+        progress.canceled.connect(job.cancel)
 
 
 def _pages_with_orientation(job, sources, portrait):

@@ -1188,6 +1188,7 @@ _EN: dict[str, str] = {
     'noch kein PDF/X':
         'not PDF/X yet',
     "Keine PDF geladen.": "No PDF loaded.",
+    "Eine oder mehrere Seiten konnten nicht gelesen werden.": "One or more pages could not be read.",
     "Keine Seiten ausgewaehlt.": "No pages selected.",
     "Keine Seiten ausgewaehlt": "No pages selected",
     "Kein Ausgabepfad angegeben.": "No output path specified.",

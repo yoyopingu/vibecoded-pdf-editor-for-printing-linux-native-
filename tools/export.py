@@ -377,6 +377,32 @@ def _publish(staged, destinations, report):
             shutil.rmtree(backup_dir, ignore_errors=True)
 
 
+def export_pdf_parts(parts, destinations, protected_sources, report):
+    """Write page groups as one recoverable publication of numbered PDFs."""
+    if not parts or len(parts) != len(destinations) or any(not part for part in parts):
+        raise ValueError(tr('Keine PDF geladen.'))
+    protected = {os.path.realpath(path) for path in protected_sources}
+    if any(os.path.realpath(path) in protected for path in destinations):
+        raise ValueError(tr('Wählen Sie für den Export einen anderen Dateinamen.'))
+    with tempfile.TemporaryDirectory(prefix='.copyshop-export-',
+                                     dir=os.path.dirname(os.path.abspath(destinations[0]))) as stage:
+        staged = []
+        for index, part in enumerate(parts):
+            report.check()
+            writer = PdfWriter()
+            write_view_pages(writer, [(path, page) for path, page, _ in part],
+                             [rotation for _, _, rotation in part], check=report.check)
+            if len(writer.pages) != len(part):
+                raise ValueError(tr('Eine oder mehrere Seiten konnten nicht gelesen werden.'))
+            path = os.path.join(stage, f'{index:05d}.pdf')
+            with open(path, 'wb') as stream:
+                writer.write(stream)
+            staged.append(path)
+        report.check()
+        _publish(staged, destinations, report)
+    return destinations
+
+
 def export_document(sources, path, fmt, report, dpi=300, *, quality=95, compression=None):
     """Stage everything before replacing any destination; failure/cancellation
     must leave existing files intact. Render one page at a time to bound memory.

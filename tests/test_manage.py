@@ -211,6 +211,39 @@ def test_extract_preserves_source_and_existing_destination_on_failure():
         QFileDialog.getSaveFileName, PdfWriter.write = real_dialog, real_write
 
 
+def test_split_numbered_files_confirms_overwrite_and_uses_selected_view():
+    import tempfile
+    from PyQt6.QtWidgets import QMessageBox
+
+    tab, panel = _manage(3, "mgr_numbered.pdf")
+    uid = tab.model.order[2]
+    tab.model.selected = {uid, tab.model.order[0]}
+    tab.model.rotations[uid] = 90
+    real_question = QMessageBox.question
+    try:
+        with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+            first = os.path.join(folder, 'mgr_numbered_seite001.pdf')
+            second = os.path.join(folder, 'mgr_numbered_seite002.pdf')
+            with open(first, 'wb') as stream:
+                stream.write(b'existing')
+            QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.No)
+            panel._split_to_files(folder, 1, 'seite')
+            assert open(first, 'rb').read() == b'existing'
+            assert not os.path.exists(second)
+            QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
+            panel._split_to_files(folder, 1, 'seite')
+            assert _wait_for(lambda: tab._export_job.is_finished)
+            assert _wait_for(lambda: os.path.exists(second))
+            assert _page_labels(first) == ['P1']
+            assert _page_labels(second) == ['P3']
+            assert PdfReader(second).pages[0].rotation == 90
+    finally:
+        QMessageBox.question = real_question
+        tab.cancel_render_work()
+        tab.deleteLater()
+        _app.processEvents()
+
+
 def test_manage_open_as_tab_copies_or_moves():
     """"Als neuen Tab oeffnen" asks whether the pages should stay. Moving them is
     what the removed "Nach Bereichen..." split was for, only driven by picking

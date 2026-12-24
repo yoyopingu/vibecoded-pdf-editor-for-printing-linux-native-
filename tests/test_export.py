@@ -12,7 +12,7 @@ from reportlab.pdfgen import canvas
 from PyQt6.QtWidgets import QMessageBox
 
 from tests.support import _TMP, _app, _open_single_view, _wait_for
-from tools.export import export_formats, resolve_export, output_paths, export_document, _snapshot
+from tools.export import export_formats, resolve_export, output_paths, export_document, export_pdf_parts, _snapshot
 from tools.jobs import Cancelled, null_progress
 
 
@@ -74,6 +74,32 @@ def test_export_rejects_stale_page_indices_without_replacing_output():
         else:
             raise AssertionError('export silently omitted the missing page')
         assert Path(out).read_bytes() == b'existing output'
+
+
+def test_split_parts_stage_all_pages_and_reject_stale_sources():
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = _fixture(folder)
+        targets = [os.path.join(folder, 'part1.pdf'), os.path.join(folder, 'part2.pdf')]
+        for path in targets:
+            Path(path).write_bytes(b'old output')
+        parts = (((source, 1, 90),), ((source, 99, 0),))
+        try:
+            export_pdf_parts(parts, targets, [source], null_progress())
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('missing page was silently omitted')
+        assert all(Path(path).read_bytes() == b'old output' for path in targets)
+        parts = (((source, 1, 90),), ((source, 0, 0),))
+        export_pdf_parts(parts, targets, [source], null_progress())
+        assert [PdfReader(path).pages[0].extract_text().strip() for path in targets] == ['PAGE 2', 'PAGE 1']
+        assert PdfReader(targets[0]).pages[0].rotation == 90
+        try:
+            export_pdf_parts((parts[0],), [source], [source], null_progress())
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('live source was replaced')
 
 
 def test_snapshot_clips_crop_box_to_media_box():
