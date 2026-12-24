@@ -1,6 +1,7 @@
 """The page manager controls and commands on the live PageModel."""
 import logging
 import os
+import shutil
 import tempfile
 from contextlib import ExitStack
 
@@ -24,6 +25,9 @@ from tools.viewer.shortcuts import ThumbGridShortcutFilter
 # Blank pages can be copied to another tab. Their source files must survive
 # the originating tab and its undo history.
 _blank_sources = None
+# Inserted pages can outlive their originating tab through clipboard copies or
+# undo history, so their immutable source copies live until application exit.
+_inserted_sources = None
 
 
 class ManagePanel(QWidget):
@@ -363,7 +367,9 @@ class ManagePanel(QWidget):
         self.model.order       = order
         self.model.rotations   = rotations
         self.model.src         = model_src
-        self.model._next_uid   = next_uid
+        # Single-page crop/text undo commands also address UIDs. Reusing an ID
+        # after undoing an insertion could apply an old edit to a different page.
+        self.model._next_uid   = max(self.model._next_uid, next_uid)
         self.model.foreign_src = foreign_src
         self.model.selected.clear()
         if pdf_path and pdf_path != self.pdf_path:
@@ -633,48 +639,48 @@ class ManagePanel(QWidget):
         paths, _ = QFileDialog.getOpenFileNames(
             self, tr("PDF(s) einfuegen"), "", tr("PDF Dateien (*.pdf)"))
         if not paths: return
+        global _inserted_sources
+        folder = None
         try:
-            from pypdf import PdfReader, PdfWriter
+            from pypdf import PdfReader
+            if _inserted_sources is None:
+                _inserted_sources = tempfile.TemporaryDirectory(prefix="copyshop_insert_")
+            folder = tempfile.mkdtemp(dir=_inserted_sources.name)
             ins_sources = []
-            for p in paths:
-                n = len(PdfReader(p, strict=False).pages)
-                ins_sources.extend((p, i) for i in range(n))
+            copies = {}
+            for path in paths:
+                if path not in copies:
+                    copy = os.path.join(folder, f'{len(copies)}.pdf')
+                    shutil.copyfile(path, copy)
+                    with open(copy, 'rb') as stream:
+                        n = len(PdfReader(stream, strict=False).pages)
+                    copies[path] = (copy, n)
+                copy, n = copies[path]
+                ins_sources.extend((copy, i) for i in range(n))
             n_ins = len(ins_sources)
+            if not n_ins:
+                shutil.rmtree(folder)
+                return
             if self.model.selected:
                 positions = [i for i, u in enumerate(self.model.order)
                              if u in self.model.selected]
                 insert_at = max(positions) + 1
             else:
                 insert_at = len(self.model.order)
-            # Neue UIDs für die eingefügten Seiten
-            # pdf_path bleibt — wir hängen neue Seiten an die bestehende Datei
-            # Einfachster Weg: Neue PDF bauen, Model neu initialisieren
-            writer = PdfWriter()
-            sources = []
-            rotations = []
-            for i, uid in enumerate(self.model.order):
-                if i == insert_at:
-                    sources.extend(ins_sources)
-                    rotations.extend([0] * len(ins_sources))
-                src_path, orig = self.model.page_source(uid, self.pdf_path)
-                sources.append((src_path, orig))
-                rotations.append(self.model.get_rotation(uid))
-            if insert_at >= len(self.model.order):
-                sources.extend(ins_sources)
-                rotations.extend([0] * len(ins_sources))
-            write_view_pages(writer, sources, rotations)
-            tmp = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False).name
-            with open(tmp, "wb") as f: writer.write(f)
-            from pypdf import PdfReader as PR
-            n_new = len(PR(tmp).pages)
-            # Model neu aufbauen mit frischen UIDs
             self._save_history()
-            self.model.__init__(n_new)
-            self.model.selected.clear()
-            self._swap_source(tmp)
+            new_uids = []
+            for source, page in ins_sources:
+                uid = self.model._new_uid()
+                self.model.src[uid] = page
+                self.model.foreign_src[uid] = (source, page)
+                new_uids.append(uid)
+            self.model.order[insert_at:insert_at] = new_uids
+            folder = None  # retained while pasted pages or history can use it
             self.grid._rebuild(); self.grid.order_changed.emit()
             self.status.setText(tr('{p0} Seite(n) eingefuegt.').format(p0=n_ins))
         except Exception as e:
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
             logging.exception("manage: _insert_from_file failed")
             self.status.setText(tr('Fehler: {p0}').format(p0=e))
 

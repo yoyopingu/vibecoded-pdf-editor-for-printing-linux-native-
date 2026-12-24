@@ -324,6 +324,85 @@ def test_manage_inserts_several_files_at_once():
         ["P1", "X1", "X2", "Y1", "P2", "P3"]
 
 
+def test_insert_preserves_page_identity_and_owns_copied_source():
+    import shutil
+    import tempfile
+    from PyQt6.QtWidgets import QFileDialog
+    from tools.viewer.single_page import _PageSourceCommand
+
+    tab, panel = _manage(3, 'mgr_insert_identity.pdf')
+    original = list(tab.model.order)
+    # A previous single-page edit addresses the last UID, not its position.
+    edited = (FX['normal'], 0)
+    tab.single._quick_crop_undo.push(_PageSourceCommand(
+        tab.single, tab.model, {original[2]: None}, {original[2]: edited}, '', ''))
+    real_dialog = QFileDialog.getOpenFileNames
+    try:
+        with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+            inserted = os.path.join(folder, 'inserted.pdf')
+            shutil.copyfile(FX['normal'], inserted)
+            QFileDialog.getOpenFileNames = staticmethod(lambda *a, **k: ([inserted], ''))
+            tab.model.selected = {original[0]}
+            panel._insert_from_file()
+            assert [uid for uid in tab.model.order if uid in original] == original
+            added = [uid for uid in tab.model.order if uid not in original]
+            assert added and tab.model.foreign_src[original[2]] == edited
+            source_copy, _ = tab.model.foreign_src[added[0]]
+            os.unlink(inserted)
+            assert os.path.isfile(source_copy)
+            tab.single._quick_crop_undo.undo()
+            assert original[2] not in tab.model.foreign_src
+            assert tab.model.foreign_src[added[0]][0] == source_copy
+            panel._undo()
+            assert tab.model.order == original
+            panel._redo()
+            assert tab.model.order[1:1 + len(added)] == added
+            assert os.path.isfile(tab.model.foreign_src[added[0]][0])
+    finally:
+        QFileDialog.getOpenFileNames = real_dialog
+        tab.cancel_render_work()
+        tab.deleteLater()
+        _app.processEvents()
+
+
+def test_manager_undo_never_reuses_page_identity():
+    tab, panel = _manage(2, 'mgr_uid_history.pdf')
+    try:
+        panel._insert_blank()
+        first_uid = tab.model.order[-1]
+        panel._undo()
+        panel._insert_blank()
+        assert tab.model.order[-1] > first_uid
+    finally:
+        tab.cancel_render_work()
+        tab.deleteLater()
+        _app.processEvents()
+
+
+def test_insert_invalid_file_leaves_view_and_history_unchanged():
+    import tempfile
+    from PyQt6.QtWidgets import QFileDialog
+
+    tab, panel = _manage(2, 'mgr_insert_bad.pdf')
+    before = list(tab.model.order)
+    real_dialog = QFileDialog.getOpenFileNames
+    try:
+        with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+            bad = os.path.join(folder, 'invalid.pdf')
+            with open(bad, 'wb') as stream:
+                stream.write(b'not a PDF')
+            QFileDialog.getOpenFileNames = staticmethod(lambda *a, **k: ([FX['normal'], bad], ''))
+            panel._insert_from_file()
+            assert tab.model.order == before
+            assert not tab.model.foreign_src
+            assert not panel._history
+    finally:
+        QFileDialog.getOpenFileNames = real_dialog
+        tab.cancel_render_work()
+        tab.deleteLater()
+        _app.processEvents()
+
+
 def test_manage_panel_has_no_duplicate_actions():
     """Saving moved to Datei ▸ and merge folded into insert-from-file. Those
     buttons must be gone from the sidebar, not merely hidden, and Strg+S must be

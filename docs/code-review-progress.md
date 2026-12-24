@@ -24,7 +24,8 @@ may contain further reviews, but their scope has not been reconstructed here.
 | Shell and plugins | Single-instance message framing; read-only plugin discovery. | Most shell, settings, input handling, crash reporting and plugin behavior remain unchecked. |
 | Page selection | Bounds for large page-selection ranges in `tools/viewer/model.py`. | Most of the viewer, page manager, text editor, tab and drag/drop code remains to be swept. |
 | Page-manager opening and extraction | Traced model mutations, manager history and the two selected-page-to-tab paths; consolidated opening so a move removes pages only after the destination opens. Selected-page extraction now uses the staged tab writer and refuses to replace a source used by the current view. | This was a targeted pass, not a complete undo, save, clipboard or cross-tab audit. See follow-up findings below. |
-| Page-manager numbered split | Consolidated split-each and split-every-N into one tab-owned background job. Captures selected page sources and turns, confirms replacement, protects the current model's sources, rejects missing pages, stages every output and uses export's rollback/recovery publication. | Protection is limited to the current model's sources, not every open tab; source files can still change after the job captures their paths. Clipboard and insertion remain unresolved below. |
+| Page-manager numbered split | Consolidated split-each and split-every-N into one tab-owned background job. Captures selected page sources and turns, confirms replacement, protects the current model's sources, rejects missing pages, stages every output and uses export's rollback/recovery publication. | Protection is limited to the current model's sources, not every open tab; source files can still change after the job captures their paths. |
+| Page-manager insertion and IDs | File insertion now copies and validates inserted PDFs before changing the model, retains their source files across tab and undo lifetimes, and preserves existing page IDs and sources. Manager undo/redo never reuses a previously allocated ID, protecting single-page edit commands. | Inserted PDF copies are retained until process exit and are copied synchronously on the GUI thread; large imports and disk usage need further work. Broader interactions between the separate manager and single-page undo histories still need review. |
 | Booklet and N-up imposition | Mixed-size unscaled booklet geometry, annotation flattening checks, and staged booklet publication. | Geometry, marks, all ordering modes and the wider crop/scale pipeline have not received a complete review. |
 | Document export | Snapshot completeness and visible boxes; per-page render isolation; EPUB reader cleanup; overwrite confirmation for dangling symlinks; rollback, recovery and cancellation during publication. | Format-specific fidelity, uncommon filesystems, concurrent filesystem changes and other UI paths still need review. |
 | Other tool output | Staged publication for forms, CMYK, compression, PDF/X and page numbering; page-count validation where fixed. | These changes reviewed specific failure paths, not the full implementation of those tools. |
@@ -41,6 +42,10 @@ The page-manager opening and extraction changes passed `tests/run.py manage`
 The numbered split changes passed `tests/run.py manage` (25 tests),
 `tests/run.py export` (24 tests), and `tests/run.py hygiene` (5 tests).
 
+The insertion and ID changes passed `tests/run.py manage` (28 tests),
+`tests/run.py crop_draw` (5 tests), `tests/run.py text_edit` (8 tests), and
+`tests/run.py hygiene` (5 tests).
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
@@ -48,9 +53,10 @@ The numbered split changes passed `tests/run.py manage` (25 tests),
   are pasted or make those indexes invalid. Design a snapshot with an owned
   lifetime that also survives pasting into another tab and undo/redo; account
   for the cost of flattening large selections on the GUI thread.
-- File insertion rebuilds the entire model and replaces its source with a
-  temporary PDF. Audit its interactions with UID-based single-page history,
-  clipboard sources and failures before attempting structural changes.
+- Audit interactions between manager snapshots and the separate single-page
+  undo stack when the user alternates views and undoes older edits. Insertion
+  no longer rebuilds the model, but the history systems still hold independent
+  snapshots of page sources.
 
 ## Suggested next sections
 
