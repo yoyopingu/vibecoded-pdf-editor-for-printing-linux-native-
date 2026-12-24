@@ -496,10 +496,13 @@ Plugin replacement now copies into a temporary directory on the destination
 filesystem and only replaces the installed file after the copy succeeds;
 dangling destination symlinks also trigger the replacement confirmation.
 `tests/run.py tools_misc hygiene` passed 36 tests, including failed-copy and
-symlink cases. Discovery still imports and executes plugin modules when the
-manager refreshes, even though its UI says plugins become active on restart;
-separating metadata discovery from execution needs a compatible plugin design
-and was not addressed by this publication fix.
+symlink cases. A subsequent lifecycle pass separated directory listing from
+plugin loading: manager refresh and installation now display filenames without
+executing modules; startup discovery still imports them. Dynamic plugin names
+and descriptions are no longer displayed in the manager before startup.
+The form-field loader and PDF encryption probe also close their pypdf readers
+deterministically. `tests/run.py tools_misc temp_ownership hygiene` passed 56
+tests, and the isolated restricted/locked PDF app test passed separately.
 
 Quick-crop now closes its PDF writer on both invalid selections and successful
 writes. The file-merge path now appends whole source documents rather than

@@ -42,12 +42,12 @@ def encryption_state(path):
     """
     try:
         from pypdf import PdfReader
-        reader = PdfReader(path, strict=False)
-        if not reader.is_encrypted:
-            return "open"
-        # A non-zero PasswordType means the empty password was accepted, as
-        # either the user or the owner. That is the restricted case.
-        return "restricted" if reader.decrypt("") else "locked"
+        with PdfReader(path, strict=False) as reader:
+            if not reader.is_encrypted:
+                return "open"
+            # A non-zero PasswordType means the empty password was accepted, as
+            # either the user or the owner. That is the restricted case.
+            return "restricted" if reader.decrypt("") else "locked"
     except Exception:
         logging.debug("could not read the encryption state of %s", path,
                       exc_info=True)

@@ -21,9 +21,8 @@ def _install_plugin(src, dest):
         os.replace(candidate, dest)
 
 
-def discover_plugins(plugin_dir=PLUGIN_DIR):
-    # Discovery runs during window construction, including from read-only
-    # installations. Creating the directory belongs to install/open, not scan.
+def _plugin_files(plugin_dir):
+    """List installed files without importing or executing them."""
     try:
         filenames = sorted(os.listdir(plugin_dir))
     except FileNotFoundError:
@@ -31,9 +30,14 @@ def discover_plugins(plugin_dir=PLUGIN_DIR):
     except OSError:
         logging.warning("Could not read plugin directory %s", plugin_dir, exc_info=True)
         return []
+    return [name for name in filenames if name.endswith('.py') and not name.startswith('_')]
+
+
+def discover_plugins(plugin_dir=PLUGIN_DIR):
+    # Discovery runs during window construction, including from read-only
+    # installations. Creating the directory belongs to install/open, not scan.
     results = []
-    for fname in filenames:
-        if not fname.endswith(".py") or fname.startswith("_"): continue
+    for fname in _plugin_files(plugin_dir):
         fpath = os.path.join(plugin_dir, fname)
         try:
             spec   = importlib.util.spec_from_file_location(f"plugins.{fname[:-3]}", fpath)
@@ -83,23 +87,22 @@ class PluginManagerPanel(BasePanel):
 
     def _refresh(self):
         self.plugin_list.clear()
-        plugins = discover_plugins()
+        # Refresh and installation must not run arbitrary plugin module code:
+        # the interface promises that plugins become active on the next launch.
+        plugins = _plugin_files(PLUGIN_DIR)
         if not plugins:
             self.plugin_list.addItem(tr("  (keine Plugins installiert)")); return
-        for label, cls in plugins:
-            item = QListWidgetItem("  " + label.strip())
-            item.setData(Qt.ItemDataRole.UserRole, cls)
+        for filename in plugins:
+            item = QListWidgetItem("  " + filename)
+            item.setData(Qt.ItemDataRole.UserRole, filename)
             self.plugin_list.addItem(item)
 
     def _show_details(self, current, _):
         if not current: return
-        cls = current.data(Qt.ItemDataRole.UserRole)
-        if not cls: return
+        filename = current.data(Qt.ItemDataRole.UserRole)
+        if not filename: return
         self.detail.setPlainText(
-            tr("Name:    {p0}\nTitel:   {p1}\nInfo:    {p2}").format(
-                p0=getattr(cls,'PLUGIN_NAME','—'),
-                p1=getattr(cls,'TITLE','—'),
-                p2=getattr(cls,'SUBTITLE','—')))
+            tr("Datei: {p0}\nPlugins werden beim Start geladen.").format(p0=filename))
 
     def _install(self):
         from PyQt6.QtWidgets import QMessageBox

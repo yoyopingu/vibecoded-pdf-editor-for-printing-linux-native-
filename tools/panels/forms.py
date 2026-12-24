@@ -258,7 +258,12 @@ def _read_fields(src, report):
     thread, in _load_done."""
     from pypdf import PdfReader
     report(tr("Lese Formularfelder …"))
-    fields = PdfReader(src, strict=False).get_fields()
+    with PdfReader(src, strict=False) as reader:
+        return _form_field_data(reader.get_fields())
+
+
+def _form_field_data(fields):
+    """Convert reader-owned field objects into plain data while it is open."""
     if not fields:
         return []
     result = []

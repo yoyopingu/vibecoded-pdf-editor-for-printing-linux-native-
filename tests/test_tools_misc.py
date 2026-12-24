@@ -863,6 +863,30 @@ def test_plugin_discovery_tolerates_missing_or_unreadable_directory():
             assert discover_plugins(root) == []
 
 
+def test_plugin_manager_refresh_does_not_execute_plugin_modules():
+    from unittest.mock import patch
+    import tools.plugin_manager as plugins
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        marker = os.path.join(root, 'executed')
+        with open(os.path.join(root, 'tool.py'), 'w') as stream:
+            stream.write('open(%r, "w").write("executed")\n' % marker)
+        with patch.object(plugins, 'PLUGIN_DIR', root):
+            panel = plugins.PluginManagerPanel()
+            try:
+                panel._refresh()
+                assert panel.plugin_list.count() == 1
+                panel.plugin_list.setCurrentRow(0)
+                assert 'tool.py' in panel.detail.toPlainText()
+                assert not os.path.exists(marker)
+            finally:
+                panel.close()
+                panel.deleteLater()
+                _app.processEvents()
+        plugins.discover_plugins(root)
+        assert os.path.exists(marker)
+
+
 def test_plugin_replacement_stages_before_replacing_existing_file():
     from unittest.mock import patch
     from tools.plugin_manager import _install_plugin
