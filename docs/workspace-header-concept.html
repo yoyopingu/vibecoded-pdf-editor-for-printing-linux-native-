@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Folio — Workspace Header Concept</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d1420;
+      --chrome: #111c2c;
+      --chrome-deep: #0b1422;
+      --panel: #152236;
+      --panel-raised: #1a2a40;
+      --workspace: #0f1827;
+      --text: #edf3fb;
+      --muted: #8e9cb0;
+      --faint: #5f7088;
+      --line: #26364b;
+      --line-soft: #1d2c40;
+      --accent: #5b96f7;
+      --accent-strong: #3478e5;
+      --accent-soft: rgba(91, 150, 247, .13);
+      --hover: rgba(255, 255, 255, .055);
+      --shadow: 0 18px 50px rgba(0, 0, 0, .28);
+      --paper: #fff;
+      --ink: #26303a;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg: #dfe6ef;
+      --chrome: #f8fafc;
+      --chrome-deep: #edf2f7;
+      --panel: #fff;
+      --panel-raised: #f1f5f9;
+      --workspace: #e8edf3;
+      --text: #172334;
+      --muted: #5d6c80;
+      --faint: #8492a4;
+      --line: #d4dde8;
+      --line-soft: #e4eaf1;
+      --accent: #246fdf;
+      --accent-strong: #185fc9;
+      --accent-soft: rgba(36, 111, 223, .10);
+      --hover: rgba(23, 35, 52, .05);
+      --shadow: 0 18px 50px rgba(40, 58, 80, .16);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 980px;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 34px;
+      overflow: auto;
+      background:
+        radial-gradient(circle at 15% 0%, rgba(77, 141, 245, .12), transparent 34%),
+        var(--bg);
+      color: var(--text);
+      font-family: Inter, "Noto Sans", "Segoe UI", sans-serif;
+      font-size: 13px;
+      transition: background .2s, color .2s;
+    }
+    button { font: inherit; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
+
+    .concept-label {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    .concept-label::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 4px var(--accent-soft);
+    }
+
+    .app {
+      width: min(1440px, calc(100vw - 68px));
+      height: min(860px, calc(100vh - 92px));
+      min-height: 650px;
+      display: grid;
+      grid-template-rows: 56px 58px 48px 1fr 30px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--chrome);
+      box-shadow: var(--shadow);
+    }
+
+    /* Row 1: identity and application-level actions share one calm title row. */
+    .titlebar {
+      display: flex;
+      align-items: center;
+      gap: 26px;
+      padding: 0 12px 0 18px;
+      background: var(--chrome-deep);
+      border-bottom: 1px solid var(--line-soft);
+      user-select: none;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 190px; }
+    .brand-mark {
+      width: 30px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      color: white;
+      border-radius: 7px;
+      background: linear-gradient(145deg, #67a2fa, #326fd4);
+      box-shadow: 0 4px 12px rgba(45, 112, 216, .28);
+    }
+    .brand-mark svg { width: 20px; height: 20px; stroke-width: 1.6; }
+    .brand-name { font-size: 17px; font-weight: 750; letter-spacing: -.02em; }
+    .version { color: var(--faint); font-size: 10px; font-weight: 600; align-self: flex-start; margin-top: 15px; margin-left: -5px; }
+    .menus { display: flex; align-items: center; gap: 3px; }
+    .menu {
+      border: 0;
+      border-radius: 6px;
+      padding: 7px 11px;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+    }
+    .menu:hover, .menu[aria-expanded="true"] { color: var(--text); background: var(--hover); }
+    .title-spacer { flex: 1; }
+    .file-state { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; margin-right: 8px; }
+    .file-state-dot { width: 6px; height: 6px; border-radius: 50%; background: #45b97c; }
+    .theme-toggle, .window-button {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border: 0;
+      border-radius: 7px;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+    }
+    .theme-toggle:hover, .window-button:hover { color: var(--text); background: var(--hover); }
+    .window-controls { display: flex; gap: 1px; padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); }
+    .window-button.close:hover { color: #fff; background: #c94b55; }
+    .sun { display: none; }
+    html[data-theme="light"] .sun { display: block; }
+    html[data-theme="light"] .moon { display: none; }
+
+    /* Row 2: workspaces become one segmented control; document actions stay right. */
+    .workspacebar {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      padding: 0 18px;
+      background: var(--chrome);
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .workspaces {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      padding: 4px;
+      border: 1px solid var(--line-soft);
+      border-radius: 10px;
+      background: var(--chrome-deep);
+    }
+    .workspace {
+      height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 14px;
+      border: 0;
+      border-radius: 7px;
+      color: var(--muted);
+      background: transparent;
+      font-weight: 550;
+      cursor: pointer;
+      transition: color .15s, background .15s, box-shadow .15s;
+    }
+    .workspace:hover { color: var(--text); background: var(--hover); }
+    .workspace.active {
+      color: var(--text);
+      background: var(--panel-raised);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, .18), inset 0 0 0 1px var(--line);
+    }
+    .workspace.active svg { color: var(--accent); }
+    .shortcut { color: var(--faint); font-size: 10px; font-weight: 500; margin-left: 4px; }
+    .document-meta { min-width: 0; display: flex; align-items: center; gap: 8px; color: var(--muted); }
+    .document-meta svg { width: 15px; height: 15px; color: var(--faint); }
+    .document-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta-divider { width: 1px; height: 16px; background: var(--line); margin: 0 3px; }
+    .workspace-spacer { flex: 1; }
+    .history { display: flex; gap: 3px; padding-right: 12px; border-right: 1px solid var(--line); }
+    .icon-button {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+    }
+    .icon-button:hover { color: var(--text); border-color: var(--line); background: var(--panel-raised); }
+    .icon-button:disabled { opacity: .35; cursor: default; }
+    .print-button {
+      height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 16px;
+      border: 1px solid rgba(255, 255, 255, .12);
+      border-radius: 8px;
+      color: #fff;
+      background: linear-gradient(180deg, var(--accent), var(--accent-strong));
+      box-shadow: 0 3px 10px rgba(36, 111, 223, .22);
+      font-weight: 650;
+      cursor: pointer;
+    }
+    .print-button:hover { filter: brightness(1.08); }
+    .print-button:active { transform: translateY(1px); }
+
+    /* Row 3: tabs read as documents, not as another navigation menu. */
+    .tabstrip {
+      display: flex;
+      align-items: end;
+      gap: 6px;
+      padding: 7px 14px 0;
+      background: var(--chrome-deep);
+      border-bottom: 1px solid var(--line);
+    }
+    .document-tab {
+      position: relative;
+      width: 208px;
+      height: 40px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 0 8px 0 12px;
+      border: 1px solid transparent;
+      border-bottom: 0;
+      border-radius: 9px 9px 0 0;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+    }
+    .document-tab:hover { color: var(--text); background: var(--hover); }
+    .document-tab.active {
+      color: var(--text);
+      border-color: var(--line);
+      background: var(--workspace);
+    }
+    .document-tab.active::after {
+      content: "";
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      top: -1px;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+    .pdf-icon { color: #e46f67; }
+    .document-tab.active .pdf-icon { color: var(--accent); }
+    .tab-copy { min-width: 0; flex: 1; text-align: left; }
+    .tab-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+    .tab-detail { display: block; margin-top: 2px; color: var(--faint); font-size: 9px; }
+    .tab-close {
+      width: 23px;
+      height: 23px;
+      display: grid;
+      place-items: center;
+      padding: 0;
+      border: 0;
+      border-radius: 5px;
+      color: var(--faint);
+      background: transparent;
+      cursor: pointer;
+      opacity: 0;
+    }
+    .tab-close svg { width: 13px; height: 13px; }
+    .document-tab:hover .tab-close, .document-tab.active .tab-close { opacity: 1; }
+    .tab-close:hover { color: var(--text); background: var(--hover); }
+    .new-tab {
+      width: 32px;
+      height: 32px;
+      margin: 0 0 4px 2px;
+      display: grid;
+      place-items: center;
+      border: 1px dashed var(--line);
+      border-radius: 7px;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+    }
+    .new-tab:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+    .tab-spacer { flex: 1; }
+    .tab-hint { align-self: center; padding-bottom: 7px; color: var(--faint); font-size: 10px; }
+
+    .body { min-height: 0; display: grid; grid-template-columns: 220px 1fr; }
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 18px 12px 12px;
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+    }
+    .sidebar-heading { padding: 0 10px 12px; color: var(--faint); font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .tool-list { display: grid; gap: 4px; }
+    .tool {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      width: 100%;
+      height: 39px;
+      padding: 0 11px;
+      border: 0;
+      border-radius: 7px;
+      color: var(--muted);
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+    }
+    .tool svg { width: 16px; height: 16px; }
+    .tool:hover { color: var(--text); background: var(--hover); }
+    .tool.active { color: var(--text); background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
+    .tool.active svg { color: var(--accent); }
+    .sidebar-note {
+      margin-top: auto;
+      padding: 13px;
+      border: 1px solid var(--line-soft);
+      border-radius: 9px;
+      color: var(--muted);
+      background: var(--chrome-deep);
+      font-size: 11px;
+      line-height: 1.55;
+    }
+    .sidebar-note strong { display: block; margin-bottom: 3px; color: var(--text); font-size: 11px; }
+
+    .viewer { min-width: 0; min-height: 0; display: grid; grid-template-rows: 1fr 46px; background: var(--workspace); }
+    .canvas {
+      position: relative;
+      min-height: 0;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      padding: 30px;
+      background-image: radial-gradient(var(--line-soft) .7px, transparent .7px);
+      background-size: 18px 18px;
+    }
+    .paper {
+      position: relative;
+      width: 390px;
+      height: 480px;
+      max-height: calc(100% - 8px);
+      aspect-ratio: 1 / 1.414;
+      padding: 46px 42px;
+      color: var(--ink);
+      background: var(--paper);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, .28), 0 0 0 1px rgba(0, 0, 0, .08);
+    }
+    .paper-kicker { color: #75808c; font-size: 8px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; }
+    .paper h1 { margin: 16px 0 10px; font-family: Georgia, serif; font-size: 29px; line-height: 1.08; font-weight: 500; }
+    .paper-rule { width: 42px; height: 3px; margin: 20px 0; background: #3478e5; }
+    .paper p { color: #66717c; font-family: Georgia, serif; font-size: 10px; line-height: 1.75; }
+    .paper-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 24px; }
+    .paper-card { height: 74px; padding: 12px; border: 1px solid #dfe3e7; }
+    .paper-card b { display: block; margin-bottom: 7px; font-size: 9px; }
+    .paper-card span { display: block; height: 3px; margin-top: 5px; background: #e8ebee; }
+    .paper-card span:last-child { width: 65%; }
+    .paper-footer { position: absolute; left: 42px; right: 42px; bottom: 30px; display: flex; justify-content: space-between; padding-top: 9px; border-top: 1px solid #e2e5e8; color: #8a949e; font-size: 8px; }
+    .page-badge {
+      position: absolute;
+      right: 24px;
+      bottom: 20px;
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      color: var(--muted);
+      background: var(--chrome);
+      box-shadow: 0 3px 12px rgba(0, 0, 0, .12);
+      font-size: 10px;
+    }
+    .view-controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border-top: 1px solid var(--line);
+      background: var(--chrome);
+      color: var(--muted);
+    }
+    .view-controls .icon-button { width: 29px; height: 29px; }
+    .page-count { min-width: 74px; text-align: center; font-size: 11px; }
+    .zoom-control { display: flex; align-items: center; gap: 5px; margin-left: 14px; padding-left: 16px; border-left: 1px solid var(--line); }
+    .zoom-value { min-width: 44px; text-align: center; font-size: 11px; }
+
+    .statusbar {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      padding: 0 14px;
+      color: var(--faint);
+      background: var(--chrome-deep);
+      border-top: 1px solid var(--line);
+      font-size: 10px;
+    }
+    .statusbar .ready { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+    .ready::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #45b97c; }
+    .status-spacer { flex: 1; }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      z-index: 10;
+      transform: translate(-50%, 16px);
+      padding: 10px 15px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--text);
+      background: var(--panel-raised);
+      box-shadow: var(--shadow);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .18s, transform .18s;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (max-width: 1150px) {
+      body { padding: 26px 18px; place-items: start center; }
+      .app { width: calc(100vw - 36px); }
+      .brand { min-width: 150px; }
+      .file-state, .shortcut, .document-meta, .tab-hint { display: none; }
+      .workspacebar { gap: 10px; }
+      .workspace { padding: 0 11px; }
+      .body { grid-template-columns: 190px 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="concept-label">Folio · Header concept · interactive preview</div>
+
+  <main class="app" aria-label="Folio interface concept">
+    <header class="titlebar">
+      <div class="brand" aria-label="Folio">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4V20H6z"/><path d="M14 3.5V8h4M9 12h6M9 15.5h6"/></svg>
+        </div>
+        <span class="brand-name">Folio</span><span class="version">v0</span>
+      </div>
+      <nav class="menus" aria-label="Application menu">
+        <button class="menu" data-message="Datei menu — concept only">Datei</button>
+        <button class="menu" data-message="Einstellungen menu — concept only">Einstellungen</button>
+        <button class="menu" data-message="Hilfe menu — concept only">Hilfe</button>
+      </nav>
+      <div class="title-spacer"></div>
+      <div class="file-state"><span class="file-state-dot"></span>Alle Änderungen lokal</div>
+      <button class="theme-toggle" id="themeToggle" aria-label="Switch colour theme" title="Hell / Dunkel">
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4 8.5 8.5 0 1 0 20 15.2z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></svg>
+      </button>
+      <div class="window-controls" aria-label="Window controls">
+        <button class="window-button" data-message="Minimieren"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+        <button class="window-button" data-message="Maximieren"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+        <button class="window-button close" data-message="Schließen"><svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
+      </div>
+    </header>
+
+    <section class="workspacebar" aria-label="Workspace toolbar">
+      <div class="workspaces" role="tablist" aria-label="Workspace">
+        <button class="workspace active" role="tab" aria-selected="true" data-view="Vorschau">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/></svg>
+          Vorschau
+        </button>
+        <button class="workspace" role="tab" aria-selected="false" data-view="Seiten verwalten">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          Seiten verwalten <span class="shortcut">⌃⇧O</span>
+        </button>
+        <button class="workspace" role="tab" aria-selected="false" data-view="Layout">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 9v12"/></svg>
+          Layout
+        </button>
+      </div>
+      <div class="document-meta">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v5h4"/></svg>
+        <span>Produktbroschuere_2026.pdf</span><span class="meta-divider"></span><span>A4 · 12 Seiten</span>
+      </div>
+      <div class="workspace-spacer"></div>
+      <div class="history" aria-label="History">
+        <button class="icon-button" data-message="Rückgängig" title="Rückgängig (Strg+Z)"><svg viewBox="0 0 24 24"><path d="m9 7-5 5 5 5M4 12h9a6 6 0 0 1 6 6"/></svg></button>
+        <button class="icon-button" data-message="Wiederholen" title="Wiederholen (Strg+Y)"><svg viewBox="0 0 24 24"><path d="m15 7 5 5-5 5M20 12h-9a6 6 0 0 0-6 6"/></svg></button>
+      </div>
+      <button class="print-button" data-message="Druckdialog öffnen (Strg+P)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7z"/><path d="M17 11h.01"/></svg>
+        Drucken
+      </button>
+    </section>
+
+    <section class="tabstrip" aria-label="Open documents">
+      <div class="document-tab active" role="tab" aria-selected="true" tabindex="0" data-document="Produktbroschuere_2026.pdf">
+        <svg class="pdf-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v5h4"/></svg>
+        <div class="tab-copy"><span class="tab-name">Produktbroschuere_2026.pdf</span><span class="tab-detail">12 Seiten · A4</span></div>
+        <button class="tab-close" aria-label="Dokument schließen" data-message="Dokument geschlossen (Konzept)"><svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
+      </div>
+      <div class="document-tab" role="tab" aria-selected="false" tabindex="0" data-document="Visitenkarten_Entwurf.pdf">
+        <svg class="pdf-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v5h4"/></svg>
+        <div class="tab-copy"><span class="tab-name">Visitenkarten_Entwurf.pdf</span><span class="tab-detail">2 Seiten · 85 × 55 mm</span></div>
+        <button class="tab-close" aria-label="Dokument schließen" data-message="Dokument geschlossen (Konzept)"><svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
+      </div>
+      <button class="new-tab" id="newTab" aria-label="Datei öffnen" title="Datei öffnen (Strg+O)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <div class="tab-spacer"></div>
+      <span class="tab-hint">Dokumente lassen sich hierher ziehen</span>
+    </section>
+
+    <div class="body">
+      <aside class="sidebar">
+        <div class="sidebar-heading">Werkzeuge</div>
+        <div class="tool-list">
+          <button class="tool active" data-message="Broschüre / Ausschießen"><svg viewBox="0 0 24 24"><path d="M3 5h8v14H3zM13 5h8v14h-8zM11 5v14"/></svg>Broschüre / Ausschießen</button>
+          <button class="tool" data-message="Seitenzahlen"><svg viewBox="0 0 24 24"><path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h3"/></svg>Seitenzahlen</button>
+          <button class="tool" data-message="OCR — Texterkennung"><svg viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M7 12h10"/></svg>OCR — Texterkennung</button>
+          <button class="tool" data-message="Formulare / Reduzieren"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h5M8 16h3"/></svg>Formulare / Reduzieren</button>
+          <button class="tool" data-message="Druckvorstufenprüfung"><svg viewBox="0 0 24 24"><path d="m12 3 9 18H3zM12 9v5M12 17h.01"/></svg>Druckvorstufenprüfung</button>
+          <button class="tool" data-message="Farbprofil / CMYK"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>Farbprofil / CMYK</button>
+          <button class="tool" data-message="Datei exportieren"><svg viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4M5 13v7h14v-7"/></svg>Datei exportieren</button>
+        </div>
+        <div class="sidebar-note"><strong>Ruhigere obere Leiste</strong>Identität, Arbeitsbereich und Dokumente haben jetzt jeweils eine klare Ebene.</div>
+      </aside>
+
+      <section class="viewer" aria-label="Document preview">
+        <div class="canvas">
+          <article class="paper">
+            <div class="paper-kicker">Folio Studio · Edition 2026</div>
+            <h1>Ideas, made<br>tangible.</h1>
+            <div class="paper-rule"></div>
+            <p>Thoughtfully crafted print products for people who care about every detail. From the first sketch to the final sheet.</p>
+            <div class="paper-grid">
+              <div class="paper-card"><b>01 — DESIGN</b><span></span><span></span><span></span></div>
+              <div class="paper-card"><b>02 — PRINT</b><span></span><span></span><span></span></div>
+            </div>
+            <div class="paper-footer"><span>FOLIO STUDIO</span><span>01 / 12</span></div>
+          </article>
+          <div class="page-badge" id="viewBadge">Einzelseite · 100 %</div>
+        </div>
+        <div class="view-controls">
+          <button class="icon-button" data-message="Vorherige Seite"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+          <span class="page-count">1 / 12</span>
+          <button class="icon-button" data-message="Nächste Seite"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+          <div class="zoom-control">
+            <button class="icon-button" id="zoomOut" aria-label="Verkleinern"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+            <span class="zoom-value" id="zoomValue">100 %</span>
+            <button class="icon-button" id="zoomIn" aria-label="Vergrößern"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+            <button class="icon-button" data-message="An Fenstergröße anpassen" title="An Fenstergröße anpassen"><svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/></svg></button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="statusbar">
+      <span class="ready">Bereit</span><span>RGB</span><span>300 dpi</span><span class="status-spacer"></span><span>Deutsch</span><span>Folio v0</span>
+    </footer>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const root = document.documentElement;
+    const toast = document.getElementById('toast');
+    let toastTimer;
+    let zoom = 100;
+
+    function notify(message) {
+      clearTimeout(toastTimer);
+      toast.textContent = message;
+      toast.classList.add('show');
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 1800);
+    }
+
+    document.querySelectorAll('[data-message]').forEach(button => {
+      button.addEventListener('click', event => {
+        event.stopPropagation();
+        notify(button.dataset.message);
+      });
+    });
+
+    document.getElementById('themeToggle').addEventListener('click', () => {
+      const next = root.dataset.theme === 'light' ? 'dark' : 'light';
+      root.dataset.theme = next;
+      notify(next === 'light' ? 'Helles Design' : 'Dunkles Design');
+    });
+
+    document.querySelectorAll('.workspace').forEach(button => {
+      button.addEventListener('click', () => {
+        document.querySelectorAll('.workspace').forEach(item => {
+          const selected = item === button;
+          item.classList.toggle('active', selected);
+          item.setAttribute('aria-selected', selected);
+        });
+        const view = button.dataset.view;
+        document.getElementById('viewBadge').textContent = view === 'Seiten verwalten' ? 'Seitenübersicht · 12 Seiten' : view === 'Layout' ? 'Layout · Beschnitt 3 mm' : `Einzelseite · ${zoom} %`;
+      });
+    });
+
+    function selectDocument(tab) {
+      document.querySelectorAll('.document-tab').forEach(item => {
+        const selected = item === tab;
+        item.classList.toggle('active', selected);
+        item.setAttribute('aria-selected', selected);
+      });
+      document.querySelector('.document-meta span').textContent = tab.dataset.document;
+      notify(tab.dataset.document);
+    }
+    document.querySelectorAll('.document-tab').forEach(tab => {
+      tab.addEventListener('click', event => {
+        if (!event.target.closest('.tab-close')) selectDocument(tab);
+      });
+      tab.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') selectDocument(tab);
+      });
+    });
+
+    document.getElementById('newTab').addEventListener('click', () => notify('Datei öffnen (Strg+O)'));
+    document.querySelectorAll('.tool').forEach(button => {
+      button.addEventListener('click', () => {
+        document.querySelectorAll('.tool').forEach(item => item.classList.toggle('active', item === button));
+      });
+    });
+
+    function updateZoom() {
+      document.getElementById('zoomValue').textContent = `${zoom} %`;
+      document.querySelector('.paper').style.transform = `scale(${zoom / 100})`;
+      const activeView = document.querySelector('.workspace.active').dataset.view;
+      if (activeView === 'Vorschau') document.getElementById('viewBadge').textContent = `Einzelseite · ${zoom} %`;
+    }
+    document.getElementById('zoomIn').addEventListener('click', () => { zoom = Math.min(200, zoom + 25); updateZoom(); });
+    document.getElementById('zoomOut').addEventListener('click', () => { zoom = Math.max(50, zoom - 25); updateZoom(); });
+  </script>
+</body>
+</html>
