@@ -1188,6 +1188,8 @@ _EN: dict[str, str] = {
     'noch kein PDF/X':
         'not PDF/X yet',
     "Keine PDF geladen.": "No PDF loaded.",
+    "OCR-Ausgabe hat eine unerwartete Seitenzahl.": "OCR output has an unexpected number of pages.",
+    "pdftoppm hat kein Bild erzeugt (Code {p0}).": "pdftoppm did not produce an image (exit code {p0}).",
     "Eine oder mehrere Seiten konnten nicht gelesen werden.": "One or more pages could not be read.",
     "Keine Seiten ausgewaehlt.": "No pages selected.",
     "Keine Seiten ausgewaehlt": "No pages selected",

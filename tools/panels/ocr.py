@@ -18,6 +18,7 @@ def _run_ocr(src, out, lang, deskew, skip, report):
     """Run OCR on a worker thread (via BasePanel.run_async). Returns
     (out_path, summary); raises on failure."""
     import tempfile
+    from pypdf import PdfReader
     from tools.pagebox import materialize_visible
     # ocrmypdf renders through Ghostscript, which sizes the page from the
     # MediaBox. A cropped file would be read as the hidden original. Bake
@@ -25,12 +26,28 @@ def _run_ocr(src, out, lang, deskew, skip, report):
     fd, baked_path = tempfile.mkstemp(suffix=".pdf")
     os.close(fd)
     try:
+        report.check()
         if materialize_visible(src, baked_path):
             src = baked_path
         else:
             os.remove(baked_path)
             baked_path = None
-        return _run_ocr_on(src, out, lang, deskew, skip, report)
+        report.check()
+        # Both backends write to a fresh file on the destination filesystem.
+        # A failed or cancelled OCR must not destroy an existing output.
+        with tempfile.TemporaryDirectory(prefix='.copyshop-ocr-',
+                                         dir=os.path.dirname(os.path.abspath(out))) as stage:
+            candidate = os.path.join(stage, 'result.pdf')
+            _, summary = _run_ocr_on(src, candidate, lang, deskew, skip, report)
+            report.check()
+            with open(src, 'rb') as original, open(candidate, 'rb') as result:
+                before = len(PdfReader(original, strict=False).pages)
+                after = len(PdfReader(result, strict=False).pages)
+            if not before or before != after:
+                raise RuntimeError(tr('OCR-Ausgabe hat eine unerwartete Seitenzahl.'))
+            report.check()
+            os.replace(candidate, out)
+        return out, summary
     finally:
         if baked_path:
             try:
@@ -46,7 +63,7 @@ def _run_ocr_on(src, out, lang, deskew, skip, report):
         if deskew: cmd.append("--deskew")
         if skip:   cmd.append("--skip-text")
         cmd += [src, out]
-        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=600)
+        r = report.run(cmd, text=True, errors="replace", timeout=600)
         if r.returncode not in (0, 6):
             # A silent non-zero exit used to raise RuntimeError("") — an error
             # dialog with nothing in it.
@@ -100,7 +117,6 @@ def _ocr_with_tesseract(src, out, lang, deskew, skip, report):
     scan with an invisible text layer over it), one page at a time, so the pages
     are rendered, OCR'd and stitched back together here.
     """
-    from pdf2image import convert_from_path
     from pypdf import PdfReader, PdfWriter
     import tempfile
 
@@ -112,33 +128,38 @@ def _ocr_with_tesseract(src, out, lang, deskew, skip, report):
             "Installation z.B.:  sudo pacman -S tesseract-data-{p0}"
         ).format(p0=", ".join(missing), p1=", ".join(available) or "—"))
 
-    report(tr("Rendere Seiten …"))
-    try:
-        images = convert_from_path(src, dpi=200, use_cropbox=True)
-    except Exception as e:
-        raise RuntimeError(tr(
-            "Seiten konnten nicht gerendert werden (poppler installiert?):\n{p0}"
-        ).format(p0=e))
-    if not images:
-        raise RuntimeError(tr("Das PDF enthaelt keine Seiten."))
-
-    reader = PdfReader(src, strict=False)
-    writer = PdfWriter()
+    if not shutil.which('pdftoppm'):
+        raise RuntimeError(tr('Benötigtes Programm nicht gefunden: {p0}').format(p0='pdftoppm'))
     done = skipped = 0
-    with tempfile.TemporaryDirectory(prefix="copyshop_ocr_") as tmp:
-        for i, img in enumerate(images):
-            report(tr('OCR Seite {p0} / {p1} …').format(p0=i + 1, p1=len(images)))
+    with open(src, 'rb') as stream, tempfile.TemporaryDirectory(prefix="copyshop_ocr_") as tmp:
+        reader = PdfReader(stream, strict=False)
+        count = len(reader.pages)
+        if not count:
+            raise RuntimeError(tr("Das PDF enthaelt keine Seiten."))
+        writer = PdfWriter()
+        for i in range(count):
+            report.check()
+            report(tr('OCR Seite {p0} / {p1} …').format(p0=i + 1, p1=count))
             if skip and _page_has_text(src, i):
                 # Same intent as ocrmypdf --skip-text: leave pages that are
-                # already searchable exactly as they are.
-                if i < len(reader.pages):
-                    writer.add_page(reader.pages[i])
-                    skipped += 1
-                    continue
-            report.check()          # between pages: a half-OCR'd page is no page
+                # already searchable intact, including their form fields.
+                writer.append(reader, pages=[i], import_outline=False)
+                skipped += 1
+                continue
             png  = os.path.join(tmp, f"p{i:04d}.png")
+            prefix = os.path.splitext(png)[0]
             base = os.path.join(tmp, f"o{i:04d}")
-            img.save(png)
+            render = ['pdftoppm', '-f', str(i + 1), '-l', str(i + 1),
+                      '-r', '200', '-cropbox', '-singlefile', '-png', src, prefix]
+            try:
+                result = report.run(render, text=True, errors='replace', timeout=300)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(tr('Zeitueberschreitung bei Seite {p0}.').format(p0=i + 1))
+            if result.returncode != 0 or not os.path.isfile(png):
+                raise RuntimeError(tr('Seite {p0}: {p1}').format(
+                    p0=i + 1, p1=(result.stderr or '').strip()[:300]
+                    or tr('pdftoppm hat kein Bild erzeugt (Code {p0}).').format(p0=result.returncode)))
+            report.check()
             cmd = ["tesseract", png, base, "-l", lang]
             if deskew:
                 # Tesseract has no deskew, but PSM 1 runs orientation detection,
@@ -154,8 +175,10 @@ def _ocr_with_tesseract(src, out, lang, deskew, skip, report):
                 raise RuntimeError(tr('Seite {p0}: {p1}').format(
                     p0=i + 1, p1=(r.stderr or "").strip()[:300]
                     or tr('tesseract beendet mit Code {p0}').format(p0=r.returncode)))
-            for page in PdfReader(page_pdf, strict=False).pages:
-                writer.add_page(page)
+            with open(page_pdf, 'rb') as ocr_page:
+                for page in PdfReader(ocr_page, strict=False).pages:
+                    writer.add_page(page)
+            os.unlink(png)
             done += 1
 
         if not writer.pages:

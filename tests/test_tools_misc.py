@@ -139,6 +139,128 @@ def test_ocr_produces_a_searchable_pdf():
     return f"searchable PDF via tesseract ({lang})"
 
 
+def test_ocr_stages_output_and_rejects_truncated_or_cancelled_results():
+    from unittest.mock import patch
+    from tools.jobs import Cancelled
+    from tools.panels.ocr import _run_ocr
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        out = os.path.join(folder, 'existing.pdf')
+        def partial(src, candidate, *args):
+            shutil.copyfile(FX['single'], candidate)
+            return candidate, 'done'
+        def cancelled(src, candidate, *args):
+            with open(candidate, 'wb') as stream:
+                stream.write(b'partial')
+            raise Cancelled()
+        for backend, failure in ((partial, RuntimeError), (cancelled, Cancelled)):
+            with open(out, 'wb') as stream:
+                stream.write(b'old output')
+            with patch('tools.panels.ocr._run_ocr_on', side_effect=backend):
+                try:
+                    _run_ocr(FX['normal'], out, 'eng', False, False, null_progress())
+                except failure:
+                    pass
+                else:
+                    raise AssertionError('failed OCR was accepted')
+            with open(out, 'rb') as stream:
+                assert stream.read() == b'old output'
+
+
+def test_ocrmypdf_uses_cancellable_subprocess_runner():
+    from subprocess import CompletedProcess
+    from unittest.mock import patch
+    from tools.panels.ocr import _run_ocr_on
+
+    class Report:
+        def __init__(self): self.commands = []
+        def __call__(self, message): pass
+        def run(self, cmd, **kwargs):
+            self.commands.append(cmd)
+            shutil.copyfile(FX['single'], cmd[-1])
+            return CompletedProcess(cmd, 0, '', '')
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        out = os.path.join(folder, 'output.pdf')
+        report = Report()
+        with patch('tools.panels.ocr.shutil.which', return_value='/usr/bin/ocrmypdf'):
+            result, _ = _run_ocr_on(FX['single'], out, 'eng', False, True, report)
+        assert result == out
+        assert report.commands and report.commands[0][0] == 'ocrmypdf'
+
+
+def test_ocr_fallback_names_missing_poppler_program():
+    from unittest.mock import patch
+    from tools.panels.ocr import _ocr_with_tesseract
+
+    for missing in ('pdftoppm',):
+        with patch('tools.panels.ocr.tesseract_langs', return_value=['eng']), \
+             patch('tools.panels.ocr.shutil.which',
+                   side_effect=lambda name: None if name == missing else '/usr/bin/' + name):
+            try:
+                _ocr_with_tesseract(FX['single'], 'unused.pdf', 'eng', False, False, null_progress())
+            except RuntimeError as exc:
+                assert missing in str(exc)
+            else:
+                raise AssertionError('missing program was not reported')
+
+
+def test_ocr_fallback_preserves_skipped_page_form_without_rendering():
+    from unittest.mock import patch
+    from tools.panels.ocr import _ocr_with_tesseract
+
+    class Report:
+        def __call__(self, message): pass
+        def check(self): pass
+        def run(self, *args, **kwargs):
+            raise AssertionError('a skipped page was rendered or sent to OCR')
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = os.path.join(folder, 'form.pdf')
+        output = os.path.join(folder, 'output.pdf')
+        doc = canvas.Canvas(source, pagesize=A4)
+        doc.drawString(40, 750, 'Searchable page')
+        doc.acroForm.textfield(name='customer', value='Alice', x=40, y=680,
+                               width=120, height=20)
+        doc.showPage()
+        doc.save()
+        with patch('tools.panels.ocr.tesseract_langs', return_value=['eng']), \
+             patch('tools.panels.ocr.shutil.which', return_value='/usr/bin/pdftoppm'):
+            _ocr_with_tesseract(source, output, 'eng', False, True, Report())
+        fields = PdfReader(output).get_fields()
+        assert fields['customer'].get('/V') == 'Alice'
+
+
+def test_ocr_cancel_during_page_render_preserves_destination():
+    from unittest.mock import patch
+    from tools.jobs import Cancelled
+    from tools.panels.ocr import _run_ocr
+
+    class Report:
+        def __call__(self, message): pass
+        def check(self): pass
+        def run(self, cmd, **kwargs):
+            assert cmd[0] == 'pdftoppm'
+            raise Cancelled()
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        out = os.path.join(folder, 'output.pdf')
+        with open(out, 'wb') as stream:
+            stream.write(b'old output')
+        def which(name):
+            return None if name == 'ocrmypdf' else '/usr/bin/' + name
+        with patch('tools.panels.ocr.tesseract_langs', return_value=['eng']), \
+             patch('tools.panels.ocr.shutil.which', side_effect=which):
+            try:
+                _run_ocr(FX['single'], out, 'eng', False, False, Report())
+            except Cancelled:
+                pass
+            else:
+                raise AssertionError('cancelled render continued')
+        with open(out, 'rb') as stream:
+            assert stream.read() == b'old output'
+
+
 def _plain_render_ink(path, page=0, scale=1):
     """Dark pixels with form rendering OFF — what actually goes on paper."""
     d = pdfium.PdfDocument(path)

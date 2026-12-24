@@ -89,7 +89,7 @@ directly.
 ### Python packages
 
 See [`requirements.txt`](requirements.txt). Derived from the actual imports:
-PyQt6, pypdf, pikepdf, pypdfium2, PyMuPDF, Pillow>=11.3, img2pdf, reportlab, pdf2image.
+PyQt6, pypdf, pikepdf, pypdfium2, PyMuPDF, Pillow>=11.3, img2pdf, reportlab.
 Pillow 11.3+ provides PFM reading and QOI encoding.
 
 ---
@@ -108,7 +108,7 @@ sudo pacman -S python-pyqt6 python-pypdf python-pikepdf python-pillow \
                python-reportlab img2pdf
 
 # for the remaining packages, use the venv route below
-paru -S python-pypdfium2 python-pdf2image
+paru -S python-pypdfium2
 ```
 
 ### Debian / Ubuntu
@@ -121,7 +121,7 @@ sudo apt install ghostscript poppler-utils tesseract-ocr tesseract-ocr-deu \
 # Python packages
 sudo apt install python3-pyqt6 python3-pypdf python3-pikepdf python3-pil \
                  python3-reportlab python3-img2pdf
-pip install pypdfium2 pdf2image 'PyMuPDF>=1.24.12,<2'
+pip install pypdfium2 'PyMuPDF>=1.24.12,<2'
 ```
 
 ### Any distro — virtualenv

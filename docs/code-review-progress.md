@@ -31,6 +31,7 @@ may contain further reviews, but their scope has not been reconstructed here.
 | File-card tab drops | Traced file-card and page-card tab drops plus tab insertion. File-card transfers now require all selected files to be available and the destination to open before removing anything from the source; a failed move leaves its selection/history in place. | Other tab interactions, shortcut routing and file changes after the destination opens still require review. |
 | Booklet and N-up imposition | Mixed-size unscaled booklet geometry, annotation flattening checks, and staged booklet publication. | Geometry, marks, all ordering modes and the wider crop/scale pipeline have not received a complete review. |
 | Document export | Snapshot completeness and visible boxes; per-page render isolation; EPUB reader cleanup; overwrite confirmation for dangling symlinks; rollback, recovery and cancellation during publication. | Format-specific fidelity, uncommon filesystems, concurrent filesystem changes and other UI paths still need review. |
+| OCR | Both backends now produce a staged PDF, validate its page count and check cancellation before publication. `ocrmypdf` runs through the cancellable job runner; the Tesseract fallback renders one page at a time through cancellable `pdftoppm`, skips rendering already-searchable pages, and retains skipped form fields. Removed the unused `pdf2image` dependency. | PDF materialization and the language-list probe remain synchronous within the worker, and the PDF writer still holds accumulated output data. OCR accuracy, unusual forms and all backend-specific error cases were not exhaustively audited. |
 | Other tool output | Staged publication for forms, CMYK, compression, PDF/X and page numbering; page-count validation where fixed. | These changes reviewed specific failure paths, not the full implementation of those tools. |
 
 The printing suite passed 120 tests during the imposition work; affected
@@ -60,6 +61,10 @@ The render metadata changes passed `tests/run.py render` (26 tests),
 
 The file-card transfer change passed `tests/run.py merge_preview` (28 tests)
 and `tests/run.py hygiene` (5 tests).
+
+The OCR changes passed `tests/run.py tools_misc` (21 tests), a further focused
+page-render cancellation test, `tests/run.py cancel` (15 tests),
+`tests/run.py hygiene` (5 tests), and `bash -n install.sh`.
 
 ## Follow-up findings from the page-manager pass
 

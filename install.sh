@@ -237,7 +237,6 @@ PIP_PACKAGES=(
     'PyMuPDF>=1.24.12,<2'
     reportlab
     img2pdf
-    pdf2image
     ocrmypdf
 )
 
@@ -407,7 +406,6 @@ checks = [
     ("pymupdf",         "PyMuPDF"),
     ("reportlab",       "reportlab"),
     ("img2pdf",         "img2pdf"),
-    ("pdf2image",       "pdf2image"),
     ("ocrmypdf",        "ocrmypdf"),
 ]
 failed = False

@@ -23,7 +23,6 @@ dependencies = [
     "Pillow>=11.3",
     "img2pdf>=0.5",
     "reportlab>=4.0",
-    "pdf2image>=1.16",
 ]
 
 [project.optional-dependencies]
