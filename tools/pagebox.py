@@ -10,6 +10,7 @@ are accepted. The rectangle is the CropBox clipped to the MediaBox, which is
 what the PDF spec says a viewer displays, and what pdfium reports.
 """
 import os
+from contextlib import closing
 
 
 _content_sources = {}
@@ -350,37 +351,37 @@ def crop_page_file(src_path, index, extra_rotation, fractions):
     from tools.i18n import tr
 
     fx0, fy0, fx1, fy1 = fractions
-    out = PdfWriter()
-    # This one-page source may later be saved through the page manager.
-    # Keep its AcroForm linked so both the temporary view and that save
-    # retain the cropped page's interactive fields.
-    pages = write_view_pages(out, [(src_path, index)])
-    if not pages:
-        raise IndexError(index)
-    page = pages[0]
-    visible = _visible_box(page)
-    rot = (_inherited_rotate(page) + int(extra_rotation or 0)) % 360
-    matrix = _display_matrix(visible, rot)
-    pw, ph = displayed_size(page, extra_rotation)
-    x0, x1 = min(fx0, fx1) * pw, max(fx0, fx1) * pw
-    y0, y1 = (1 - max(fy0, fy1)) * ph, (1 - min(fy0, fy1)) * ph
-    raw = transform_rect((x0, y0, x1, y1), _mat_inv(matrix))
-    cx0, cy0, cx1, cy1 = visible
-    raw = (max(cx0, raw[0]), max(cy0, raw[1]),
-           min(cx1, raw[2]), min(cy1, raw[3]))
-    if raw[2] - raw[0] <= 1 or raw[3] - raw[1] <= 1:
-        raise ValueError(tr("Der Ausschnitt ist zu klein."))
-    page.cropbox = RectangleObject(raw)
-    global _crop_sources
-    if _crop_sources is None:
-        _crop_sources = tempfile.TemporaryDirectory(prefix="folio_quickcrop_")
-    fd, dest = tempfile.mkstemp(prefix="page_", suffix=".pdf", dir=_crop_sources.name)
-    try:
-        with os.fdopen(fd, "wb") as file:
-            out.write(file)
-    except Exception:
-        os.unlink(dest)
-        raise
+    with closing(PdfWriter()) as out:
+        # This one-page source may later be saved through the page manager.
+        # Keep its AcroForm linked so both the temporary view and that save
+        # retain the cropped page's interactive fields.
+        pages = write_view_pages(out, [(src_path, index)])
+        if not pages:
+            raise IndexError(index)
+        page = pages[0]
+        visible = _visible_box(page)
+        rot = (_inherited_rotate(page) + int(extra_rotation or 0)) % 360
+        matrix = _display_matrix(visible, rot)
+        pw, ph = displayed_size(page, extra_rotation)
+        x0, x1 = min(fx0, fx1) * pw, max(fx0, fx1) * pw
+        y0, y1 = (1 - max(fy0, fy1)) * ph, (1 - min(fy0, fy1)) * ph
+        raw = transform_rect((x0, y0, x1, y1), _mat_inv(matrix))
+        cx0, cy0, cx1, cy1 = visible
+        raw = (max(cx0, raw[0]), max(cy0, raw[1]),
+               min(cx1, raw[2]), min(cy1, raw[3]))
+        if raw[2] - raw[0] <= 1 or raw[3] - raw[1] <= 1:
+            raise ValueError(tr("Der Ausschnitt ist zu klein."))
+        page.cropbox = RectangleObject(raw)
+        global _crop_sources
+        if _crop_sources is None:
+            _crop_sources = tempfile.TemporaryDirectory(prefix="folio_quickcrop_")
+        fd, dest = tempfile.mkstemp(prefix="page_", suffix=".pdf", dir=_crop_sources.name)
+        try:
+            with os.fdopen(fd, "wb") as file:
+                out.write(file)
+        except Exception:
+            os.unlink(dest)
+            raise
     return dest
 
 

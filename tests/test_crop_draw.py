@@ -42,6 +42,27 @@ print(path)
     assert not os.path.exists(os.path.dirname(path))
 
 
+def test_invalid_quick_crop_closes_its_writer():
+    from unittest.mock import patch
+    from pypdf import PdfWriter
+    from tools.pagebox import crop_page_file
+
+    original_close = PdfWriter.close
+    closed = []
+    def close(writer):
+        closed.append(writer)
+        original_close(writer)
+
+    with patch.object(PdfWriter, 'close', close):
+        try:
+            crop_page_file(FX['normal'], 0, 0, (.5, .5, .5, .5))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('zero-size crop was accepted')
+    assert len(closed) == 1
+
+
 def test_quick_crop_icon_cuts_the_current_page_and_saves_it():
     vp, sv = _open_single_view(FX["normal"])
     try:
