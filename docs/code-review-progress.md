@@ -501,6 +501,17 @@ manager refreshes, even though its UI says plugins become active on restart;
 separating metadata discovery from execution needs a compatible plugin design
 and was not addressed by this publication fix.
 
+Quick-crop now closes its PDF writer on both invalid selections and successful
+writes. The file-merge path now appends whole source documents rather than
+copying individual pages, retaining their AcroForm fields. Two source documents
+with the same field name are rejected with an actionable message: pypdf's
+otherwise-ambiguous duplicate fields can no longer be addressed independently.
+An integration test covers values from two distinct forms, and another checks
+that conflicting names leave the merge tab and source files in place.
+`tests/run.py merge_preview crop_draw manage hygiene` passed 82 tests. Merging
+still runs its final PDF assembly on the GUI thread, and complex form types and
+cross-document links have not been comprehensively audited.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable

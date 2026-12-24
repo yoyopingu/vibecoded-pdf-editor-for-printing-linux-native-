@@ -145,6 +145,71 @@ def test_merge_tab_end_to_end():
     _dispose(vp)
 
 
+def test_merge_keeps_form_fields_from_each_document():
+    from reportlab.pdfgen import canvas
+    from tools.viewer.panel import PageViewerPanel
+    from tools.viewer.merge import MergeOrderWidget
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        paths = []
+        for name, value in (('customer', 'Alice'), ('order', '123')):
+            path = os.path.join(root, name + '.pdf')
+            document = canvas.Canvas(path)
+            document.acroForm.textfield(name=name, value=value, x=40, y=700,
+                                        width=120, height=20)
+            document.showPage()
+            document.save()
+            paths.append(path)
+        viewer = PageViewerPanel()
+        viewer.resize(900, 600)
+        viewer.show()
+        try:
+            viewer.show_merge_tab(paths)
+            widget = viewer.tabs.currentWidget()
+            assert isinstance(widget, MergeOrderWidget)
+            widget._confirm()
+            assert _wait_for(lambda: viewer.tabs.count() and not isinstance(
+                viewer.tabs.currentWidget(), MergeOrderWidget), timeout=10.0)
+            result = PdfReader(viewer.tabs.currentWidget().pdf_path)
+            fields = result.get_fields()
+            assert fields['customer'].get('/V') == 'Alice'
+            assert fields['order'].get('/V') == '123'
+            assert len(result.pages) == 2
+            result.close()
+        finally:
+            _dispose(viewer)
+
+
+def test_merge_refuses_ambiguous_form_field_names():
+    from reportlab.pdfgen import canvas
+    from tools.viewer.panel import PageViewerPanel
+    from tools.viewer.merge import MergeOrderWidget
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        paths = []
+        for index in range(2):
+            path = os.path.join(root, f'form{index}.pdf')
+            document = canvas.Canvas(path)
+            document.acroForm.textfield(name='customer', value=str(index),
+                                        x=40, y=700, width=120, height=20)
+            document.showPage()
+            document.save()
+            paths.append(path)
+        viewer = PageViewerPanel()
+        viewer.resize(900, 600)
+        viewer.show()
+        try:
+            viewer.show_merge_tab(paths)
+            widget = viewer.tabs.currentWidget()
+            widget._confirm()
+            assert _wait_for(lambda: 'customer' in viewer._viewer_info.text(), timeout=10.0)
+            assert isinstance(viewer.tabs.currentWidget(), MergeOrderWidget)
+            assert not widget._busy
+            assert all(os.path.exists(path) for path in paths)
+        finally:
+            _dispose(viewer)
+
+
 def _open_in_manage(path):
     """Open `path` in a viewer panel and switch it into the page manager.
     Returns (viewer, tab, manage_panel)."""

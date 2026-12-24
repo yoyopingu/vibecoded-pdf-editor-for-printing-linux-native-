@@ -7,6 +7,7 @@ dropped, and the parsed document behind them is released. A loaded page of a
 large PDF is hundreds of megabytes, so a tab that is gone must not keep one.
 """
 import os, shutil, atexit, logging
+from contextlib import closing
 from PyQt6 import sip
 from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFileDialog, QApplication, QLineEdit, QSizePolicy, QAbstractSpinBox
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QEvent, QTimer
@@ -927,14 +928,27 @@ class PageViewerPanel(QWidget):
                 self._conversion_failed(merge_widget, failures)
                 return
             try:
-                from pypdf import PdfWriter, PdfReader
-                writer = PdfWriter()
-                for path in valid:
-                    for page in PdfReader(path, strict=False).pages:
-                        writer.add_page(page)
-                out = os.path.join(merge_widget.tmp_dir, "zusammengefuehrt.pdf")
-                with open(out, "wb") as f:
-                    writer.write(f)
+                from pypdf import PdfReader, PdfWriter
+                with closing(PdfWriter()) as writer:
+                    # Append whole documents, not individual pages: add_page
+                    # drops the catalog's AcroForm and its editable fields.
+                    field_names = set()
+                    for path in valid:
+                        with PdfReader(path, strict=False) as reader:
+                            names = set((reader.get_fields() or {}).keys())
+                            duplicates = field_names & names
+                            if duplicates:
+                                # Same-name fields from different documents
+                                # otherwise become ambiguous in the result.
+                                raise ValueError(tr(
+                                    'Formularfeld „{p0}“ kommt in mehreren Dateien vor. '
+                                    'Bitte vor dem Zusammenführen umbenennen oder reduzieren.'
+                                ).format(p0=sorted(duplicates)[0]))
+                            field_names.update(names)
+                            writer.append(reader, import_outline=False)
+                    out = os.path.join(merge_widget.tmp_dir, "zusammengefuehrt.pdf")
+                    with open(out, "wb") as f:
+                        writer.write(f)
             except Exception as e:
                 logging.exception("merge failed")
                 self._viewer_info.setText(tr('Fehler: {p0}').format(p0=e))
