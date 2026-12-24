@@ -26,6 +26,7 @@ page is grey already, the Farbprofil tool wants the names.
 
 import logging
 import re
+import threading
 
 from tools.render.document_cache import _stat_key
 
@@ -176,6 +177,7 @@ _CACHE_MAX = 4096    # pages; a frozenset of a few short strings each
 # between pages is inflated and searched once. See _content_key.
 _stream_cache: "dict" = {}
 _STREAM_CACHE_MAX = 2048
+_cache_lock = threading.Lock()
 _PDF_DELIMITERS = frozenset(b"\x00\t\n\f\r ()<>[]{}/%")
 
 
@@ -305,10 +307,18 @@ def _remember_in(cache, key, value, cap):
     to reading page 1 from disk. Insertion order is good enough to decide what
     to drop — these are read in page order.
     """
-    cache[key] = value
-    while len(cache) > cap:
-        cache.pop(next(iter(cache)))
+    # Page and document scans can run at once. Selecting the oldest key and
+    # removing it must be atomic, or another scan can evict it in between.
+    with _cache_lock:
+        cache[key] = value
+        while len(cache) > cap:
+            cache.pop(next(iter(cache)))
     return value
+
+
+def _cached(cache, key):
+    with _cache_lock:
+        return cache.get(key)
 
 
 def _remember(key, names):
@@ -352,7 +362,7 @@ def _content_names(obj, pikepdf, rev):
     """colour_operators over this object's content, once per distinct stream."""
     key = _content_key(obj, pikepdf)
     if key is not None:
-        hit = _stream_cache.get((rev, key))
+        hit = _cached(_stream_cache, (rev, key))
         if hit is not None:
             return hit
     data = _content_bytes(obj, pikepdf)
@@ -379,7 +389,7 @@ def page_colorspaces(pdf_path, page_index):
     """The colour-space names one page uses, as a frozenset. Empty if it could
     not be read — callers must treat that as "unknown", never as "grey"."""
     key = (document_revision(pdf_path), page_index)
-    hit = _cache.get(key)
+    hit = _cached(_cache, key)
     if hit is not None:
         return hit
     try:
@@ -400,7 +410,7 @@ def cached_page_colorspaces(pdf_path, page_index):
     walking every content stream on the page, which is half a second on a large
     one and unbounded in principle.
     """
-    return _cache.get((document_revision(pdf_path), page_index))
+    return _cached(_cache, (document_revision(pdf_path), page_index))
 
 
 def scan_document(pdf_path, should_stop=None):
@@ -438,7 +448,7 @@ def scan_document(pdf_path, should_stop=None):
                 if should_stop is not None and should_stop():
                     return frozenset(found), False
                 key = (revision, i)
-                names = _cache.get(key)
+                names = _cached(_cache, key)
                 if names is None:
                     names = _remember(key, _page_names(page, pikepdf, revision))
                 found |= names

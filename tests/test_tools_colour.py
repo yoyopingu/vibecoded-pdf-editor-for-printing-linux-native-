@@ -780,6 +780,39 @@ def test_the_cache_drops_the_oldest_not_everything():
     assert ("doc", 60) in _cache, "everything was cleared instead of the oldest"
 
 
+def test_concurrent_colour_cache_evictions_do_not_interrupt_scans():
+    import threading
+    import time
+    from tools.colorspace import _remember_in
+
+    class SlowCache(dict):
+        def pop(self, key):
+            # Widen the race between finding and removing the oldest entry.
+            time.sleep(.001)
+            return super().pop(key)
+
+    cache = SlowCache()
+    start = threading.Barrier(6)
+    errors = []
+
+    def scan(worker):
+        try:
+            start.wait(timeout=5)
+            for page in range(40):
+                _remember_in(cache, (worker, page), frozenset({"/DeviceGray"}), 2)
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=scan, args=(i,)) for i in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+    assert not any(thread.is_alive() for thread in threads)
+    assert not errors, errors
+    assert len(cache) == 2
+
+
 def test_colour_operators_read_the_stream_the_way_a_pdf_writes_it():
     """The operand separator before an operator is optional, and PDF whitespace
     is six characters rather than three.
