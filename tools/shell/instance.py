@@ -2,6 +2,7 @@
 One app, one window: a second launch hands its files to the running
 instance over a local socket instead of opening another window.
 """
+import logging
 import os
 import time
 try:
@@ -105,6 +106,8 @@ def _listen_for_open_requests(win):
         def _finish():
             # A packet can end at any newline, including after the token or
             # an early path. Only disconnect marks the end of the whole list.
+            if conn not in _open_connections:
+                return  # the disconnect signal and the immediate check can overlap
             _read()
             _open_connections.discard(conn)
             conn.deleteLater()
@@ -131,10 +134,24 @@ def _listen_for_open_requests(win):
         if conn.state() == QLocalSocket.LocalSocketState.UnconnectedState:
             _finish()    # already closed before we got here
 
-    # A crashed instance leaves the socket file behind; removeServer clears it.
-    QLocalServer.removeServer(_IPC_KEY)
     server = QLocalServer()
     server.newConnection.connect(_on_connection)
-    server.listen(_IPC_KEY)
+    if not server.listen(_IPC_KEY):
+        # A second window can be needed for a filename the line protocol
+        # cannot encode. Unconditionally removing the name here disconnects
+        # the *first* window from future launches even though it is alive.
+        probe = QLocalSocket()
+        probe.connectToServer(_IPC_KEY)
+        if probe.waitForConnected(300):
+            probe.abort()
+            return None
+        # Only a refused connection is evidence of a stale socket. A timeout,
+        # access error or resource shortage says nothing about listener liveness.
+        if probe.error() != QLocalSocket.LocalSocketError.ConnectionRefusedError:
+            logging.warning("Could not check the existing Folio listener: %s", probe.errorString())
+            return None
+        if not QLocalServer.removeServer(_IPC_KEY) or not server.listen(_IPC_KEY):
+            logging.warning("Could not start the Folio listener: %s", server.errorString())
+            return None
     win._ipc_server = server          # keep it alive with the window
     return server

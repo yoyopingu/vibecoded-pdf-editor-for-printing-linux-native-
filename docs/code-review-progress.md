@@ -20,6 +20,35 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Launch and input pass — 2026-12-25
+
+Read `tools/shell/instance.py` from forwarding through socket connection
+ownership, framing, activation tokens and listener startup. A second window
+previously removed the live first window's socket unconditionally, for example
+when a filename could not be represented by the newline protocol. Startup now
+tries to listen first, preserves a reachable or indeterminate listener, and
+only attempts stale-socket removal after a refused connection. Completion is
+also guarded against duplicate disconnect handling. Real local-socket tests
+exercise a live listener and a stale socket; three focused app tests exercise
+two-process forwarding, chunk framing and socket-wrapper lifetime. The tests
+now put their socket paths inside the private test directory, avoiding
+collisions with another application instance or a previous test run.
+
+The protocol still has no acknowledgement or length framing, so a truncated
+multi-file request may look complete. Stale-socket probing and removal are not
+atomic: another process can start in between. An incompatible protocol change
+needs an older-instance transition. These limitations, other launch paths and
+the logging/crash mailbox race remain open. Real Unix-socket tests ran outside
+the sandbox because it can reject socket binding; 15 instance, selected app
+and hygiene tests passed there. The ordinary instance, shell-preference,
+printing-wheel and hygiene run passed 19 tests.
+
+Read `tools/shell/inputs.py`, including delayed numeric selection, deleted
+widgets, wheel routing and popup exceptions, and traced its application-wide
+installation. The existing preference and wheel tests cover selected paths;
+native platform-specific focus and wheel behavior is not exhaustively tested.
+Only the two helper files are marked reviewed, not their UI consumers.
+
 ### Document pipeline pass — 2026-12-25
 
 Systematically read `tools/viewer/model.py`, including page identity, foreign
