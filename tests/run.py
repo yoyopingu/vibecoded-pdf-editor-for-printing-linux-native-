@@ -27,6 +27,7 @@ per module so native state does not carry across subjects.
 That is a way around the fault, not a fix for it. --one-process is kept so the
 next person to look at it has the reproduction to hand.
 """
+import faulthandler
 import importlib
 import os
 import pathlib
@@ -98,7 +99,7 @@ def isolated(selection, timings=False):
         # a child that dies before the summary is a separate native crash.
         if r.returncode != 0 and module_failed == 0:
             crashed += 1
-            sys.stdout.write(f"  !! {stem} exited {r.returncode}\n{r.stderr[-800:]}\n")
+            sys.stdout.write(f"  !! {stem} exited {r.returncode}\n{r.stderr[-12000:]}\n")
         if timings:
             print(f"  MODULE {stem}: {elapsed:.3f}s wall")
         sys.stdout.flush()
@@ -110,7 +111,12 @@ def isolated(selection, timings=False):
 def main(selection, timings=False):
     # Importing support starts QApplication and builds fixtures. A single-test
     # run should only pay that cost in the child that actually runs the test.
-    import tests.support  # noqa: initialize Qt before importing test modules
+    from tests import support
+    from PyQt6.QtCore import QEvent
+
+    # App startup redirects faults to a temporary file. Keep diagnostics
+    # available to the parent even after it removes the workspace.
+    faulthandler.enable(file=sys.stderr, all_threads=True)
     passed = failed = 0
     for stem, selected_names in selection.items():
         import_start = time.perf_counter()
@@ -130,7 +136,12 @@ def main(selection, timings=False):
         for t in tests:
             start = time.perf_counter()
             try:
-                note = t()
+                # processEvents() alone leaves deleteLater() queued indefinitely.
+                # Deliver deletions between tests while the GUI thread owns Qt.
+                try:
+                    note = t()
+                finally:
+                    support._app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 extra = f"  ({note})" if isinstance(note, str) else ""
                 duration = f" [{time.perf_counter() - start:.3f}s]" if timings else ""
                 print(f"  PASS  {t.__name__}{duration}{extra}")
