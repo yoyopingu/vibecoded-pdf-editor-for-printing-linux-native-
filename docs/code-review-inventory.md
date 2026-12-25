@@ -86,7 +86,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/panels/nup.py`
 - [x] `tools/panels/ocr.py` — 2026-12-25; see print content, OCR and prepress verification pass in progress record.
 - [x] `tools/panels/page_numbers.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
-- [ ] `tools/panels/pdfx.py`
+- [x] `tools/panels/pdfx.py` — 2026-12-25; see PDF/X and merge view pass in progress record.
 - [x] `tools/panels/preflight.py` — 2026-12-25; see text editing, plugins and preflight pass in progress record.
 
 ### tools/printing
@@ -131,7 +131,7 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/viewer/dimensions.py` — 2026-12-25; see viewer controls pass in progress record.
 - [x] `tools/viewer/document_tabs.py` — 2026-12-25; see forms, booklet and window controls pass in progress record.
 - [ ] `tools/viewer/manage.py`
-- [ ] `tools/viewer/merge.py`
+- [x] `tools/viewer/merge.py` — 2026-12-25; see PDF/X and merge view pass in progress record.
 - [x] `tools/viewer/model.py` — 2026-12-25; see document pipeline pass in progress record.
 - [x] `tools/viewer/navigation.py` — 2026-12-25; see viewer controls pass in progress record.
 - [ ] `tools/viewer/page_grid.py`

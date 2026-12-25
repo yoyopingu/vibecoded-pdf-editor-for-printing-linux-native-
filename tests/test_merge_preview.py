@@ -32,6 +32,48 @@ def test_result_status_is_emitted_only_when_the_result_opens():
         _dispose(viewer)
 
 
+def test_noop_file_moves_preserve_redo_history():
+    from tools.viewer.merge import MergeOrderWidget
+
+    widget = MergeOrderWidget([FX['single'], FX['normal'], FX['color']])
+    try:
+        grid = widget._grid
+        grid._selected = {0}
+        widget._move_down()
+        changed = grid.get_paths()
+        widget._undo()
+        assert widget.history_state()[1]
+        grid._selected = {0}
+        widget._move_up()
+        grid.handle_drop(0, 0)
+        grid.handle_drop(0, 1)
+        grid.handle_drop(-1, 0)
+        grid._selected = {2}
+        widget._move_down()
+        assert widget.history_state()[1]
+        widget._redo()
+        assert grid.get_paths() == changed
+    finally:
+        _dispose(widget)
+
+
+def test_file_grid_rejects_text_drags_from_other_sources():
+    from types import SimpleNamespace
+    from tools.viewer.merge import FileGrid
+
+    grid = FileGrid([FX['single']])
+    other = FileGrid([FX['normal']])
+    try:
+        mime = SimpleNamespace(hasText=lambda: True)
+        event = lambda source: SimpleNamespace(source=lambda: source, mimeData=lambda: mime)
+        assert grid._owns_drag(event(grid._cards[0]))
+        assert not grid._owns_drag(event(other._cards[0]))
+        assert not grid._owns_drag(event(None))
+    finally:
+        _dispose(grid)
+        _dispose(other)
+
+
 def test_deferred_page_focus_survives_viewer_destruction():
     from unittest.mock import patch
     from PyQt6 import sip

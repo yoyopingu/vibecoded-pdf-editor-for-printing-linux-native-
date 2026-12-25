@@ -345,7 +345,7 @@ def _page_image_dpi(page, xobjects):
     return worst, best
 
 
-def transparent_pages(path):
+def transparent_pages(path, *, max_pages=MAX_PAGES):
     """Pages that use live transparency.
 
     Worth knowing before an export, because these are the pages that cost
@@ -408,7 +408,7 @@ def transparent_pages(path):
 
     with pikepdf.open(path) as pdf:
         for i, page in enumerate(pdf.pages):
-            if i >= MAX_PAGES:
+            if max_pages is not None and i >= max_pages:
                 break
             try:
                 if contains_transparency(page.obj, page.obj.get("/Resources"), set()):

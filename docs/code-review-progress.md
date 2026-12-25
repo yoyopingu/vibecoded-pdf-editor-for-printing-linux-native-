@@ -1015,6 +1015,38 @@ page-manager and hygiene modules passed 99 tests before the additional `/TM`
 check; targeted tests for that check passed afterwards. These are isolated
 module checks, not physical-printer verification.
 
+## PDF/X and merge view pass — 2026-12-25
+
+Systematically read `tools/panels/pdfx.py` and `tools/viewer/merge.py`,
+including PDF/X passthrough, staging, Ghostscript parameters, box and output
+checks, file-card rendering, selection, drag/drop, clipboard and undo. Traced
+the prepress transparency scanner, ICC helpers, shared render queue and merge
+controller as dependencies; the controller was not re-reviewed in full.
+
+PDF/X output-intent checking now verifies the intent subtype and the embedded
+ICC header and declared byte length instead of trusting `/N` alone. X-3 checks
+transparency across all pages, while advisory preflight retains its 200-page
+limit. Its raster budget now accounts for `/UserUnit` and rejects sheets that
+cannot fit even at the supported minimum resolution. In the merge view,
+boundary moves and no-op or invalid drops no longer clear redo; file-card drops
+must originate in their own grid, and the selected-file PDF reader is closed.
+
+The PDF/X, prepress-image and hygiene modules passed 52 tests; merge-preview
+and hygiene passed 41; colour, visible-page and hygiene passed 66. The first
+PDF/X run found a pre-existing font-test
+fixture with a fake ICC profile, which was replaced with a real profile before
+the complete rerun. Limits: these PDF/X checks are structural, not independent
+PDF/X certification. Transparency traversal can conservatively flag unused
+resources and does not cover every annotation appearance. If X-3 input has
+any disabled layer, the existing conversion skips the rendered page-integrity
+comparison for the entire document; design a per-page verification strategy
+that respects layer visibility. A named output condition is compared by its
+identifier, not full profile identity. The merge view still builds all file
+cards and reads selected PDF metadata on the GUI thread; large inputs may
+stall it. Its clipboard stores paths, so later replacement of a source can
+change pasted content. The inventory records 65 reviewed of 94 application
+files, not risk coverage.
+
 ## Forms, booklet and window controls pass — 2026-12-25
 
 Systematically read `tools/panels/forms.py`, `tools/panels/impose.py`,

@@ -435,9 +435,8 @@ class FileGrid(QWidget):
     # ── drag & drop ───────────────────────────────────────────────────────────
     def handle_drop(self, from_pos, to_pos, multi=False):
         self._drop_indicator = -1; self.update()
-        # Let the owner snapshot before the list changes, so a drag is undoable
-        # like every other reorder.
-        self.order_about_to_change.emit()
+        if not 0 <= from_pos < len(self._paths):
+            return
         if multi:
             picked = [self._paths[i] for i in sorted(self._selected)
                       if 0 <= i < len(self._paths)]
@@ -445,25 +444,31 @@ class FileGrid(QWidget):
             before = sum(1 for i in self._selected if i < to_pos)
             rest   = [p for i, p in enumerate(self._paths) if i not in self._selected]
             ins    = max(0, min(to_pos - before, len(rest)))
-            self._paths = rest[:ins] + picked + rest[ins:]
-            self._selected = set(range(ins, ins+len(picked)))
-            self._last_selected = ins
+            paths = rest[:ins] + picked + rest[ins:]
+            selected = set(range(ins, ins+len(picked)))
         else:
-            if from_pos == to_pos: return
-            p   = self._paths.pop(from_pos)
+            paths = self._paths[:]
+            p = paths.pop(from_pos)
             ins = to_pos-1 if from_pos < to_pos else to_pos
-            ins = max(0, min(ins, len(self._paths)))
-            self._paths.insert(ins, p)
-            self._selected = {ins}; self._last_selected = ins
+            ins = max(0, min(ins, len(paths)))
+            paths.insert(ins, p)
+            selected = {ins}
+        if paths == self._paths:
+            return
+        # Snapshot only a real change; a no-op must not discard redo history.
+        self.order_about_to_change.emit()
+        self._paths = paths
+        self._selected = selected
+        self._last_selected = ins
         self._last_click_pos = self._last_selected
         self._rebuild(); self.order_changed.emit()
         self.selection_changed.emit(self._last_selected)
 
     def dragEnterEvent(self, e):
-        if e.mimeData().hasText(): e.acceptProposedAction()
+        if self._owns_drag(e): e.acceptProposedAction()
 
     def dragMoveEvent(self, e):
-        if not e.mimeData().hasText(): return
+        if not self._owns_drag(e): return
         e.acceptProposedAction()
         self._drop_indicator = self._pos_from_point(e.position().toPoint())
         self.update()
@@ -472,7 +477,7 @@ class FileGrid(QWidget):
         self._drop_indicator = -1; self.update()
 
     def dropEvent(self, e):
-        if not e.mimeData().hasText(): return
+        if not self._owns_drag(e): return
         to = self._drop_indicator
         if to < 0: to = self._pos_from_point(e.position().toPoint())
         self._drop_indicator = -1; self.update()
@@ -485,6 +490,11 @@ class FileGrid(QWidget):
                 self.handle_drop(int(text), to)
         except (ValueError, IndexError):
             pass
+
+    def _owns_drag(self, event):
+        source = event.source()
+        return (isinstance(source, FileCard) and source.parent() is self
+                and event.mimeData().hasText())
 
     # ── operations ────────────────────────────────────────────────────────────
     def remove_selected(self):
@@ -954,7 +964,9 @@ class MergeOrderWidget(QWidget):
         if ext == ".pdf":
             try:
                 from pypdf import PdfReader
-                self._inf_pages.setText(tr('Seiten: {p0}').format(p0=len(PdfReader(path, strict=False).pages)))
+                with PdfReader(path, strict=False) as reader:
+                    count = len(reader.pages)
+                self._inf_pages.setText(tr('Seiten: {p0}').format(p0=count))
             except Exception: self._inf_pages.setText(tr("Seiten: ?"))
         else:
             self._inf_pages.setText(tr("Seiten: nach Konvertierung"))
@@ -962,12 +974,16 @@ class MergeOrderWidget(QWidget):
         self._info.setText(tr('Datei {p0} von {p1}').format(p0=pos + 1, p1=len(paths)))
 
     def _move_up(self):
-        if self._grid._selected: self._save_history()
+        if not self._grid._selected or min(self._grid._selected) == 0:
+            return
+        self._save_history()
         self._grid.move_up()
         self._on_order_changed()
 
     def _move_down(self):
-        if self._grid._selected: self._save_history()
+        if not self._grid._selected or max(self._grid._selected) >= len(self._grid.get_paths()) - 1:
+            return
+        self._save_history()
         self._grid.move_down()
         self._on_order_changed()
 

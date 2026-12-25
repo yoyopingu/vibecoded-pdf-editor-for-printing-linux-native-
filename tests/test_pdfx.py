@@ -136,6 +136,67 @@ def test_a_file_that_is_not_pdfx_is_not_handed_over():
     return "ordinary PDFs are refused, a real one passes"
 
 
+def test_pdfx_rejects_mislabelled_or_broken_output_profiles():
+    from tools.panels.pdfx import _conversion_reason
+
+    with open(fallback_cmyk_icc(), "rb") as stream:
+        valid = stream.read()
+    for label, subtype, payload in (
+            ("valid", Name("/GTS_PDFX"), valid),
+            ("rgb", Name("/GTS_PDFX"), valid[:16] + b"RGB " + valid[20:]),
+            ("truncated", Name("/GTS_PDFX"), valid[:128]),
+            ("wrong_intent", Name("/GTS_PDFA1"), valid)):
+        path = _out("intent_" + label)
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            page.obj["/TrimBox"] = page.obj["/MediaBox"]
+            profile = pdf.make_stream(payload)
+            profile["/N"] = 4
+            pdf.Root["/OutputIntents"] = Array([Dictionary(
+                S=subtype, DestOutputProfile=profile,
+                OutputConditionIdentifier=String("Custom"))])
+            pdf.docinfo["/GTS_PDFXVersion"] = String(PDFX_STANDARDS["x4"][0])
+            pdf.save(path)
+        if label == "valid":
+            _check_conformance(path, "x4")
+        else:
+            try:
+                _check_conformance(path, "x4")
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError(f"{label} output profile was accepted")
+            assert _conversion_reason(path, "x4", "Custom", 300) is not None
+
+
+def test_pdfx3_checks_transparency_beyond_preflight_page_limit():
+    from tools.panels._prepress import transparent_pages
+
+    source = _out("late_transparency")
+    with open(fallback_cmyk_icc(), "rb") as stream:
+        profile_data = stream.read()
+    with pikepdf.new() as pdf:
+        for _ in range(201):
+            page = pdf.add_blank_page()
+            page.obj["/TrimBox"] = page.obj["/MediaBox"]
+        page.obj["/Resources"] = Dictionary(ExtGState=Dictionary(GS=Dictionary(ca=0.5)))
+        profile = pdf.make_stream(profile_data)
+        profile["/N"] = 4
+        pdf.Root["/OutputIntents"] = Array([Dictionary(
+            S=Name("/GTS_PDFX"), DestOutputProfile=profile,
+            OutputConditionIdentifier=String("Custom"))])
+        pdf.docinfo["/GTS_PDFXVersion"] = String(PDFX_STANDARDS["x3"][0])
+        pdf.save(source)
+    assert transparent_pages(source) == []
+    assert transparent_pages(source, max_pages=None) == [201]
+    try:
+        _check_conformance(source, "x3")
+    except RuntimeError as exc:
+        assert "201" in str(exc)
+    else:
+        raise AssertionError("X-3 with live transparency passed")
+
+
 def test_the_output_intent_names_a_condition_a_rip_can_look_up():
     """/OutputConditionIdentifier is read by the RIP to decide whether the file
     was separated for the press it is going on. Our label for a profile is no
@@ -572,6 +633,28 @@ def test_prepress_measurements_use_page_user_units():
     assert abs(bleeds[0] - 8 / MM_TO_PT) < 0.001
 
 
+def test_pdfx_raster_budget_accounts_for_user_units_and_extreme_sheets():
+    from tools.panels.pdfx import _flatten_dpi
+
+    source = _out("raster_user_unit")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(2000, 2000))
+        page.obj["/UserUnit"] = 2
+        pdf.save(source)
+    dpi, capped = _flatten_dpi(source, 600)
+    assert capped and dpi < 300
+    assert (4000 / 72 * dpi) ** 2 <= 240_000_000
+    with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+        pdf.pages[0].obj["/UserUnit"] = 100
+        pdf.save(source)
+    try:
+        _flatten_dpi(source, 600)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("unsafe minimum raster resolution was accepted")
+
+
 def test_prepress_resolution_includes_inline_images_without_xobjects():
     import pikepdf
     from tools.panels._prepress import low_resolution_images
@@ -690,9 +773,10 @@ def test_pdfx_font_check_covers_pages_after_preflight_limit():
     pdf.pages[-1].Resources = Dictionary(Font=Dictionary(
         F1=Dictionary(Type=Name("/Font"), Subtype=Name("/Type1"),
                       BaseFont=Name("/Helvetica"))))
-    profile = pdf.make_stream(b"fixture profile")
+    with open(fallback_cmyk_icc(), "rb") as stream:
+        profile = pdf.make_stream(stream.read())
     profile.N = 4
-    pdf.Root.OutputIntents = Array([Dictionary(DestOutputProfile=profile)])
+    pdf.Root.OutputIntents = Array([Dictionary(S=Name("/GTS_PDFX"), DestOutputProfile=profile)])
     pdf.docinfo["/GTS_PDFXVersion"] = String("PDF/X-4")
     pdf.save(path)
     pdf.close()

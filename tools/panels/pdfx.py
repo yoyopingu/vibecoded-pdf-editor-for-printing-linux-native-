@@ -58,6 +58,7 @@ are requirements of the standard, not preferences; a PDF/X export with them
 turned off would be an ordinary PDF wearing a PDF/X label.
 """
 import logging
+import math
 import os
 import shutil
 
@@ -289,11 +290,24 @@ def _check_conformance(path, standard=DEFAULT_STANDARD, exact_version=True):
         if not intents or len(intents) == 0:
             raise RuntimeError(tr("Die Ausgabe hat keinen Output-Intent."))
         intent = intents[0]
+        if str(intent.get("/S", "")) != "/GTS_PDFX":
+            raise RuntimeError(tr("Die Ausgabe hat keinen PDF/X-Output-Intent."))
         profile = intent.get("/DestOutputProfile")
         if profile is None:
             raise RuntimeError(tr("Der Output-Intent enthaelt kein ICC-Profil."))
         if int(profile.get("/N", 0)) != 4:
             raise RuntimeError(tr("Das eingebettete Ausgabeprofil ist nicht CMYK."))
+        # /N alone is only a declaration. A damaged stream or an RGB ICC
+        # labelled as four components must not pass through as press output.
+        try:
+            data = profile.read_bytes()
+            size = int.from_bytes(data[:4], "big")
+            valid = (128 <= size <= len(data) and data[36:40] == b"acsp"
+                     and data[16:20] == b"CMYK")
+        except Exception as exc:
+            raise RuntimeError(tr("Das eingebettete Ausgabeprofil ist ungültig.")) from exc
+        if not valid:
+            raise RuntimeError(tr("Das eingebettete Ausgabeprofil ist ungültig."))
         missing = [i + 1 for i, p in enumerate(pdf.pages)
                    if "/TrimBox" not in p.obj and "/ArtBox" not in p.obj]
         if missing:
@@ -319,6 +333,13 @@ def _check_conformance(path, standard=DEFAULT_STANDARD, exact_version=True):
     if not_embedded:
         raise RuntimeError(tr("Schriften nicht eingebettet: {p0}").format(
             p0=", ".join(not_embedded[:6])))
+    # X-3 cannot carry live transparency. The advisory preflight is bounded,
+    # but a file handed over as X-3 needs every page checked.
+    if standard != "x4":
+        pages = transparent_pages(path, max_pages=None)
+        if pages:
+            raise RuntimeError(tr("Die PDF/X-3-Ausgabe enthält Transparenz auf Seite(n): {p0}")
+                               .format(p0=", ".join(map(str, pages[:10]))))
 
 
 # pdfium refuses an image of 2**28 pixels or so — measured on an A0 page of
@@ -341,18 +362,24 @@ def _flatten_dpi(src, requested):
     ever looked at from close enough to need.
     """
     import pikepdf
+    from tools.panels._prepress import _page_user_unit
     allowed = requested
     with pikepdf.open(src) as pdf:
         for page in pdf.pages:
             try:
                 box = [float(v) for v in page.obj["/MediaBox"]]
-            except (KeyError, TypeError, ValueError):
-                continue
-            area_in2 = (abs(box[2] - box[0]) / 72.0) * (abs(box[3] - box[1]) / 72.0)
-            if area_in2 <= 0:
-                continue
+                unit = _page_user_unit(page)
+                if len(box) != 4 or not all(math.isfinite(v) for v in box):
+                    raise ValueError("invalid MediaBox")
+                area_in2 = (abs(box[2] - box[0]) * unit / 72.0
+                            * abs(box[3] - box[1]) * unit / 72.0)
+                if not math.isfinite(area_in2) or area_in2 <= 0:
+                    raise ValueError("invalid page area")
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                raise RuntimeError(tr("Die Seitengröße für die Rasterung konnte nicht bestimmt werden.")) from exc
             allowed = min(allowed, int((MAX_RASTER_PIXELS / area_in2) ** 0.5))
-    allowed = max(72, allowed)
+    if allowed < 72:
+        raise RuntimeError(tr("Die Seite ist für eine sichere Rasterung zu groß."))
     return allowed, allowed < requested
 
 
