@@ -259,6 +259,11 @@ def _scan(obj, found, pikepdf, rev, depth=0, seen=None):
                         cs = v.get("/ColorSpace")
                         if cs is not None:
                             found.add(_name_of(cs))
+                        elif not v.get("/ImageMask", False):
+                            # JPX images can carry their colour space inside
+                            # the image data. Without decoding it, a gray
+                            # operator elsewhere cannot prove the page gray.
+                            found.add(_UNKNOWN)
                     elif subtype == pikepdf.Name("/Form"):
                         _visit(v)                # a form may refer to itself
                 except Exception:

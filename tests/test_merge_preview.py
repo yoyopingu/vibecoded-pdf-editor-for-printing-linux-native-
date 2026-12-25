@@ -56,6 +56,26 @@ def _click(grid, pos, mod):
         _QA.keyboardModifiers = orig
 
 
+def test_merge_card_uses_thumbnail_cached_after_it_was_built():
+    from unittest.mock import patch
+    from PyQt6.QtGui import QImage
+    from tools.viewer.merge import FileGrid
+
+    with patch('tools.viewer.merge.QTimer.singleShot'):
+        grid = FileGrid([FX['single']])
+    try:
+        grid._cards[0]._pixmap = None
+        image = QImage(12, 16, QImage.Format.Format_RGB32)
+        image.fill(0xff00ff00)
+        with patch('tools.viewer.merge._ThumbnailCache.get', return_value=image), \
+             patch('tools.viewer.merge._render_queue.submit') as submit:
+            grid._maybe_schedule(0, grid._thumb_gen)
+        assert grid._cards[0].pixmap() is not None
+        submit.assert_not_called()
+    finally:
+        _dispose(grid)
+
+
 def test_merge_view_matches_manage_view():
     """The multi-file merge view is "Seiten verwalten" for files. Its cards and
     its selection behaviour must be the same — they used to be a separate

@@ -308,7 +308,11 @@ class FileGrid(QWidget):
         card = self._cards[cidx]
         if os.path.splitext(card.path)[1].lower() != ".pdf": return
         render_w = self._render_w()
-        if _ThumbnailCache.get((card.path, 0, 0, render_w)) is not None:
+        cached = _ThumbnailCache.get((card.path, 0, 0, render_w))
+        if cached is not None:
+            # Another view can populate the shared cache after this card was
+            # built. Skipping the task without applying it leaves a blank card.
+            card.set_image(cached)
             return
         self._thumb_tasks = [t for t in self._thumb_tasks if t._active]
         for t in self._thumb_tasks:

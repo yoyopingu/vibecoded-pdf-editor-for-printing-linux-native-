@@ -40,13 +40,13 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/_base.py`
 - [ ] `tools/app.py`
 - [x] `tools/app_state.py` — 2026-12-24; see shared application-state pass in progress record.
-- [ ] `tools/colorspace.py`
+- [x] `tools/colorspace.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [ ] `tools/export.py`
 - [ ] `tools/ghostscript.py`
 - [ ] `tools/i18n.py`
-- [ ] `tools/input_formats.py`
+- [x] `tools/input_formats.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [ ] `tools/jobs.py`
-- [ ] `tools/leased_render.py`
+- [x] `tools/leased_render.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [ ] `tools/logging_setup.py`
 - [ ] `tools/multi_open.py`
 - [x] `tools/page_numbering.py` — 2026-12-24; see shared preview and numbering pass in progress record.
@@ -58,8 +58,8 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/plugin_manager.py`
 - [x] `tools/preview_status.py` — 2026-12-24; see shared preview and numbering pass in progress record.
 - [ ] `tools/scrollbar.py`
-- [ ] `tools/source_lifetime.py`
-- [ ] `tools/temp_ownership.py`
+- [x] `tools/source_lifetime.py` — 2026-12-25; see colour and ownership pass in progress record.
+- [x] `tools/temp_ownership.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [ ] `tools/theme.py`
 - [x] `tools/thumbnail_size.py` — 2026-12-24; see shared preview and numbering pass in progress record.
 

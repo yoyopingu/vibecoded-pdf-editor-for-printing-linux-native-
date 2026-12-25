@@ -1307,6 +1307,33 @@ def test_each_detection_mode_keeps_its_own_threshold():
     return "55 for ratio, 7 for single, neither disturbs the other"
 
 
+def test_image_without_declared_colour_space_is_not_assumed_grey():
+    import pikepdf
+    from tools.colorspace import is_grey_only, page_colorspaces
+
+    src = os.path.join(_TMP, 'image_without_colour_space.pdf')
+    with pikepdf.new() as pdf:
+        for mask in (False, True):
+            page = pdf.add_blank_page()
+            image = pikepdf.Stream(pdf, b'\x00')
+            image['/Type'] = pikepdf.Name('/XObject')
+            image['/Subtype'] = pikepdf.Name('/Image')
+            image['/Width'] = 1
+            image['/Height'] = 1
+            image['/BitsPerComponent'] = 1
+            if mask:
+                image['/ImageMask'] = True
+            else:
+                # JPX permits its own embedded colour specification.
+                image['/Filter'] = pikepdf.Name('/JPXDecode')
+            page.obj['/Resources'] = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im=image))
+            page.contents_add(pikepdf.Stream(pdf, b'0 g /Im Do'))
+        pdf.save(src)
+
+    assert not is_grey_only(page_colorspaces(src, 0))
+    assert is_grey_only(page_colorspaces(src, 1))
+
+
 def test_a_spot_colour_page_is_not_mistaken_for_a_grey_one():
     """Colour that is not DeviceRGB or DeviceCMYK is still colour.
 

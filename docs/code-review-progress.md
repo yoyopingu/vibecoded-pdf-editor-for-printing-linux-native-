@@ -20,6 +20,38 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Colour and ownership pass — 2026-12-25
+
+Systematically read `tools/temp_ownership.py`, `tools/source_lifetime.py` and
+`tools/leased_render.py`, tracing snapshot and unlocked-file retirement,
+leases, failed removal, render execution and queue discard. The existing
+ownership tests exercise cancellation and tab closure for several readers.
+These modules are marked reviewed; the audit does not establish that every
+independent reader takes a lease, that ordinary files cannot change, or that
+the bounded shutdown waits cover a stuck worker. Untagged temporary files and
+uncertain process owners are deliberately retained. PID reuse can postpone
+orphan cleanup; the private-directory check is not a defense against another
+process running as the same user.
+
+Read `tools/input_formats.py`, including Pillow decoder detection, registry
+parsing, PDF-capable Office services and fallback classification, and ran its
+conversion tests. Installed codec and LibreOffice combinations on other systems
+have not all been tested. Also read `tools/colorspace.py`, tracing resource,
+form, pattern, shading and content scans, cache ownership, cancellation and
+classification. An image without a declared colour space may have an embedded
+JPX colour specification, so it now prevents a grey-only classification; an
+image mask still inherits its drawing colour. The scan is conservative and
+heuristic: inline images are not parsed, unused resources can over-report, and
+the byte-level operator search is not a full PDF interpreter. A viewer label
+can still describe known spaces even when an unknown space is present. Neither
+the entire grayscale workflow nor all unusual PDF features were reviewed.
+
+A targeted merge-grid pass fixed a shared-cache timing case: a thumbnail
+produced after a card was created is now applied to that card instead of
+leaving it blank when scheduling is skipped. `temp_ownership`, `render`,
+`merge_preview` and `hygiene` passed 96 tests; `tools_colour`, `input_formats`
+and `hygiene` passed 66. The merge view remains unchecked as a whole.
+
 ### Shared preview and numbering pass — 2026-12-24
 
 Systematically read `tools/preview_status.py`, `tools/thumbnail_size.py` and
