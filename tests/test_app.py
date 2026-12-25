@@ -66,6 +66,7 @@ from PyQt6.QtWidgets import QApplication
 # for a slow machine.
 _show = MAIN.MainWindow.show
 def show(self):
+    self.destroyed.connect(lambda: print("DESTROYED", flush=True))
     _show(self)
     deadline = time.monotonic() + 10
     def after_render():
@@ -109,6 +110,7 @@ def test_app_exits_without_crashing():
                            capture_output=True, text=True, timeout=120)
         assert "RENDERED" in p.stdout, \
             f"app quit before its first page rendered (rc={p.returncode})"
+        assert "DESTROYED" in p.stdout.split("RC ")[0], p.stdout
         runs.append(p.returncode)
     bad = [rc for rc in runs if rc != 0]
     assert not bad, (f"app exited with {runs} "

@@ -13,6 +13,7 @@ import ast
 import builtins
 import pathlib
 import symtable
+import string
 import subprocess
 import sys
 
@@ -191,3 +192,29 @@ with tempfile.TemporaryDirectory() as folder:
     result = subprocess.run([sys.executable, "-c", script], cwd=REPO,
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
+
+
+def test_english_catalog_covers_literal_messages_and_preserves_fields():
+    from tools.i18n import _EN
+
+    # Python silently overwrites duplicate keys before runtime lookup.
+    tree = ast.parse((TOOLS / "i18n.py").read_text(encoding="utf-8"))
+    catalog = next(node.value for node in tree.body
+                   if isinstance(node, ast.AnnAssign) and node.target.id == "_EN")
+    assert len(catalog.keys) == len(_EN), "duplicate English translation key"
+
+    def fields(message):
+        return sorted(field for _, field, _, _ in string.Formatter().parse(message)
+                      if field is not None)
+
+    for source, translation in _EN.items():
+        assert fields(source) == fields(translation), source
+    missing = []
+    for path in _sources():
+        for call in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                    and call.func.id == "tr" and call.args
+                    and isinstance(call.args[0], ast.Constant)
+                    and call.args[0].value not in _EN):
+                missing.append((path.name, call.lineno, call.args[0].value))
+    assert not missing, missing

@@ -28,6 +28,7 @@ from tools.logging_setup  import install as _install_logging
 from tools.logging_setup  import install_qt_message_handler
 _install_logging()
 
+from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import QApplication
 
 from tools.i18n           import load_language
@@ -58,9 +59,9 @@ def main():
 
     # Forward before sweeping shared temporary directories: their files may
     # belong to the live instance that is about to receive this request.
-    _cli_files = [a for a in sys.argv[1:] if os.path.isfile(a)]
+    files = [os.path.abspath(a) for a in sys.argv[1:] if os.path.isfile(a)]
     try:
-        if _forward_to_running_instance(_cli_files):
+        if _forward_to_running_instance(files):
             return
     except Exception:
         pass   # no running instance reachable — carry on and open normally
@@ -98,15 +99,16 @@ def main():
 
     app.setWindowIcon(app_icon())
 
-    args = _cli_files
 
     # Reopen last file if the setting is enabled and no file was passed on CLI
-    if not args and s.reopen_last() and s.last_file() and os.path.isfile(s.last_file()):
-        win = MainWindow(open_file=s.last_file())
-    elif len(args) > 1:
-        win = MainWindow(open_files=args)
-    elif len(args) == 1:
-        win = MainWindow(open_file=args[0])
+    if not files and s.reopen_last():
+        last = s.last_file()
+        if last and os.path.isfile(last):
+            files.append(last)
+    if len(files) > 1:
+        win = MainWindow(open_files=files)
+    elif files:
+        win = MainWindow(open_file=files[0])
     else:
         win = MainWindow()
 
@@ -128,10 +130,10 @@ def main():
     # are both still healthy. Left alive, it was PyQt's own cleanup_on_exit
     # atexit hook that destroyed it during interpreter finalisation, and that
     # walk hit a wrapper whose C++ object was already gone — every single quit
-    # ended in a segfault inside sip_api_get_address. deleteLater + one event
-    # loop pass disposes of it in the normal Qt order instead.
+    # ended in a segfault inside sip_api_get_address. deleteLater and
+    # explicit DeferredDelete delivery disposes of it after exec() returns.
     win.deleteLater()
-    app.processEvents()
+    app.sendPostedEvents(win, QEvent.Type.DeferredDelete)
     del win
     sys.exit(rc)
 

@@ -46,6 +46,22 @@ def tr(text: str) -> str:
 
 # ── English translations (key = German source string) ─────────────────────────
 _EN: dict[str, str] = {
+    "Ghostscript: {p0} Seitenbereiche parallel …": "Ghostscript: processing {p0} page ranges in parallel …",
+    "Seitenbereiche werden zusammengefuegt …": "Combining page ranges …",
+    "LibreOffice-Timeout nach {p0}s ({p1} MB)": "LibreOffice timed out after {p0}s ({p1} MB)",
+    "Prüfung läuft in diesem Prozess weiter …": "Verification continues in this process …",
+    "Prüfe {p0} Seiten in {p1} Prozessen …{p2}": "Checking {p0} pages in {p1} processes …{p2}",
+    "Ab welchem Abstand ein Pixel als farbig zaehlt:": "Minimum distance for a pixel to count as coloured:",
+    "Beschaedigte Seiten isoliert nachkonvertieren …": "Retrying damaged pages individually …",
+    "PDF konnte nicht geoeffnet werden: {p0}": "Could not open PDF: {p0}",
+    "PDFium-Fehler beim Öffnen: {p0}": "PDFium error while opening: {p0}",
+    "Komprimierung fehlgeschlagen: {p0}": "Compression failed: {p0}",
+    "Lese Formularfelder …": "Reading form fields …",
+    "Kein Speicherplatz mehr auf dem Geraet.": "No space left on the device.",
+    "Keine Schreibberechtigung.": "Write permission denied.",
+    "Zielverzeichnis nicht gefunden.": "Destination directory missing.",
+    "Datei konnte nicht kopiert werden: {p0}": "Could not copy file: {p0}",
+    "Thumbnails": "Thumbnails",
     "Formularfeld „{p0}“ kommt in mehreren Dateien vor. Bitte vor dem Zusammenführen umbenennen oder reduzieren.": "Form field ‘{p0}’ occurs in multiple files. Rename or flatten it before merging.",
     "Die Formularstruktur konnte nicht sicher gelesen werden.": "The form structure could not be read safely.",
     "Datei: {p0}\nPlugins werden beim Start geladen.": "File: {p0}\nPlugins are loaded on startup.",
@@ -528,7 +544,6 @@ _EN: dict[str, str] = {
     "{n} Seiten / Bogen · {order}": "{n} pages / sheet · {order}",
     "Broschüre · Bindung {bind}": "Booklet · Binding {bind}",
     "Alle Seiten  (1 – {n})": "All pages  (1 – {n})",
-    "Aktuelle Seite": "Current page",
     "z.B.  1-3, 5, 7-9": "e.g.  1-3, 5, 7-9",
     "Skalierung:": "Scaling:",
     "Feste Größe": "Fixed size",
@@ -1662,7 +1677,6 @@ _EN: dict[str, str] = {
         "Shows how big the page becomes from Format and margins. "
         "Typing a value scales the whole page, centred, to that amount.",
     "Inhalt in das neue Format einpassen": "Fit content into the new size",
-    "Inhalt skalieren": "Scale content",
     "Proportionen beibehalten": "Keep proportions",
     "Alle PDF-Seiten": "All PDF pages",
     "Modus:": "Mode:",
@@ -1833,8 +1847,6 @@ _EN: dict[str, str] = {
     "Raender  [+ schneiden / - erweitern]": "Margins  [+ crop / - expand]",
     "Oben": "Top",
     "Unten": "Bottom",
-    "Links": "Left",
-    "Rechts": "Right",
 
     # ── Grayscale panel ───────────────────────────────────────────────────────
     "Erkennungs-Modus": "Detection mode",

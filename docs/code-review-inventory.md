@@ -32,18 +32,18 @@ No past work has been promoted to a complete review without evidence.
 
 ### root
 
-- [ ] `main.py`
+- [x] `main.py` — 2026-12-25, startup and translation pass.
 
 ### tools
 
-- [ ] `tools/__init__.py`
+- [x] `tools/__init__.py` — 2026-12-25, startup and translation pass.
 - [x] `tools/_base.py` — 2026-12-25; see imposition and document ownership pass in progress record.
-- [ ] `tools/app.py`
+- [x] `tools/app.py` — 2026-12-25, startup and translation pass.
 - [x] `tools/app_state.py` — 2026-12-24; see shared application-state pass in progress record.
 - [x] `tools/colorspace.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [x] `tools/export.py` — 2026-12-25; see document pipeline pass in progress record.
 - [x] `tools/ghostscript.py` — 2026-12-25; see document pipeline pass in progress record.
-- [ ] `tools/i18n.py`
+- [x] `tools/i18n.py` — 2026-12-25, startup and translation pass.
 - [x] `tools/input_formats.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [x] `tools/jobs.py` — 2026-12-25; see shared infrastructure pass in progress record.
 - [x] `tools/leased_render.py` — 2026-12-25; see colour and ownership pass in progress record.
@@ -65,7 +65,7 @@ No past work has been promoted to a complete review without evidence.
 
 ### tools/panels
 
-- [ ] `tools/panels/__init__.py`
+- [x] `tools/panels/__init__.py` — 2026-12-25, startup and translation pass.
 - [x] `tools/panels/_colour.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
 - [x] `tools/panels/_crop_controls.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [x] `tools/panels/_cropmarks.py` — 2026-12-24; see placeholder and crop-mark pass in progress record.
@@ -91,7 +91,7 @@ No past work has been promoted to a complete review without evidence.
 
 ### tools/printing
 
-- [ ] `tools/printing/__init__.py`
+- [x] `tools/printing/__init__.py` — 2026-12-25, startup and translation pass.
 - [x] `tools/printing/content.py` — 2026-12-25; see print content, OCR and prepress verification pass in progress record.
 - [ ] `tools/printing/dialog.py`
 - [x] `tools/printing/handling.py` — 2026-12-25; see imposition and document ownership pass in progress record.
@@ -102,7 +102,7 @@ No past work has been promoted to a complete review without evidence.
 
 ### tools/render
 
-- [ ] `tools/render/__init__.py`
+- [x] `tools/render/__init__.py` — 2026-12-25, startup and translation pass.
 - [x] `tools/render/caches.py` — 2026-12-25; see shared infrastructure pass in progress record.
 - [x] `tools/render/document_cache.py` — 2026-12-25; see shared infrastructure pass in progress record.
 - [x] `tools/render/form_appearances.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
@@ -114,7 +114,7 @@ No past work has been promoted to a complete review without evidence.
 
 ### tools/shell
 
-- [ ] `tools/shell/__init__.py`
+- [x] `tools/shell/__init__.py` — 2026-12-25, startup and translation pass.
 - [x] `tools/shell/crash_report.py` — 2026-12-25; see crash-report dialog pass in progress record.
 - [x] `tools/shell/inputs.py` — 2026-12-25; see launch and input pass in progress record.
 - [x] `tools/shell/instance.py` — 2026-12-25; see launch and input pass in progress record.
@@ -125,7 +125,7 @@ No past work has been promoted to a complete review without evidence.
 
 ### tools/viewer
 
-- [ ] `tools/viewer/__init__.py`
+- [x] `tools/viewer/__init__.py` — 2026-12-25, startup and translation pass.
 - [x] `tools/viewer/box_overlay.py` — 2026-12-25; see viewer controls pass in progress record.
 - [x] `tools/viewer/canvas.py` — 2026-12-25; see grayscale, N-up and canvas pass in progress record.
 - [x] `tools/viewer/dimensions.py` — 2026-12-25; see viewer controls pass in progress record.

@@ -20,6 +20,25 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Startup and translation pass — 2026-12-25
+
+Reviewed main.py, tools/app.py and all seven package initializers (empty or
+documentation only). Checked guarded imports, forwarding, snapshot cleanup,
+preferences, startup routing and shutdown. CLI paths are absolute on both
+launch paths. Last-file lookup now happens once. Window deletion explicitly
+delivers the deferred event after exec. Three subprocess exits verified
+destruction before main returned. Forwarded startup and hygiene also passed.
+The intermittent manager crash has a separate locking fix in 4cf516f.
+Neither test establishes safe shutdown of a worker exceeding its timeout.
+
+Reviewed tools/i18n.py settings and fallback logic and audited the catalog
+for duplicates, literal tr calls and format fields. Removed four duplicate
+entries and supplied 16 missing translations plus an explicit Thumbnails
+entry. Added a hygiene check. Hygiene and shell preferences passed 11 tests.
+Dynamic messages and visual layout still need manual checks. Inventory
+covers 84 of 94 files. Print preview selection and geometry received a
+partial read only.
+
 ### Imposition and document ownership pass — 2026-12-25
 
 Systematically read `tools/printing/handling.py`, including poster geometry,
