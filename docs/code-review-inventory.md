@@ -45,15 +45,15 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/ghostscript.py` — 2026-12-25; see document pipeline pass in progress record.
 - [ ] `tools/i18n.py`
 - [x] `tools/input_formats.py` — 2026-12-25; see colour and ownership pass in progress record.
-- [ ] `tools/jobs.py`
+- [x] `tools/jobs.py` — 2026-12-25; see shared infrastructure pass in progress record.
 - [x] `tools/leased_render.py` — 2026-12-25; see colour and ownership pass in progress record.
-- [ ] `tools/logging_setup.py`
+- [x] `tools/logging_setup.py` — 2026-12-25; see shared infrastructure pass in progress record.
 - [x] `tools/multi_open.py` — 2026-12-25; see document pipeline pass in progress record.
 - [x] `tools/page_numbering.py` — 2026-12-24; see shared preview and numbering pass in progress record.
 - [ ] `tools/pagebox.py`
 - [x] `tools/pageverify.py` — 2026-12-24; see conversion-verification pass in progress record.
 - [x] `tools/paper.py` — 2026-12-25; see document pipeline pass in progress record.
-- [ ] `tools/pdf_access.py`
+- [x] `tools/pdf_access.py` — 2026-12-25; see shared infrastructure pass in progress record.
 - [ ] `tools/pdf_text.py`
 - [ ] `tools/plugin_manager.py`
 - [x] `tools/preview_status.py` — 2026-12-24; see shared preview and numbering pass in progress record.
@@ -103,8 +103,8 @@ No past work has been promoted to a complete review without evidence.
 ### tools/render
 
 - [ ] `tools/render/__init__.py`
-- [ ] `tools/render/caches.py`
-- [ ] `tools/render/document_cache.py`
+- [x] `tools/render/caches.py` — 2026-12-25; see shared infrastructure pass in progress record.
+- [x] `tools/render/document_cache.py` — 2026-12-25; see shared infrastructure pass in progress record.
 - [ ] `tools/render/form_appearances.py`
 - [ ] `tools/render/images.py`
 - [x] `tools/render/placeholder.py` — 2026-12-24; see placeholder and crop-mark pass in progress record.

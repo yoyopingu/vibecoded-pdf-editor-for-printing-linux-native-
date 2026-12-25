@@ -329,6 +329,107 @@ def test_full_render_does_not_cache_failed_text_extraction():
         queue._FullPageCache.invalidate(path)
 
 
+def test_replaced_source_during_render_does_not_cache_old_pixels():
+    from unittest.mock import patch
+    from PyQt6.QtGui import QImage
+    from tools.render import caches, queue
+
+    image = QImage(20, 20, QImage.Format.Format_RGB32)
+    image.fill(0)
+    with tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, "document.pdf")
+        replacement = os.path.join(root, "replacement.pdf")
+
+        def reset_files():
+            with open(path, "wb") as stream:
+                stream.write(b"old")
+            with open(replacement, "wb") as stream:
+                stream.write(b"new document")
+            caches.invalidate_revision(path)
+
+        def render_then_replace(*_args, **_kwargs):
+            os.replace(replacement, path)
+            caches.invalidate_revision(path)
+            return image
+
+        try:
+            reset_files()
+            with patch.object(queue, "_render_image", side_effect=render_then_replace):
+                queue._ThumbTask(0, 0, path, 0, 0, 128, None).run()
+            assert caches._ThumbnailCache.get((path, 0, 0, 128)) is None
+
+            reset_files()
+            with patch.object(queue, "page_size_pt", return_value=(100, 100)), \
+                 patch.object(queue, "render_window", side_effect=render_then_replace), \
+                 patch.object(queue, "page_chars", return_value=([], True)):
+                queue._PageRenderTask(0, path, 0, 0, 500, 600, 1.0, None).run()
+            assert caches._FullPageCache.get(path, 0, 0, 500, 600) is None
+        finally:
+            caches._ThumbnailCache.invalidate(path)
+            caches._FullPageCache.invalidate(path)
+            caches.invalidate_revision(path)
+
+
+def test_stale_render_cannot_replace_a_newer_cached_image():
+    from PyQt6.QtGui import QImage
+    from tools.render import caches
+    from tools.render.document_cache import _stat_key
+
+    old_image = QImage(10, 10, QImage.Format.Format_RGB32)
+    new_image = QImage(20, 20, QImage.Format.Format_RGB32)
+    with tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, "document.pdf")
+        replacement = os.path.join(root, "replacement.pdf")
+        with open(path, "wb") as stream:
+            stream.write(b"old")
+        old_revision = _stat_key(path)
+        with open(replacement, "wb") as stream:
+            stream.write(b"new")
+        os.replace(replacement, path)
+        caches.invalidate_revision(path)
+        key = (path, 0, 0, 128)
+        try:
+            caches._ThumbnailCache.put(key, new_image)
+            caches._ThumbnailCache.put(key, old_image, revision=old_revision)
+            assert caches._ThumbnailCache.get(key).width() == 20
+            caches._FullPageCache.put(path, 0, 0, 500, 600, (new_image, 1, 1, 1, []))
+            caches._FullPageCache.put(path, 0, 0, 500, 600, (old_image, 1, 1, 1, []),
+                                     force=True, revision=old_revision)
+            assert caches._FullPageCache.get(path, 0, 0, 500, 600)[0].width() == 20
+        finally:
+            caches._ThumbnailCache.invalidate(path)
+            caches._FullPageCache.invalidate(path)
+            caches.invalidate_revision(path)
+
+
+def test_render_does_not_promote_a_thumbnail_from_an_old_stat_cache():
+    from unittest.mock import patch
+    from PyQt6.QtGui import QImage
+    from tools.render import caches, queue
+
+    old_image = QImage(256, 256, QImage.Format.Format_RGB32)
+    new_image = QImage(128, 128, QImage.Format.Format_RGB32)
+    with tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, "document.pdf")
+        replacement = os.path.join(root, "replacement.pdf")
+        with open(path, "wb") as stream:
+            stream.write(b"old")
+        try:
+            caches._ThumbnailCache.put((path, 0, 0, 256), old_image)
+            with open(replacement, "wb") as stream:
+                stream.write(b"new")
+            os.replace(replacement, path)
+            # Keep the old stat entry live deterministically instead of relying
+            # on how fast the filesystem and test machine happen to be.
+            with patch.object(caches, "_REVISION_TTL", 60):
+                with patch.object(queue, "_render_image", return_value=new_image) as render:
+                    queue._ThumbTask(0, 0, path, 0, 0, 128, None).run()
+                assert render.call_count == 1
+                caches.invalidate_revision(path)
+                assert caches._ThumbnailCache.get((path, 0, 0, 128)) is new_image
+        finally:
+            caches._ThumbnailCache.invalidate(path)
+            caches.invalidate_revision(path)
 def test_background_work_uses_one_mechanism():
     """Structural guard. There were three ways to run work off the GUI thread:
     QThread subclasses, bare threading.Thread(daemon=True), and _RenderQueue.

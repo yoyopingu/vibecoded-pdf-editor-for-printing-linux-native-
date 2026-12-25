@@ -23,7 +23,7 @@ from PyQt6.QtCore import Qt, pyqtSignal, QObject
 from PyQt6.QtGui import QImage
 from tools.pagebox import is_quarter_turned
 from tools.render.caches import _FullPageCache, _ThumbnailCache
-from tools.render.document_cache import close_all
+from tools.render.document_cache import _stat_key, close_all
 from tools.render.images import MAX_RENDER_PX, _SCALE_EPS, _good_enough, _render_image
 from tools.render.raster import render_window
 from tools.render.region import (page_chars, page_px_size, page_size_pt,
@@ -79,8 +79,13 @@ class _ThumbTask:
         if not self._active:
             return
         key = (self._path, self._pidx, self._rot, self._w)
-        img = _ThumbnailCache.get(key)
+        # Use a fresh revision for every cache candidate and the new render.
+        # The short stat TTL used by UI lookups may still describe an old file.
+        revision = _stat_key(self._path)
+        img = _ThumbnailCache.get(key, revision=revision)
         if img is None:
+            # A save can replace the source while PDFium is rendering. Cache
+            # the pixels under the revision we started with, not the new file.
             # Requests use the source width, but cached images are compared
             # across their displayed width, which becomes the height at 90°.
             width = self._w
@@ -96,8 +101,10 @@ class _ThumbTask:
             # again costs a full walk of the page's drawing whatever size the
             # result is. See _ThumbnailCache.get_at_least.
             bigger = None if width is None else (
-                _ThumbnailCache.get_at_least(self._path, self._pidx, self._rot, width)
-                or _FullPageCache.get_at_least(self._path, self._pidx, self._rot, width))
+                _ThumbnailCache.get_at_least(self._path, self._pidx, self._rot, width,
+                                             revision=revision)
+                or _FullPageCache.get_at_least(self._path, self._pidx, self._rot, width,
+                                               revision=revision))
             if bigger is not None:
                 img = bigger.scaledToWidth(
                     width, Qt.TransformationMode.SmoothTransformation)
@@ -107,7 +114,7 @@ class _ThumbTask:
             if img is None:
                 return                    # cancelled mid-render
             if self._active:
-                _ThumbnailCache.put(key, img)
+                _ThumbnailCache.put(key, img, revision=revision)
         if self._active and self._signals is not None:
             self._signals.ready.emit(self._gen, self._cidx, img)
         self._active = False   # mark as done so _maybe_schedule can prune it
@@ -417,8 +424,9 @@ class _PageRenderTask:
         # There used to be a threshold here: anything within 1.45x of the cached
         # scale was declared "good enough" and no real render ever happened. That
         # band is exactly where the blurring lived.
+        revision = _stat_key(self._path)
         cached = _FullPageCache.get(self._path, self._orig, self._rot,
-                                    self._aw, self._ah)
+                                    self._aw, self._ah, revision=revision)
         if cached is not None:
             img, pw, ph, cached_scale, raw_chars = cached
             if self._sig is None:
@@ -449,8 +457,9 @@ class _PageRenderTask:
                     True)
             # …and on to the real render.
 
+        # Geometry, pixels and text extraction may span a file replacement.
+        # Never label their result as belonging to a later revision.
         try:
-
             raw_w_pt, raw_h_pt = page_size_pt(self._path, self._orig)
             # The bitmap comes out of pdfium already turned by self._rot, so a
             # quarter turn swaps the page's width and height. Everything
@@ -516,7 +525,7 @@ class _PageRenderTask:
                 _FullPageCache.put(self._path, self._orig, self._rot,
                                    self._aw, self._ah,
                                    (img, page_w_pt, page_h_pt, scale, raw_chars),
-                                   force=self._sig is not None)
+                                   force=self._sig is not None, revision=revision)
 
             # The real thing, at the scale asked for: not provisional.
             self._emit(img, page_w_pt, page_h_pt, scale, raw_chars, False)

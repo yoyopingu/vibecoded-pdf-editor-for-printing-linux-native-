@@ -39,6 +39,7 @@ _REVISION_CACHE: OrderedDict = OrderedDict()
 _REVISION_TTL = 0.1  # seconds
 _REVISION_LIMIT = 1024
 _REVISION_LOCK = threading.Lock()
+_CURRENT_REVISION = object()
 
 
 def invalidate_revision(path):
@@ -204,13 +205,14 @@ class _ThumbnailCache(_ByteBoundedCache):
     _bytes = 0
 
     @classmethod
-    def get(cls, key):
+    def get(cls, key, *, revision=_CURRENT_REVISION):
         with cls._lock:
             entry = cls._store.get(key)
             if entry is None:
                 return None
             rev, nbytes, image = entry
-            if rev != _revision(key[0]):
+            current = _revision(key[0]) if revision is _CURRENT_REVISION else revision
+            if rev != current:
                 cls._store.pop(key)      # the file has been written since
                 cls._bytes -= nbytes
                 return None
@@ -218,13 +220,17 @@ class _ThumbnailCache(_ByteBoundedCache):
             return image
 
     @classmethod
-    def put(cls, key, image):
+    def put(cls, key, image, *, revision=_CURRENT_REVISION):
         with cls._lock:
+            if revision is not _CURRENT_REVISION and revision != _stat_key(key[0]):
+                return
             old = cls._store.pop(key, None)
             if old is not None:
                 cls._bytes -= old[1]
             nbytes = _image_bytes(image)
-            cls._store[key] = (_revision(key[0]), nbytes, image)
+            if revision is _CURRENT_REVISION:
+                revision = _revision(key[0])
+            cls._store[key] = (revision, nbytes, image)
             cls._bytes += nbytes
             cls._trim_locked()
 
@@ -247,7 +253,7 @@ class _ThumbnailCache(_ByteBoundedCache):
         return best
 
     @classmethod
-    def get_at_least(cls, path, pidx, rot, width):
+    def get_at_least(cls, path, pidx, rot, width, *, revision=_CURRENT_REVISION):
         """The narrowest cached image for this page that is still at least
         `width` across, or None.
 
@@ -260,7 +266,7 @@ class _ThumbnailCache(_ByteBoundedCache):
         thumbnail is wanted at, and that used to re-render every one of them.
         """
         best = None
-        rev = _revision(path)
+        rev = _revision(path) if revision is _CURRENT_REVISION else revision
         with cls._lock:
             for (p, pi, r, _w), (entry_rev, _nbytes, image) in cls._store.items():
                 if p != path or pi != pidx or r != rot or entry_rev != rev:
@@ -296,14 +302,15 @@ class _FullPageCache(_ByteBoundedCache):
         return (path, pidx, rot, (aw // 50) * 50, (ah // 50) * 50)
 
     @classmethod
-    def get(cls, path, pidx, rot, aw, ah):
+    def get(cls, path, pidx, rot, aw, ah, *, revision=_CURRENT_REVISION):
         key = cls._key(path, pidx, rot, aw, ah)
         with cls._lock:
             stored = cls._store.get(key)
             if stored is None:
                 return None
             rev, nbytes, entry = stored
-            if rev != _revision(path):
+            current = _revision(path) if revision is _CURRENT_REVISION else revision
+            if rev != current:
                 cls._store.pop(key)      # the file has been written since
                 cls._bytes -= nbytes
                 return None
@@ -311,7 +318,8 @@ class _FullPageCache(_ByteBoundedCache):
             return entry   # (QImage, pw_pt, ph_pt, render_scale, raw_chars)
 
     @classmethod
-    def put(cls, path, pidx, rot, aw, ah, entry, force=False):
+    def put(cls, path, pidx, rot, aw, ah, entry, force=False,
+            *, revision=_CURRENT_REVISION):
         """Store a render.
 
         `force` marks a render made for what is on screen right now. That one
@@ -324,10 +332,12 @@ class _FullPageCache(_ByteBoundedCache):
         Without `force` the higher-resolution entry is kept, which is what a
         speculative pre-render wants."""
         key = cls._key(path, pidx, rot, aw, ah)
-        rev = _revision(path)
+        rev = _revision(path) if revision is _CURRENT_REVISION else revision
         _, _, _, new_scale, _ = entry
         nbytes = _full_page_bytes(entry)
         with cls._lock:
+            if revision is not _CURRENT_REVISION and revision != _stat_key(path):
+                return
             existing = cls._store.get(key)
             if existing is not None and not force and existing[0] == rev:
                 _, _, _, ex_scale, _ = existing[2]
@@ -357,14 +367,14 @@ class _FullPageCache(_ByteBoundedCache):
         return max(2, min(64, cls.MAX_BYTES // average))
 
     @classmethod
-    def get_at_least(cls, path, pidx, rot, width):
+    def get_at_least(cls, path, pidx, rot, width, *, revision=_CURRENT_REVISION):
         """The narrowest cached full-page render at least `width` across, or
         None. Same argument as _ThumbnailCache.get_at_least, one size up: the
         viewer has usually rendered this page already, and on a heavy page
         shrinking that render is free where rendering it again is a second
         walk over the whole drawing."""
         best = None
-        rev = _revision(path)
+        rev = _revision(path) if revision is _CURRENT_REVISION else revision
         with cls._lock:
             for (p, pi, r, _aw, _ah), (entry_rev, _nbytes, entry) in cls._store.items():
                 if p == path and pi == pidx and r == rot and entry_rev == rev:

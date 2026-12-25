@@ -20,6 +20,48 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Shared infrastructure pass — 2026-12-25
+
+Read `tools/jobs.py` end to end and traced panel submission, callbacks,
+cancellation, subprocess watching and source leases. Cancellation remains
+cooperative and shutdown waiting is bounded; a queued callback or a worker
+that outlives widget teardown still requires receiver guards. Child termination
+does not guarantee termination of a separately spawned descendant process.
+The registry marks a job finished just before its `run()` returns, so its
+precise QRunnable lifetime at concurrent pruning remains worth investigating
+alongside the native heap fault; tests of normal lifetime are not proof for
+all Qt teardown interleavings.
+
+Read `tools/pdf_access.py` through encryption classification, private-file
+creation, failure cleanup, leases and shutdown. Tests cover private modes,
+wrong passwords, failed removal and several reader lifetimes. Reader coverage
+is not exhaustive, and retained decrypted page sources can live until exit.
+
+Read `tools/logging_setup.py` through rotation, exception hooks, crash mailbox,
+Qt messages and shutdown. Disable faulthandler before closing its output: it
+keeps a raw file descriptor that otherwise could be reused by an unrelated
+file during later shutdown. Crash handling is no longer active after this
+cleanup; the shared multi-process crash mailbox can still lose or mix reports.
+Platform-specific logging and concurrent log rotation remain unverified.
+
+Read `tools/render/document_cache.py` and `tools/render/caches.py`, including
+document checkout/retirement, page and revision caches, locks, eviction and
+form repair. Render tasks now pass the file revision observed before work to
+the screen caches; an output whose source has since changed is rejected rather
+than being labelled with the new file revision or replacing a newer entry.
+Those tasks also use a fresh revision when selecting cached source pixels,
+so an old thumbnail from the short stat cache cannot be promoted under a new
+revision. Regression tests cover thumbnail and full-page paths. This does not
+make the whole render an immutable snapshot: geometry or callbacks can still
+span a replacement, and the short revision-stat TTL can temporarily return an
+old cache entry to other callers after an external modification. The rest of
+the render queue and rendering paths have not been marked fully reviewed.
+
+The logging, crash-report, temporary-ownership, cancellation, Ghostscript
+pool, rendering and hygiene modules passed 127 tests. Render, merge-preview,
+crop, N-Up and hygiene modules passed 152 tests after the cache changes. These
+checks do not resolve the native heap fault or prove physical printer output.
+
 ### Printer preferences pass — 2026-12-25
 
 Read `tools/printing/prefs.py` end to end and traced printer-list selection,
