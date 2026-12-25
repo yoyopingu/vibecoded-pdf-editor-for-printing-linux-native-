@@ -20,6 +20,47 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Prepress image and imposition pass — 2026-12-25
+
+Read `tools/panels/_images.py` end to end and traced its use in PDF/X export.
+The optional early image separation used to guess sRGB for calibrated RGB and
+unreadable embedded profiles, reuse transforms by temporary object identity,
+and convert images with masks that can depend on their original RGB samples.
+It now leaves calibrated, unreadable-profile and masked images to Ghostscript,
+and keys transforms by the actual source profile. DeviceRGB is also left alone
+when a `/DefaultRGB` can change its meaning in resources; that conservative
+scan checks cancellation and is skipped when there are no eligible DeviceRGB
+images. Removed duplicate document closing and corrected the explanation of
+what happens on write failure. Four regression tests cover masks, profiles,
+default resources, transform identity and cancellation. The prepress-image,
+PDF/X, viewer-control and hygiene run passed 145 tests; after skipping the
+unneeded resource scan, the targeted image, PDF/X and hygiene run passed 11.
+The optimization still uses a measured sRGB-to-CMYK approximation for plain
+DeviceRGB, and these tests do not establish colorimetric equivalence on every
+profile or printer. Unusual PDF features need further interoperability tests.
+
+Read `tools/panels/_imposition.py` through source-page validation, visible
+boxes, matrices, annotation flattening, booklet ordering, staging and cleanup;
+existing N-Up and booklet tests cover selected geometry and failure cases.
+This does not mark its larger N-Up, booklet and print consumers as fully
+reviewed, nor prove uncommon annotation appearances or physical output.
+
+### Viewer controls pass — 2026-12-25
+
+Read shared viewport, navigation, dimension, box-overlay, grid-shortcut and
+scrollbar helpers, tracing their consumers in the page view and sheet preview.
+Qt scrollbars have a signed 32-bit range; the combined track for a very long
+document at deep zoom could exceed it and raise an overflow. The common track
+now scales its scrollbar positions only when necessary and both views decode
+the same mapping. A regression covers a 50,000-page synthetic track, its end,
+and return to an unscaled document. At extreme sizes the bar's granularity is
+necessarily coarser; exact pixel scrolling remains unchanged for normal-sized
+tracks. Scrollbar, navigation, zoom, rulers, crop, N-Up and hygiene tests passed
+115. Monitor changes, native window styles, full guide/history behavior and
+the views using these helpers still need their own platform and integration
+review; no complete `single_page.py`, `_shared.py` or `rulers.py` pass is
+claimed here.
+
 ### Shared infrastructure pass — 2026-12-25
 
 Read `tools/jobs.py` end to end and traced panel submission, callbacks,

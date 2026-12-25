@@ -57,7 +57,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/pdf_text.py`
 - [ ] `tools/plugin_manager.py`
 - [x] `tools/preview_status.py` — 2026-12-24; see shared preview and numbering pass in progress record.
-- [ ] `tools/scrollbar.py`
+- [x] `tools/scrollbar.py` — 2026-12-25; see viewer controls pass in progress record.
 - [x] `tools/source_lifetime.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [x] `tools/temp_ownership.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [ ] `tools/theme.py`
@@ -70,8 +70,8 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/panels/_crop_controls.py`
 - [x] `tools/panels/_cropmarks.py` — 2026-12-24; see placeholder and crop-mark pass in progress record.
 - [ ] `tools/panels/_icc.py`
-- [ ] `tools/panels/_images.py`
-- [ ] `tools/panels/_imposition.py`
+- [x] `tools/panels/_images.py` — 2026-12-25; see prepress image and imposition pass in progress record.
+- [x] `tools/panels/_imposition.py` — 2026-12-25; see prepress image and imposition pass in progress record.
 - [ ] `tools/panels/_prepress.py`
 - [ ] `tools/panels/_press_boxes.py`
 - [ ] `tools/panels/_shared.py`
@@ -126,22 +126,22 @@ No past work has been promoted to a complete review without evidence.
 ### tools/viewer
 
 - [ ] `tools/viewer/__init__.py`
-- [ ] `tools/viewer/box_overlay.py`
+- [x] `tools/viewer/box_overlay.py` — 2026-12-25; see viewer controls pass in progress record.
 - [ ] `tools/viewer/canvas.py`
-- [ ] `tools/viewer/dimensions.py`
+- [x] `tools/viewer/dimensions.py` — 2026-12-25; see viewer controls pass in progress record.
 - [ ] `tools/viewer/document_tabs.py`
 - [ ] `tools/viewer/manage.py`
 - [ ] `tools/viewer/merge.py`
 - [x] `tools/viewer/model.py` — 2026-12-25; see document pipeline pass in progress record.
-- [ ] `tools/viewer/navigation.py`
+- [x] `tools/viewer/navigation.py` — 2026-12-25; see viewer controls pass in progress record.
 - [ ] `tools/viewer/page_grid.py`
 - [ ] `tools/viewer/panel.py`
 - [ ] `tools/viewer/rulers.py`
-- [ ] `tools/viewer/scrollbar.py`
-- [ ] `tools/viewer/shortcuts.py`
+- [x] `tools/viewer/scrollbar.py` — 2026-12-25; see viewer controls pass in progress record.
+- [x] `tools/viewer/shortcuts.py` — 2026-12-25; see viewer controls pass in progress record.
 - [ ] `tools/viewer/single_page.py`
 - [ ] `tools/viewer/tab.py`
 - [x] `tools/viewer/tab_base.py` — 2026-12-25; see document pipeline pass in progress record.
 - [ ] `tools/viewer/text_editor.py`
-- [ ] `tools/viewer/viewport.py`
+- [x] `tools/viewer/viewport.py` — 2026-12-25; see viewer controls pass in progress record.
 
