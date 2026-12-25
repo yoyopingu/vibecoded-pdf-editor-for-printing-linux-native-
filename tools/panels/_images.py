@@ -41,13 +41,14 @@ What is deliberately left alone
 Anything not certainly understood, because Ghostscript still has its own colour
 conversion switched on and will handle whatever this skips. Being conservative
 here costs a little speed on an unusual file; being wrong costs a reprint. So:
-8 bits per component only, no image masks, no /Decode arrays, no indexed or
-Lab or separation spaces, and nothing already in CMYK or greyscale.
+8 bits per component only, no masks or /Decode arrays, no calibrated,
+indexed, Lab or separation spaces, and nothing already in CMYK or greyscale.
 """
 import logging
 import zlib
 
 from tools.i18n import tr
+from tools.jobs import Cancelled
 
 
 # The profile assumed for an RGB image that carries none of its own. sRGB is
@@ -56,8 +57,8 @@ from tools.i18n import tr
 SRGB_NAME = "sRGB"
 
 
-def _source_profile(obj):
-    """An ImageCms profile for this image's colour space, or None to skip it.
+def _source_profile(obj, *, allow_device_rgb=True):
+    """A stable cache key and profile for this image, or None to skip it.
 
     An ICCBased image is converted through its *own* profile — using sRGB for
     a photograph tagged AdobeRGB would shift every colour in it.
@@ -69,27 +70,63 @@ def _source_profile(obj):
     if space is None:
         return None
     if isinstance(space, pikepdf.Name):
-        # /DeviceRGB, and /CalRGB which is a white-point tweak on the same
-        # primaries — near enough to sRGB that treating it as such is the
-        # standard simplification, and it is vanishingly rare in print files.
-        if str(space) in ("/DeviceRGB", "/CalRGB"):
-            return ImageCms.createProfile(SRGB_NAME)
+        if str(space) == "/DeviceRGB" and allow_device_rgb:
+            return ("DeviceRGB",), ImageCms.createProfile(SRGB_NAME)
         return None
     if isinstance(space, pikepdf.Array) and len(space) >= 2:
         kind = str(space[0])
-        if kind == "/CalRGB":
-            return ImageCms.createProfile(SRGB_NAME)
         if kind == "/ICCBased":
-            stream = space[1]
-            if int(stream.get("/N", 0)) != 3:
-                return None            # not an RGB profile: leave it to gs
             try:
+                stream = space[1]
+                if int(stream.get("/N", 0)) != 3:
+                    return None        # not an RGB profile: leave it to gs
                 import io
-                return ImageCms.getOpenProfile(io.BytesIO(bytes(stream.read_bytes())))
+                data = bytes(stream.read_bytes())
+                return ("ICCBased", data), ImageCms.getOpenProfile(io.BytesIO(data))
             except Exception:
                 logging.debug("unreadable embedded ICC profile", exc_info=True)
-                return ImageCms.createProfile(SRGB_NAME)
+                return None
     return None
+
+
+def _has_default_rgb(pdf, report=None):
+    """Whether resources may redefine DeviceRGB, or cannot be inspected.
+
+    One image can be shared by pages or forms with different resources. The
+    object-only optimization cannot select a single correct profile for it.
+    Scan direct and indirect dictionaries conservatively; a false positive
+    merely leaves those images for Ghostscript.
+    """
+    import pikepdf
+
+    try:
+        pending = list(pdf.objects)
+        visited = set()
+        scanned = 0
+        while pending:
+            scanned += 1
+            if report is not None and scanned % 256 == 0:
+                report.check()
+            obj = pending.pop()
+            if not isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream, pikepdf.Array)):
+                continue
+            ident = obj.objgen
+            if ident != (0, 0):
+                if ident in visited:
+                    continue
+                visited.add(ident)
+            if isinstance(obj, pikepdf.Array):
+                pending.extend(obj)
+            else:
+                if "/DefaultRGB" in obj:
+                    return True
+                pending.extend(obj.values())
+    except Cancelled:
+        raise
+    except Exception:
+        logging.debug("could not inspect default colour spaces", exc_info=True)
+        return True
+    return False
 
 
 def _eligible(obj):
@@ -99,6 +136,11 @@ def _eligible(obj):
         return False
     if obj.get("/ImageMask"):
         return False                     # a stencil, not colour
+    # Colour-key masks refer to the original RGB samples. A soft mask can
+    # declare an RGB /Matte, and JPX can embed alpha in the image itself.
+    # Converting just the colour stream would change those relationships.
+    if "/Mask" in obj or "/SMask" in obj or obj.get("/SMaskInData", 0):
+        return False
     if "/Decode" in obj:
         return False                     # remapped samples; not worth the risk
     try:
@@ -112,9 +154,9 @@ def _eligible(obj):
 def to_cmyk(src, dst, icc_path, report=None):
     """Write `src` to `dst` with its RGB images separated to CMYK.
 
-    Returns (converted, skipped). Falls back to copying the file unchanged if
-    anything at all goes wrong: this is an optimisation, and Ghostscript's own
-    conversion is still switched on behind it, so skipping is always safe.
+    Returns (converted, skipped). If the target profile or input cannot be
+    opened, copy the file unchanged. Unsupported images are left to
+    Ghostscript; cancellation and errors writing the output still propagate.
     """
     import shutil
 
@@ -137,6 +179,11 @@ def to_cmyk(src, dst, icc_path, report=None):
         # by their colour space, which is never RGB.
         images = [o for o in pdf.objects
                   if isinstance(o, pikepdf.Stream) and _eligible(o)]
+        # A document without eligible DeviceRGB images has no use for this
+        # whole-object scan, especially if it is entirely vector artwork.
+        has_device_rgb = any(o.get("/ColorSpace") == pikepdf.Name.DeviceRGB
+                             for o in images)
+        allow_device_rgb = not has_device_rgb or not _has_default_rgb(pdf, report)
         transforms = {}
         try:
             black_point_compensation = ImageCms.Flags.BLACKPOINTCOMPENSATION
@@ -145,12 +192,12 @@ def to_cmyk(src, dst, icc_path, report=None):
         for n, obj in enumerate(images, 1):
             if report is not None:
                 report.check()
-            source = _source_profile(obj)
-            if source is None:
+            source_info = _source_profile(obj, allow_device_rgb=allow_device_rgb)
+            if source_info is None:
                 skipped += 1
                 continue
             try:
-                key = id(source)
+                key, source = source_info
                 transform = transforms.get(key)
                 if transform is None:
                     transform = transforms[key] = ImageCms.buildTransform(
@@ -174,10 +221,6 @@ def to_cmyk(src, dst, icc_path, report=None):
             obj.ColorSpace = pikepdf.Name("/DeviceCMYK")
             converted += 1
         pdf.save(dst)
-    except Exception:
-        # Includes Cancelled, which the caller re-raises from its own check.
-        pdf.close()
-        raise
     finally:
         try:
             pdf.close()

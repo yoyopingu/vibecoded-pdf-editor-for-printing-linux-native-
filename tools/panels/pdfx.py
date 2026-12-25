@@ -540,8 +540,8 @@ def _export_pdfx_staged(src, out, icc, oci, condition, dpi, standard, report):
         # CMYK is the whole cost of this export, and Ghostscript is about ten
         # times slower at it than littleCMS — see tools/panels/_images.py. What
         # it skips is still converted by Ghostscript, whose own colour
-        # conversion stays switched on below, so this only ever changes how
-        # long it takes.
+        # conversion stays switched on below. The shortcut uses a measured
+        # colour transform and avoids cases it cannot safely interpret.
         report(tr("Bilder werden separiert …"))
         converted, _skipped = _images.to_cmyk(src, staged, icc, report)
         gs_input = staged if converted else src
