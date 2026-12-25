@@ -20,6 +20,54 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Print content, OCR and prepress verification pass — 2026-12-25
+
+Read `tools/printing/content.py` through annotation selection, printable marks,
+form appearance regeneration and fallback, preview preparation and cleanup.
+Malformed annotation collections now stop print preparation instead of being
+treated as empty. A PDFium flatten result is checked for page count and
+remaining annotations before acceptance; if incomplete, the existing stored-
+appearance fallback runs. Tests cover malformed entries and a simulated silent
+flatten failure. This does not prove that every removed widget was actually
+painted correctly, or validate uncommon forms and physical printer behavior.
+The dialog, spooler and print geometry consumers remain separately unchecked.
+
+Read `tools/panels/ocr.py` through both backends, source preparation, text
+checks, cancellation, staged publication and UI. The Tesseract fallback now
+refuses to rasterize an unskipped page with annotations or form widgets, which
+would lose interactive content even when the page text probe sees no text.
+Skipped searchable pages still retain their forms. A targeted change to
+`pagebox.materialize_visible` also rejects cropped pages with annotations:
+that transform otherwise moves page content without moving the annotations.
+The checks are deliberately conservative; the operator must flatten/remove
+interactive content or use a suitable alternative. OCR accuracy, ocrmypdf's
+handling of unusual annotations and all malformed documents remain unverified.
+The language probe and visible-page materialization remain synchronous in
+their respective callers. This does not mark the rest of `pagebox.py` reviewed.
+
+Read `tools/panels/_verify.py` through the in-process probe, worker partition,
+result validation, fallback, cancellation and temporary-file cleanup. Its
+comparison remains a heuristic, not proof of visual equivalence. The previously
+documented process-wide GC coordination and lock-order problem is still open;
+this pass does not attempt a speculative GC change. `tools_misc verify_pool
+printing_forms hygiene` passed 72 tests, and `tools_misc visible_page
+pagebox_rules printing_forms hygiene` passed 65 before the link regression.
+
+Read `tools/panels/_prepress.py` across bleed, font, resolution, transparency
+and layer checks and their preflight/PDF/X callers. Image resolution and bleed
+now account for page `/UserUnit`, and inline images are measured even without
+XObject resources. Tiling-pattern image placement remains unmeasured, so such
+resources conservatively make the check inconclusive; unused patterns can cause
+that warning and scanning pages without XObjects now takes additional work.
+Non-normal blend modes count as transparency, and layer summaries honor a
+default-off base state and explicit on/off lists. Ambiguous base states are
+rejected instead of guessed. Layer usage applications, annotations, Type 3
+glyph images and other unusual resource paths still need deeper measurement;
+the checks do not certify a PDF/X file or press output. The layer reader is now
+closed deterministically. Prepress/PDFX regression coverage includes user units,
+inline images, pattern uncertainty, blend modes and default-off layers;
+`tests/run.py pdfx prepress_images hygiene` passed 49 tests.
+
 ### Page preparation and sidebar output pass — 2026-12-25
 
 Read `tools/panels/_press_boxes.py` and `_crop_controls.py`, tracing displayed

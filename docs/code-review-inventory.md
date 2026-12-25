@@ -72,10 +72,10 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/panels/_icc.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
 - [x] `tools/panels/_images.py` — 2026-12-25; see prepress image and imposition pass in progress record.
 - [x] `tools/panels/_imposition.py` — 2026-12-25; see prepress image and imposition pass in progress record.
-- [ ] `tools/panels/_prepress.py`
+- [x] `tools/panels/_prepress.py` — 2026-12-25; see print content, OCR and prepress verification pass in progress record.
 - [x] `tools/panels/_press_boxes.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [ ] `tools/panels/_shared.py`
-- [ ] `tools/panels/_verify.py`
+- [x] `tools/panels/_verify.py` — 2026-12-25; see print content, OCR and prepress verification pass in progress record.
 - [x] `tools/panels/colour_profile.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
 - [x] `tools/panels/compress.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [ ] `tools/panels/crop_resize.py`
@@ -84,7 +84,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/panels/grayscale.py`
 - [ ] `tools/panels/impose.py`
 - [ ] `tools/panels/nup.py`
-- [ ] `tools/panels/ocr.py`
+- [x] `tools/panels/ocr.py` — 2026-12-25; see print content, OCR and prepress verification pass in progress record.
 - [x] `tools/panels/page_numbers.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [ ] `tools/panels/pdfx.py`
 - [ ] `tools/panels/preflight.py`
@@ -92,7 +92,7 @@ No past work has been promoted to a complete review without evidence.
 ### tools/printing
 
 - [ ] `tools/printing/__init__.py`
-- [ ] `tools/printing/content.py`
+- [x] `tools/printing/content.py` — 2026-12-25; see print content, OCR and prepress verification pass in progress record.
 - [ ] `tools/printing/dialog.py`
 - [ ] `tools/printing/handling.py`
 - [x] `tools/printing/prefs.py` — 2026-12-25; see printer preferences pass in progress record.
