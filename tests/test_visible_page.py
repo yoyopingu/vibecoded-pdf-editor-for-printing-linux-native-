@@ -60,6 +60,29 @@ def _hidden_is_back(counts):
     return red > counts.get("magenta", 0) * 0.05
 
 
+def test_subpoint_crop_is_respected_and_materialized():
+    from tools.pagebox import materialize_visible
+
+    source = os.path.join(_TMP, 'subpoint_crop.pdf')
+    output = os.path.join(_TMP, 'subpoint_materialized.pdf')
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(100, 100))
+        page.obj['/CropBox'] = pikepdf.Array([10, 0, 10.5, 100])
+        pdf.save(source)
+    with pikepdf.open(source) as pdf:
+        assert displayed_size(pdf.pages[0]) == (0.5, 100.0)
+    assert materialize_visible(source, output)
+    with pikepdf.open(output) as pdf:
+        assert displayed_size(pdf.pages[0]) == (0.5, 100.0)
+
+    with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+        pdf.pages[0].obj['/CropBox'] = pikepdf.Array([0.5, 0, 100, 100])
+        pdf.save(source)
+    assert materialize_visible(source, output)
+    with pikepdf.open(output) as pdf:
+        assert displayed_size(pdf.pages[0]) == (99.5, 100.0)
+
+
 def _counts(img):
     c = {}
     w, h = img.size

@@ -19,6 +19,32 @@ from tools.pdf_access import discard_unlocked_copy, unlock_to_temp
 from tools.pagebox import write_view_pages
 
 
+def test_edited_page_provenance_expires_when_either_file_changes():
+    import tempfile
+    from tools.pagebox import _content_source, register_content_source
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        original = os.path.join(folder, 'original.pdf')
+        edited = os.path.join(folder, 'edited.pdf')
+        for path in (original, edited):
+            with open(path, 'wb') as stream:
+                stream.write(b'first')
+        register_content_source(edited, original, 3)
+        assert _content_source(edited) == (original, 3)
+        stat = os.stat(original)
+        with open(original, 'wb') as stream:
+            stream.write(b'other')
+        os.utime(original, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert _content_source(edited) is None
+
+        register_content_source(edited, original, 3)
+        replacement = os.path.join(folder, 'replacement.pdf')
+        with open(replacement, 'wb') as stream:
+            stream.write(b'other')
+        os.replace(replacement, edited)
+        assert _content_source(edited) is None
+
+
 def test_pen_edits_the_displayed_copy_and_saves_it_with_its_form():
     root = Path(_TMP)
     art = root / "text_background.png"

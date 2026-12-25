@@ -24,12 +24,16 @@ def _file_revision(path):
         info = os.stat(path)
     except OSError:
         return None
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+    # A same-size rewrite can restore mtime, but cannot preserve ctime. Using
+    # the stale original would attach edited artwork to changed page metadata.
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+            info.st_ctime_ns)
 
 
 def _content_source(path):
     record = _content_sources.get(path)
-    if record is not None and _file_revision(record[0]) == record[2]:
+    if (record is not None and _file_revision(record[0]) == record[2]
+            and _file_revision(path) == record[3]):
         return record[:2]
     return None
 
@@ -38,8 +42,9 @@ def register_content_source(path, original, index):
     """Associate a one-page content edit with its page in the original file."""
     original, index = _content_source(original) or (original, index)
     revision = _file_revision(original)
-    if revision is not None:
-        _content_sources[path] = (original, index, revision)
+    edited_revision = _file_revision(path)
+    if revision is not None and edited_revision is not None:
+        _content_sources[path] = (original, index, revision, edited_revision)
 
 
 MM_TO_PT = 2.8346456693
@@ -83,7 +88,9 @@ def _visible_box(page):
         return x0, y0, x1, y1
     ix0, iy0 = max(x0, cx0), max(y0, cy0)
     ix1, iy1 = min(x1, cx1), min(y1, cy1)
-    if ix1 - ix0 > 1.0 and iy1 - iy0 > 1.0:
+    # Even a sub-point CropBox is a valid visible region; treating it as
+    # missing exposes the content the author deliberately cropped away.
+    if ix1 > ix0 and iy1 > iy0:
         return ix0, iy0, ix1, iy1
     return x0, y0, x1, y1
 
@@ -394,14 +401,16 @@ def write_view_pages(writer, sources, rotations=None, check=None, *, require_all
 
 
 def _crop_hides_content(page) -> bool:
-    """True when the visible page is meaningfully smaller than the MediaBox.
+    """True when the visible page is smaller than the MediaBox.
 
     A rotation alone does not count: viewers already honour /Rotate, and
     rewriting those pages would only change the file, not the picture.
     """
     mx0, my0, mx1, my1 = _box_rect(page.mediabox)
     x0, y0, x1, y1 = _visible_box(page)
-    return (mx1 - mx0) - (x1 - x0) > 1.0 or (my1 - my0) - (y1 - y0) > 1.0
+    # Small crops can still hide artwork; rounding them away before OCR
+    # would bring that artwork back into the rasterised page.
+    return x0 > mx0 or y0 > my0 or x1 < mx1 or y1 < my1
 
 
 def apply_visible_transform(page, pdf, matrix, clip, width, height):
