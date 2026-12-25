@@ -33,7 +33,7 @@ class CompressPanel(BasePanel):
         self.gs_check.setChecked(ghostscript_binary() is not None)
         gl.addWidget(self.gs_check)
         if not ghostscript_binary():
-            gl.addWidget(make_label("Ghostscript fehlt — sudo pacman -S ghostscript", dim=True))
+            gl.addWidget(make_label(tr("Ghostscript fehlt — sudo pacman -S ghostscript"), dim=True))
         layout.addWidget(gb)
 
     def _run_action(self):
@@ -48,10 +48,13 @@ class CompressPanel(BasePanel):
 
         preset_map = ["/screen", "/ebook", "/printer", "/prepress"]
         gs_setting = preset_map[self.preset.currentIndex()]
-        use_gs = self.gs_check.isChecked() and ghostscript_binary()
+        # Preserve the operator's choice. If Ghostscript disappeared after
+        # the panel opened, the worker reports the missing program instead of
+        # silently switching to the different stream-only compressor.
+        use_gs = self.gs_check.isChecked()
 
         self.run_async(
-            lambda report: _compress(src, out, gs_setting, bool(use_gs), report),
+            lambda report: _compress(src, out, gs_setting, use_gs, report),
             on_done=self._compress_done,
             busy_label="Komprimiere …",
             source_paths=(src,),
@@ -64,7 +67,7 @@ class CompressPanel(BasePanel):
         self.log.log(tr('Fertig. {p0} → {p1}  ({p2}%)').format(
             p0=_fmt(size_before), p1=_fmt(size_after),
             p2=('+' if ratio >= 0 else '') + compact_number(ratio, 1)))
-        self.open_result(out, "Komprimiert")
+        self.open_result(out, tr("Komprimiert"))
 
 
 def _compress(src, out, gs_setting, use_gs, report):

@@ -1349,6 +1349,8 @@ _EN: dict[str, str] = {
     "ℹ  Nicht alle Farbräume lassen sich eindeutig beurteilen.": "ℹ  Not all color spaces can be assessed conclusively.",
     "ℹ  CMYK erkannt; weitere Druckprüfungen bleiben nötig.": "ℹ  CMYK detected; further print checks are still needed.",
     "Farbraumprüfung der Ausgabe fehlgeschlagen.": "Checking the output color spaces failed.",
+    "Ghostscript fehlt — sudo pacman -S ghostscript": "Ghostscript is missing — sudo pacman -S ghostscript",
+    "Komprimiert": "Compressed",
     "REIHENFOLGE": "ORDER",
     "▲  Hoch": "▲  Up",
     "▼  Runter": "▼  Down",

@@ -553,6 +553,35 @@ def test_form_load_reports_a_missing_source_before_job_submission():
         panel.deleteLater(); _app.processEvents()
 
 
+def test_compress_does_not_silently_change_backend_when_ghostscript_is_missing():
+    from unittest.mock import patch
+    from tests.support import _dispose
+    from tools.panels import compress
+
+    out = os.path.join(_TMP, "compression_missing_gs.pdf")
+    with open(out, "wb") as stream:
+        stream.write(b"previous result")
+    with patch.object(compress, "ghostscript_binary", return_value=None):
+        panel = CompressPanel()
+        try:
+            panel.gs_check.setChecked(True)
+            panel.require_pdf = lambda: FX["normal"]
+            panel.save_pdf = lambda *_: out
+            panel.run_async = lambda work, **_kwargs: work(null_progress())
+            with patch.object(compress, "require_ghostscript",
+                              side_effect=RuntimeError("Ghostscript fehlt")):
+                try:
+                    panel._run_action()
+                except RuntimeError as exc:
+                    assert "Ghostscript" in str(exc)
+                else:
+                    raise AssertionError("the selected backend was silently changed")
+            with open(out, "rb") as stream:
+                assert stream.read() == b"previous result"
+        finally:
+            _dispose(panel)
+
+
 def test_compress_refuses_a_damaged_result():
     """Compression is judged by the file getting smaller, which makes "lost
     content" indistinguishable from "worked well". The result is checked against
