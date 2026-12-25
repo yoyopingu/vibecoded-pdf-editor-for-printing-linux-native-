@@ -20,6 +20,48 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Page boxes, guides and theme pass — 2026-12-25
+
+Read `tools/pagebox.py` through displayed boxes and rotations, affine
+transforms, form collision checks, view assembly, edited-page provenance,
+quick crop and OCR materialization, tracing the existing tests and callers.
+Valid CropBoxes narrower than one point no longer fall back to the full
+MediaBox, and sub-point cropped margins are materialized before OCR rather
+than exposing hidden artwork. Edited-page provenance now checks revisions of
+both the original and the edited source, including ctime, so a same-size
+rewrite with restored mtime does not attach old artwork to changed metadata.
+These are stat-based checks, not immutable source snapshots; changes after a
+check and uncommon PDF structures remain possible. Form-tree collision checks
+and pypdf's page assembly are not a full verification of form scripts or
+every internal document reference. The broader `/UserUnit` geometry issue
+documented below is still open.
+
+Read `tools/viewer/rulers.py` through guide creation, movement, undo, drawing,
+and the page-view and layout-preview hosts. Layout preview guide keys now
+include the open document, and clearing all guides removes only that
+document's page and pinned guides; another document's guides and history are
+preserved even if it displays the same source page. Very large sheets now use
+coarser ruler tick steps instead of iterating over invisible ticks. Document
+identity in the shared preview remains the current PDF path, so separate tabs
+for the same path can still share guide state, and closed-document histories
+remain in the pane until its destruction. `tools/panels/_shared.py` was traced
+only for guide ownership and remains unchecked as a whole.
+
+Read `tools/theme.py` and `tools/shell/style.py` through palettes, generated
+stylesheets, registration, propagation and icon/style creation. Invalid theme
+values now select the same dark fallback for shell and viewer. Theme callbacks
+iterate a snapshot and registrations are deduplicated, so a callback creating
+another themed widget cannot extend the current traversal indefinitely.
+Visual fidelity across desktop environments and all individual widgets still
+needs manual light/dark testing.
+
+The text-edit, visible-page, page-box-rules, miscellaneous-tool and hygiene
+modules passed 70 tests; rulers, layout preview, crop, N-up marks and hygiene
+passed 68; shell preferences, navigation and hygiene passed 15; page-manager
+and print-handling integration passed 61. The application Python inventory
+was reconciled and records 72 reviewed of 94 files; that count is not risk or
+project coverage.
+
 ### Grayscale, N-up and canvas pass — 2026-12-25
 
 Read `tools/panels/grayscale.py` through classification, thumbnail and scan

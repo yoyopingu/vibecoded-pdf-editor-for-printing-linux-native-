@@ -50,7 +50,7 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/logging_setup.py` — 2026-12-25; see shared infrastructure pass in progress record.
 - [x] `tools/multi_open.py` — 2026-12-25; see document pipeline pass in progress record.
 - [x] `tools/page_numbering.py` — 2026-12-24; see shared preview and numbering pass in progress record.
-- [ ] `tools/pagebox.py`
+- [x] `tools/pagebox.py` — 2026-12-25; see page boxes, guides and theme pass in progress record.
 - [x] `tools/pageverify.py` — 2026-12-24; see conversion-verification pass in progress record.
 - [x] `tools/paper.py` — 2026-12-25; see document pipeline pass in progress record.
 - [x] `tools/pdf_access.py` — 2026-12-25; see shared infrastructure pass in progress record.
@@ -60,7 +60,7 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/scrollbar.py` — 2026-12-25; see viewer controls pass in progress record.
 - [x] `tools/source_lifetime.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [x] `tools/temp_ownership.py` — 2026-12-25; see colour and ownership pass in progress record.
-- [ ] `tools/theme.py`
+- [x] `tools/theme.py` — 2026-12-25; see page boxes, guides and theme pass in progress record.
 - [x] `tools/thumbnail_size.py` — 2026-12-24; see shared preview and numbering pass in progress record.
 
 ### tools/panels
@@ -119,7 +119,7 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/shell/inputs.py` — 2026-12-25; see launch and input pass in progress record.
 - [x] `tools/shell/instance.py` — 2026-12-25; see launch and input pass in progress record.
 - [x] `tools/shell/settings.py` — 2026-12-25; see prepress settings pass in progress record.
-- [ ] `tools/shell/style.py`
+- [x] `tools/shell/style.py` — 2026-12-25; see page boxes, guides and theme pass in progress record.
 - [x] `tools/shell/titlebar.py` — 2026-12-25; see forms, booklet and window controls pass in progress record.
 - [ ] `tools/shell/window.py`
 
@@ -136,7 +136,7 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/viewer/navigation.py` — 2026-12-25; see viewer controls pass in progress record.
 - [ ] `tools/viewer/page_grid.py`
 - [ ] `tools/viewer/panel.py`
-- [ ] `tools/viewer/rulers.py`
+- [x] `tools/viewer/rulers.py` — 2026-12-25; see page boxes, guides and theme pass in progress record.
 - [x] `tools/viewer/scrollbar.py` — 2026-12-25; see viewer controls pass in progress record.
 - [x] `tools/viewer/shortcuts.py` — 2026-12-25; see viewer controls pass in progress record.
 - [ ] `tools/viewer/single_page.py`
