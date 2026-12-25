@@ -16,6 +16,39 @@ from tools.shell.window import MainWindow
 from tools.theme import shell_colours
 
 
+def test_theme_registry_handles_registration_during_update_and_invalid_theme():
+    from tools import theme
+
+    calls = []
+
+    class Panel:
+        def __init__(self, name):
+            self.name = name
+
+        def _apply_theme(self):
+            calls.append(self.name)
+            if self.name == 'first':
+                theme._register_themed(self)
+                theme._register_themed(second)
+
+    first, second = Panel('first'), Panel('second')
+    old_palette = dict(theme._TV)
+    try:
+        with patch.object(theme, '_theme_panels', []):
+            theme._register_themed(first)
+            theme._register_themed(first)
+            theme.set_viewer_theme('invalid')
+            assert calls == ['first']
+            assert theme._TV == theme.viewer_colours('dark')
+            assert len(theme._theme_panels) == 2
+            theme.set_viewer_theme('light')
+            assert calls == ['first', 'first', 'second']
+            assert theme._TV == theme.viewer_colours('light')
+    finally:
+        theme._TV.clear()
+        theme._TV.update(old_palette)
+
+
 def test_selected_input_text_follows_theme_including_numeric_editors():
     host = QWidget()
     layout = QVBoxLayout(host)

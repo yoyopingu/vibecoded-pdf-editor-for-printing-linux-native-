@@ -188,22 +188,22 @@ _theme_panels: list = []      # weakrefs to panels that have _apply_theme()
 
 def _register_themed(panel) -> None:
     _theme_panels[:] = [r for r in _theme_panels if r() is not None]
-    _theme_panels.append(_weakref.ref(panel))
+    if not any(r() is panel for r in _theme_panels):
+        _theme_panels.append(_weakref.ref(panel))
 
 
 def set_viewer_theme(theme: str) -> None:
     """Update live theme colours and re-style all registered panels."""
     _TV.clear()
-    _TV.update(_DARK_TV if theme == "dark" else _LIGHT_TV)
-    dead = []
-    for ref in _theme_panels:
+    # Match the shell's fallback for invalid or stale saved theme settings.
+    _TV.update(_LIGHT_TV if theme == "light" else _DARK_TV)
+    # A callback can create and register another themed widget. It must not
+    # extend this iteration indefinitely or be discarded during cleanup.
+    for ref in tuple(_theme_panels):
         obj = ref()
         if obj is not None:
             try:
                 obj._apply_theme()
             except Exception:
                 logging.exception(f"_apply_theme failed on {obj!r}")
-        else:
-            dead.append(ref)
-    for d in dead:
-        _theme_panels.remove(d)
+    _theme_panels[:] = [ref for ref in _theme_panels if ref() is not None]
