@@ -117,12 +117,24 @@ def annotation_prints(annot, mode=DOCUMENT):
 
 def _iter_annots(page):
     annots = page.get("/Annots")
-    if not annots:
+    if annots is None:
         return []
-    try:
-        return list(annots)
-    except Exception:
-        return []
+    import pikepdf
+    if (not isinstance(annots, pikepdf.Array)
+            or any(not isinstance(annot, pikepdf.Dictionary) for annot in annots)):
+        raise PrintContentError(tr(
+            "Der ausgewählte Seiteninhalt konnte nicht für den Druck "
+            "vorbereitet werden."))
+    return list(annots)
+
+
+def _check_baked_widgets(source, dest):
+    """Reject an apparently successful flatten that left widgets behind."""
+    import pikepdf
+    with pikepdf.open(source) as before, pikepdf.open(dest) as after:
+        if (len(before.pages) != len(after.pages)
+                or any(_iter_annots(page) for page in after.pages)):
+            raise RuntimeError("incomplete form appearance flattening")
 
 
 def _ensure_form_for_print(pdf):
@@ -278,6 +290,9 @@ def prepare_print_pdf(src, dest, mode=DOCUMENT, progress=None):
         if has_widgets:
             try:
                 _bake_appearances(filtered, dest, progress=progress)
+                # PDFium can return without raising even when a widget remains.
+                # Layout transforms would leave it at its original position.
+                _check_baked_widgets(filtered, dest)
             except Exception:
                 _check_progress(progress)
                 logging.exception("print content: could not regenerate form appearances")

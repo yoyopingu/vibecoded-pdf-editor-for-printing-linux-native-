@@ -285,3 +285,53 @@ def test_stored_form_appearances_are_baked_if_regeneration_fails():
     with patch.object(content, "_bake_appearances", side_effect=RuntimeError("PDFium")):
         content.prepare_print_pdf(src, out)
     assert _dark_box(out, _FIELD_BOX, forms=False) > 500
+
+
+def test_silent_form_flatten_failure_uses_stored_appearance_fallback():
+    import pikepdf
+    from unittest.mock import patch
+    from tools.printing import content
+
+    src = _form_pdf("silent_flatten_failure.pdf")
+    out = os.path.join(_TMP, "silent_flatten_prepared.pdf")
+    # Simulate PDFium reporting success while retaining the original widget.
+    with patch.object(content, "_bake_appearances",
+                      side_effect=lambda src, dest, **_kwargs: shutil.copyfile(src, dest)):
+        content.prepare_print_pdf(src, out)
+    with pikepdf.open(out) as pdf:
+        assert not pdf.pages[0].obj.get("/Annots")
+    assert _dark_box(out, _FIELD_BOX, forms=False) > 500
+
+
+def test_malformed_annotation_collection_stops_print_preparation():
+    import pikepdf
+    from tools.printing.content import PrintContentError, _iter_annots, prepare_print_pdf
+
+    src = os.path.join(_TMP, "malformed_print_annots.pdf")
+    out = os.path.join(_TMP, "malformed_print_annots_output.pdf")
+    # QPDF drops a dictionary-valued /Annots when saving, so exercise that
+    # malformed representation directly and the bad array entry through a PDF.
+    class Page:
+        def get(self, _key):
+            return pikepdf.Dictionary()
+    try:
+        _iter_annots(Page())
+    except PrintContentError:
+        pass
+    else:
+        raise AssertionError("a non-array annotation collection was accepted")
+    for bad in (pikepdf.Array([42]),):
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            page.obj["/Annots"] = bad
+            pdf.save(src)
+        with open(out, "wb") as stream:
+            stream.write(b"previous result")
+        try:
+            prepare_print_pdf(src, out)
+        except PrintContentError:
+            pass
+        else:
+            raise AssertionError("malformed annotations were silently ignored")
+        with open(out, "rb") as stream:
+            assert stream.read() == b"previous result"
