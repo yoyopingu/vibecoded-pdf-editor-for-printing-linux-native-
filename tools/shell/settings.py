@@ -394,9 +394,10 @@ class PrepressDialog(QDialog):
 
         note = QLabel(tr(
             "Gilt für zwei Dinge: Bilder über diesem Wert werden reduziert\n"
-            "(darunterliegende bleiben unverändert), und Seiten mit Transparenz\n"
-            "werden mit dieser Auflösung in Pixel umgewandelt. Vektoren und\n"
-            "Schrift bleiben davon unberührt und bleiben in jeder Größe scharf.\n"
+            "(darunterliegende bleiben unverändert). Bei PDF/X-3 werden Seiten\n"
+            "mit Transparenz in dieser Auflösung in Pixel umgewandelt; dabei\n"
+            "gehen dort auch Vektoren und Schrift als solche verloren.\n"
+            "PDF/X-4 erhält die Transparenz.\n"
             "Höher heißt größere Dateien und längere Exportzeiten."))
         note.setObjectName("dimLabel")
         outer.addWidget(note)

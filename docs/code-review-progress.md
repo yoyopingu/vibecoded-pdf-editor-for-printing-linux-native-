@@ -20,6 +20,20 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Prepress settings pass — 2026-12-25
+
+Read `tools/shell/settings.py`, tracing preference loading, bounded numeric
+settings, save/cancel actions, cache budgets, paper-list changes and ICC
+installation to their underlying services. The prepress resolution explanation
+incorrectly claimed vectors and text remain unaffected on pages rasterized
+for PDF/X-3. German and English now say those pages become pixels and that
+PDF/X-4 retains transparency. The settings file is marked reviewed; PDF/X
+conversion, profile validation and paper catalog behavior still have their
+separate limits elsewhere in this ledger. QSettings persistence and the
+dialogs have not been checked on every supported desktop platform. The paper,
+PDF/X, shell-preference and hygiene modules passed 68 tests, including the
+paper-related print modules matched by the runner.
+
 ### Colour and ownership pass — 2026-12-25
 
 Systematically read `tools/temp_ownership.py`, `tools/source_lifetime.py` and

@@ -1188,8 +1188,8 @@ _EN: dict[str, str] = {
         'Transparency on {p0} page(s) — PDF/X-4 keeps it, nothing is rasterised',
     'Standard:':
         'Standard:',
-    'Gilt für zwei Dinge: Bilder über diesem Wert werden reduziert\n(darunterliegende bleiben unverändert), und Seiten mit Transparenz\nwerden mit dieser Auflösung in Pixel umgewandelt. Vektoren und\nSchrift bleiben davon unberührt und bleiben in jeder Größe scharf.\nHöher heißt größere Dateien und längere Exportzeiten.':
-        'Applies to two things: images above this value are downsampled (those below\nare left alone), and — under PDF/X-3 only — pages with transparency are\nconverted to pixels at this resolution. Vectors and type are unaffected and\nstay sharp at any size. Higher means larger files and longer exports.',
+    'Gilt für zwei Dinge: Bilder über diesem Wert werden reduziert\n(darunterliegende bleiben unverändert). Bei PDF/X-3 werden Seiten\nmit Transparenz in dieser Auflösung in Pixel umgewandelt; dabei\ngehen dort auch Vektoren und Schrift als solche verloren.\nPDF/X-4 erhält die Transparenz.\nHöher heißt größere Dateien und längere Exportzeiten.':
+        'Images above this value are downsampled; those below are left alone.\nIn PDF/X-3, pages with transparency are converted to pixels at this\nresolution, including their vector artwork and text. PDF/X-4 preserves\ntransparency. Higher values mean larger files and longer exports.',
     'PDF/X-4 — moderne Pressen, Transparenz bleibt erhalten':
         'PDF/X-4 — modern presses, transparency preserved',
     'PDF/X-3 — aeltere RIPs, Transparenz wird reduziert':

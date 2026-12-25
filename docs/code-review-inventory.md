@@ -118,7 +118,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/shell/crash_report.py`
 - [ ] `tools/shell/inputs.py`
 - [ ] `tools/shell/instance.py`
-- [ ] `tools/shell/settings.py`
+- [x] `tools/shell/settings.py` — 2026-12-25; see prepress settings pass in progress record.
 - [ ] `tools/shell/style.py`
 - [ ] `tools/shell/titlebar.py`
 - [ ] `tools/shell/window.py`
