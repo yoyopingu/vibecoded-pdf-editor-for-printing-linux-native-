@@ -20,6 +20,18 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Printer preferences pass — 2026-12-25
+
+Read `tools/printing/prefs.py` end to end and traced printer-list selection,
+per-queue restoration, immediate duplex changes and successful-job saving in
+the dialog. Added coverage for filtering job-specific fields and restoring
+the effective paper choice from the legacy setting. The preference, queue
+default, reopen, asynchronous restore-race and hygiene modules passed 18
+tests. This marks the storage helper reviewed, not the dialog, CUPS discovery
+or hardware behavior. Persistence failures are logged and do not stop a
+print; simultaneous independent app processes can still overwrite each other's
+whole per-printer settings store.
+
 ### Launch and input pass — 2026-12-25
 
 Read `tools/shell/instance.py` from forwarding through socket connection

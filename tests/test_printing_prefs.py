@@ -99,6 +99,26 @@ def test_a_non_mapping_preference_store_is_replaced():
                 settings.setValue(key, value)
 
 
+def test_remember_filters_job_specific_values_and_migrates_old_paper_choice():
+    settings = prefs._settings()
+    previous = settings.value(prefs._BY_PRINTER)
+    last = settings.value(prefs._LAST_PRINTER)
+    try:
+        prefs.forget()
+        prefs.remember('press', {'paper': 'SRA3', 'duplex': True,
+                                 'copies': 9, 'page_range': '1-2'})
+        assert prefs.for_printer('press') == {'paper': 'SRA3', 'duplex': True}
+        settings.setValue(prefs._BY_PRINTER,
+                          '{"press":{"paper":"SRA3","by_page_size":true}}')
+        assert prefs.for_printer('press') == {'paper': ''}
+    finally:
+        for key, value in ((prefs._BY_PRINTER, previous), (prefs._LAST_PRINTER, last)):
+            if value is None:
+                settings.remove(key)
+            else:
+                settings.setValue(key, value)
+
+
 def test_corrupt_saved_settings_do_not_guess_custom_stock_or_break_restore():
     from types import SimpleNamespace
     from PyQt6.QtWidgets import QCheckBox, QComboBox, QSpinBox

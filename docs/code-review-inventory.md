@@ -95,7 +95,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/printing/content.py`
 - [ ] `tools/printing/dialog.py`
 - [ ] `tools/printing/handling.py`
-- [ ] `tools/printing/prefs.py`
+- [x] `tools/printing/prefs.py` — 2026-12-25; see printer preferences pass in progress record.
 - [ ] `tools/printing/preview.py`
 - [x] `tools/printing/progress.py` — 2026-12-25; see document pipeline pass in progress record.
 - [ ] `tools/printing/spool.py`
