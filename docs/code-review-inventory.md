@@ -67,25 +67,25 @@ No past work has been promoted to a complete review without evidence.
 
 - [ ] `tools/panels/__init__.py`
 - [x] `tools/panels/_colour.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
-- [ ] `tools/panels/_crop_controls.py`
+- [x] `tools/panels/_crop_controls.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [x] `tools/panels/_cropmarks.py` — 2026-12-24; see placeholder and crop-mark pass in progress record.
 - [x] `tools/panels/_icc.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
 - [x] `tools/panels/_images.py` — 2026-12-25; see prepress image and imposition pass in progress record.
 - [x] `tools/panels/_imposition.py` — 2026-12-25; see prepress image and imposition pass in progress record.
 - [ ] `tools/panels/_prepress.py`
-- [ ] `tools/panels/_press_boxes.py`
+- [x] `tools/panels/_press_boxes.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [ ] `tools/panels/_shared.py`
 - [ ] `tools/panels/_verify.py`
 - [x] `tools/panels/colour_profile.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
-- [ ] `tools/panels/compress.py`
+- [x] `tools/panels/compress.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [ ] `tools/panels/crop_resize.py`
-- [ ] `tools/panels/export_file.py`
+- [x] `tools/panels/export_file.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [ ] `tools/panels/forms.py`
 - [ ] `tools/panels/grayscale.py`
 - [ ] `tools/panels/impose.py`
 - [ ] `tools/panels/nup.py`
 - [ ] `tools/panels/ocr.py`
-- [ ] `tools/panels/page_numbers.py`
+- [x] `tools/panels/page_numbers.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [ ] `tools/panels/pdfx.py`
 - [ ] `tools/panels/preflight.py`
 

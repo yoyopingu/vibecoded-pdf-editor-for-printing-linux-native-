@@ -20,6 +20,34 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Page preparation and sidebar output pass — 2026-12-25
+
+Read `tools/panels/_press_boxes.py` and `_crop_controls.py`, tracing displayed
+page geometry, bleed and trim containment, placement, marks, selection,
+annotation flattening and staged publication through Scale/Crop and N-Up.
+QPDF can leave a selected printable annotation unflattened when it lacks a
+usable appearance; layout would then move page content while the annotation
+stayed at its old coordinates. The operation now rejects that case before
+publishing, and a regression confirms that an existing destination survives.
+Selected non-printing annotations can still remain at their original coordinates
+after a layout transform; their desired editing/display behavior needs a
+separate design. Unusual form hierarchies, annotation types and all physical
+press output are not proven by this pass. The larger `crop_resize.py` and
+`nup.py` consumers remain unchecked as whole files. Crop, N-Up, booklet-preview
+and hygiene tests passed 84.
+
+Read `tools/panels/compress.py`, `page_numbers.py` and `export_file.py`,
+following captured settings, preview ownership, source snapshots, conversion,
+cancellation and staged output into the shared export pipeline. The compression
+panel formerly changed to stream-only compression silently when the selected
+Ghostscript executable was missing. It now honors the selection and reports the
+missing program; its missing-program hint and result title are translated. A
+regression checks that the old destination is preserved. Compression, manager
+and hygiene tests passed 79; visible-page and export tests passed 35. The
+compression integrity check is heuristic, the page-numbering publication race
+remains, and font coverage for arbitrary prefix/suffix characters needs review.
+The export wrapper review does not certify every format converter or PDF/X.
+
 ### Crash-report dialog pass — 2026-12-25
 
 Read `tools/shell/crash_report.py` through exception classification, GUI-thread
