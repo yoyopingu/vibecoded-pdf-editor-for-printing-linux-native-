@@ -6,7 +6,7 @@ options column beside the document or supply a specialized preview workspace.
 """
 import os
 from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QScrollArea, QFrame, QLabel, QFileDialog, QMessageBox
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from tools._base import BasePanel
 from tools.i18n import tr, set_language
 from tools.viewer.panel import PageViewerPanel
@@ -61,7 +61,6 @@ class MainWindow(QMainWindow):
             self._switch(0)
             self.viewer.open_file(open_file)
         elif open_files:
-            from PyQt6.QtCore import QTimer
             QTimer.singleShot(100, lambda: self._open_multi(open_files))
 
     def closeEvent(self, event):
@@ -82,14 +81,12 @@ class MainWindow(QMainWindow):
         landing right behind the good one is what left the window merely
         blinking in the task bar instead of coming forward."""
         paths = [p for p in paths if os.path.isfile(p)]
-        if not paths:
-            self._raise_to_front(activation_token)
-            return
         self._raise_to_front(activation_token)
+        if not paths:
+            return
         # Let the raise reach the compositor before anything slow runs. Opening
         # a non-PDF shells out to LibreOffice for seconds on this very thread,
         # and a frozen window cannot come forward.
-        from PyQt6.QtCore import QTimer
         QTimer.singleShot(0, lambda: self._open_forwarded(paths))
 
     def _open_forwarded(self, paths):
@@ -123,18 +120,21 @@ class MainWindow(QMainWindow):
         plain raise still works there."""
         if activation_token:
             os.environ["XDG_ACTIVATION_TOKEN"] = activation_token
-        if self.isMinimized():
-            self.showNormal()
-        self.show()
-        self.raise_()
-        self.activateWindow()
-        handle = self.windowHandle()
-        if handle is not None:
-            handle.requestActivate()
-        # If the compositor still refuses, at least mark the task bar entry so
-        # the window is not simply lost.
-        QApplication.alert(self)
-        os.environ.pop("XDG_ACTIVATION_TOKEN", None)
+        try:
+            if self.isMinimized():
+                self.showNormal()
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            handle = self.windowHandle()
+            if handle is not None:
+                handle.requestActivate()
+            # If the compositor still refuses, at least mark the task bar entry so
+            # the window is not simply lost.
+            QApplication.alert(self)
+        finally:
+            # Activation tokens are single-use, even when raising fails.
+            os.environ.pop("XDG_ACTIVATION_TOKEN", None)
 
     def _open_multi(self, files):
         """Several files at once go straight to the merge preview, which offers
@@ -236,9 +236,11 @@ class MainWindow(QMainWindow):
         self.viewer.layout_requested.connect(self._show_layout)
 
         # Tools
+        # Layout belongs to the toolbar. Its position in the tool catalog
+        # must not silently hide a different sidebar tool after a reorder.
+        self._layout_index = len(self._by_nav)
         self._place_tool(CropResizePanel)
-        self._layout_index = 1
-        entries = [(tr(label), cls) for label, cls in TOOLS[1:]]
+        entries = [(tr(label), cls) for label, cls in TOOLS if cls is not CropResizePanel]
         entries += [(label.strip(), cls) for label, cls in discover_plugins()]
         for label, PanelClass in entries:
             idx = len(self._by_nav)
@@ -358,12 +360,13 @@ class MainWindow(QMainWindow):
         from tools.multi_open import file_dialog_filter
         paths, _ = QFileDialog.getOpenFileNames(
             self, tr("Mehrere Dateien öffnen"), "", file_dialog_filter())
-        if paths:
-            if len(paths) == 1:
-                self._switch(0)
-                self.viewer.open_file(paths[0])
-            else:
-                self._open_multi(paths)
+        if len(paths) == 1:
+            # Keep the viewer's diagnostic when a selected file disappeared
+            # or came from the unrestricted file filter.
+            self._switch(0)
+            self.viewer.open_file(paths[0])
+        elif paths:
+            self._open_multi(paths)
 
     def _show_log_folder(self):
         """Open the folder holding the log and the native-crash file.
@@ -392,19 +395,27 @@ class MainWindow(QMainWindow):
             tr("Die gewählte Sprache wird beim nächsten Öffnen der Anwendung verwendet."),
         )
 
+    def _exec_settings(self, dialog):
+        # A parented dialog survives exec() and keeps receiving signals until
+        # explicitly deleted or the entire window closes.
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
     def _open_appearance(self):
         dlg = AppearanceDialog(self)
         dlg.theme_changed.connect(self._apply_theme)
-        dlg.exec()
+        self._exec_settings(dlg)
 
     def _open_performance(self):
-        PerformanceDialog(self).exec()
+        self._exec_settings(PerformanceDialog(self))
 
     def _open_prepress(self):
-        PrepressDialog(self).exec()
+        self._exec_settings(PrepressDialog(self))
 
     def _open_general(self):
-        GeneralDialog(self).exec()
+        self._exec_settings(GeneralDialog(self))
 
     def _apply_theme(self, theme: str):
         apply_theme_globally(theme)
