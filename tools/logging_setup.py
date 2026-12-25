@@ -132,6 +132,10 @@ def _close_crash_file():
     global _crash_file, _crash_file_closed
     if _crash_file is not None and not _crash_file_closed:
         try:
+            # faulthandler stores a raw descriptor. If it stays enabled after
+            # close, a later exit handler can reuse that descriptor and a crash
+            # can write a traceback into an unrelated file.
+            faulthandler.disable()
             _crash_file.flush()
             _crash_file.close()
         except Exception:

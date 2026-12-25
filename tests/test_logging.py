@@ -167,3 +167,13 @@ def test_installing_twice_does_not_double_every_line():
         d)
     assert txt.count("ONCE-ONLY") == 1, \
         f"line written {txt.count('ONCE-ONLY')} times, not once"
+
+
+def test_closing_crash_file_disables_faulthandler_first():
+    d = tempfile.mkdtemp(dir=_TMP)
+    _run("import faulthandler\n"
+         "from tools.logging_setup import _close_crash_file\n"
+         "assert faulthandler.is_enabled()\n"
+         "_close_crash_file()\n"
+         "assert not faulthandler.is_enabled()\n"
+         "_close_crash_file()\n", d)
