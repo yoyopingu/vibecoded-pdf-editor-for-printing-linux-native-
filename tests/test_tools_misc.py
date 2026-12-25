@@ -988,6 +988,8 @@ def test_plugin_manager_refresh_does_not_execute_plugin_modules():
                 assert panel.plugin_list.count() == 1
                 panel.plugin_list.setCurrentRow(0)
                 assert 'tool.py' in panel.detail.toPlainText()
+                panel._refresh()
+                assert not panel.detail.toPlainText()
                 assert not os.path.exists(marker)
             finally:
                 panel.close()

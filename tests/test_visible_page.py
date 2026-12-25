@@ -339,6 +339,27 @@ def test_preflight_measures_the_visible_page():
         f"a plain A4 was rejected:\n" + "\n".join(lines) + "\n" + verdict)
 
 
+def test_preflight_size_accounts_for_user_unit():
+    from unittest.mock import patch
+
+    src = os.path.join(_TMP, "preflight_user_unit.pdf")
+    c = canvas.Canvas(src, pagesize=A4)
+    c.showPage()
+    c.save()
+    with pikepdf.open(src, allow_overwriting_input=True) as pdf:
+        pdf.pages[0].obj["/UserUnit"] = 2
+        pdf.save(src)
+    checks = {k: False for k in (
+        "size", "orient", "colour", "enc", "bleed", "fonts", "dpi", "trans", "layers")}
+    checks["size"] = True
+    # Measuring paper size should not require opening the raster renderer.
+    with patch("tools.panels.preflight._open_pdf", side_effect=AssertionError("unexpected render")):
+        lines, verdict = _preflight(src, checks, A4, 300, null_progress())
+    assert any("pt !=" in line for line in lines), (lines, verdict)
+    lines, verdict = _preflight(src, checks, tuple(2 * v for v in A4), 300, null_progress())
+    assert not any("pt !=" in line for line in lines), (lines, verdict)
+
+
 def test_exporting_pages_as_images_uses_the_crop():
     """Poppler defaults to the MediaBox, so PDF-to-images and the OCR render
     exported the hidden page."""

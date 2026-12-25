@@ -98,9 +98,10 @@ class PluginManagerPanel(BasePanel):
             self.plugin_list.addItem(item)
 
     def _show_details(self, current, _):
-        if not current: return
-        filename = current.data(Qt.ItemDataRole.UserRole)
-        if not filename: return
+        filename = current.data(Qt.ItemDataRole.UserRole) if current else None
+        if not filename:
+            self.detail.clear()
+            return
         self.detail.setPlainText(
             tr("Datei: {p0}\nPlugins werden beim Start geladen.").format(p0=filename))
 

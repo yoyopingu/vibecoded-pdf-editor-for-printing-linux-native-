@@ -54,8 +54,8 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/pageverify.py` — 2026-12-24; see conversion-verification pass in progress record.
 - [x] `tools/paper.py` — 2026-12-25; see document pipeline pass in progress record.
 - [x] `tools/pdf_access.py` — 2026-12-25; see shared infrastructure pass in progress record.
-- [ ] `tools/pdf_text.py`
-- [ ] `tools/plugin_manager.py`
+- [x] `tools/pdf_text.py` — 2026-12-25; see text editing, plugins and preflight pass in progress record.
+- [x] `tools/plugin_manager.py` — 2026-12-25; see text editing, plugins and preflight pass in progress record.
 - [x] `tools/preview_status.py` — 2026-12-24; see shared preview and numbering pass in progress record.
 - [x] `tools/scrollbar.py` — 2026-12-25; see viewer controls pass in progress record.
 - [x] `tools/source_lifetime.py` — 2026-12-25; see colour and ownership pass in progress record.
@@ -87,7 +87,7 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/panels/ocr.py` — 2026-12-25; see print content, OCR and prepress verification pass in progress record.
 - [x] `tools/panels/page_numbers.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [ ] `tools/panels/pdfx.py`
-- [ ] `tools/panels/preflight.py`
+- [x] `tools/panels/preflight.py` — 2026-12-25; see text editing, plugins and preflight pass in progress record.
 
 ### tools/printing
 
@@ -142,6 +142,6 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/viewer/single_page.py`
 - [ ] `tools/viewer/tab.py`
 - [x] `tools/viewer/tab_base.py` — 2026-12-25; see document pipeline pass in progress record.
-- [ ] `tools/viewer/text_editor.py`
+- [x] `tools/viewer/text_editor.py` — 2026-12-25; see text editing, plugins and preflight pass in progress record.
 - [x] `tools/viewer/viewport.py` — 2026-12-25; see viewer controls pass in progress record.
 

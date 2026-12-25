@@ -141,6 +141,24 @@ def test_edit_can_delete_a_run_and_rejects_text_that_does_not_fit():
         assert PdfReader(Path(directory) / "page.pdf").pages[0].extract_text().strip() == "Keep me"
 
 
+def test_edit_rejects_mixed_opacity_instead_of_changing_appearance():
+    source = os.path.join(_TMP, "text_mixed_opacity.pdf")
+    canvas = Canvas(source, pagesize=(300, 180))
+    canvas.setFont("Helvetica", 14)
+    text = canvas.beginText(20, 120)
+    text.textOut("Opaque ")
+    canvas.drawText(text)
+    canvas.setFillAlpha(.4)
+    canvas.drawString(68, 120, "transparent")
+    canvas.save()
+    job = Job(lambda _job: None)
+    args = job, (source, 0, 0)
+    regions = run_text_edit(*args)["regions"]
+    assert len(regions) == 1, regions
+    original = regions[0]["text"]
+    assert run_text_edit(*args, 0, original + "!", original) == {"status": "unsupported"}
+
+
 def test_multiline_unicode_and_font_size_with_hidden_text_and_internal_link():
     source = os.path.join(_TMP, "text_link.pdf")
     canvas = Canvas(source, pagesize=(360, 240))

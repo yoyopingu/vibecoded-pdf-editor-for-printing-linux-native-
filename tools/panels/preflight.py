@@ -2,7 +2,7 @@
 Druckvorstufenprüfung — check a PDF for what tends to go wrong at the
 press, and report it rather than changing anything.
 """
-import os, gc
+import os, gc, math
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from PyQt6.QtWidgets import QVBoxLayout, QComboBox, QGroupBox, QCheckBox, QTextEdit
 from tools._base import BasePanel, make_label
@@ -216,13 +216,15 @@ def _preflight(src, checks, target, min_dpi, report):
     # on the render worker's thread, firing pdfium finalizers without the lock.
     gc.disable()
     try:
-        # PdfDocument/close are pdfium calls and need the process-wide lock — see
-        # grayscale._scan_pages for the heap corruption an unlocked load caused.
-        try:
-            with _pdfium_lock:
-                doc = _open_pdf(src)
-        except Exception as e:
-            raise RuntimeError(tr("PDFium-Fehler beim Öffnen: {p0}").format(p0=e))
+        # Only the colour check renders pages. Other checks must not depend on
+        # opening a second copy through pdfium or consume its native resources.
+        doc = None
+        if checks["colour"]:
+            try:
+                with _pdfium_lock:
+                    doc = _open_pdf(src)
+            except Exception as e:
+                raise RuntimeError(tr("PDFium-Fehler beim Öffnen: {p0}").format(p0=e))
         try:
             n = len(reader.pages); issues = []; oks = []
             if checks["enc"]:
@@ -239,6 +241,12 @@ def _preflight(src, checks, target, min_dpi, report):
                 pw, ph = _visible_size(page)
                 orients.append("Q" if pw > ph else "H")
                 if checks["size"] and target:
+                    # Box coordinates are in user units, which can represent
+                    # more than one physical point on large-format PDFs.
+                    unit = float(page.get("/UserUnit", 1))
+                    if not math.isfinite(unit) or unit <= 0:
+                        raise ValueError("Invalid PDF /UserUnit")
+                    pw, ph = pw * unit, ph * unit
                     tw, th = target
                     if not ((abs(pw-tw) < 5 and abs(ph-th) < 5)
                             or (abs(pw-th) < 5 and abs(ph-tw) < 5)):
@@ -275,9 +283,13 @@ def _preflight(src, checks, target, min_dpi, report):
             else: lines.append(tr("BESTANDEN -- Datei scheint druckfertig."))
             if oks: lines += [tr("BESTANDEN:")] + [f"  v  {x}" for x in oks]
         finally:
-            with _pdfium_lock:
-                doc.close()
+            if doc is not None:
+                with _pdfium_lock:
+                    doc.close()
     finally:
-        gc.collect(); gc.enable()
+        try:
+            reader.close()
+        finally:
+            gc.collect(); gc.enable()
     return lines, (tr("BESTANDEN") if not issues
                    else tr('FEHLER ({p0} Problem(e))').format(p0=len(issues)))

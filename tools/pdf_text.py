@@ -468,6 +468,11 @@ def _replacement_art(fitz, page, region, regions, replacement, art, obstacles, s
     origin = fitz.Point(first["origin"]) * region["matrix"]
     styled = (list(_formatted_runs(region, formats)) if formats is not None
               else _style_replacement(region, replacement))
+    # Story applies opacity to the whole insertion, not individual spans.
+    # Replacing mixed-opacity text would silently change its appearance.
+    opacities = {style[4] for text, style in styled if text.strip()}
+    if len(opacities) > 1:
+        return None, "unsupported"
     em = size or styled[0][1][1]
     font_scale = size / first["size"] if size else 1.
     if area.width <= 1 or area.height <= 1:
@@ -488,7 +493,7 @@ def _replacement_art(fitz, page, region, regions, replacement, art, obstacles, s
     css += f" body {{line-height:{leading};font-size:{em}pt;}} div {{text-align:{align};}}"
     spare, _ = scratch.insert_htmlbox(
         (padding, padding, padding + area.width, padding + area.height),
-        html, css=css, archive=archive, scale_low=1, opacity=first["opacity"])
+        html, css=css, archive=archive, scale_low=1, opacity=opacities.pop())
     if spare < 0:
         return None, "too-long"
     traces = scratch.get_texttrace()

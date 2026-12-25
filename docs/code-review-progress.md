@@ -1015,6 +1015,37 @@ page-manager and hygiene modules passed 99 tests before the additional `/TM`
 check; targeted tests for that check passed afterwards. These are isolated
 module checks, not physical-printer verification.
 
+## Text editing, plugins and preflight pass — 2026-12-25
+
+Systematically read `tools/pdf_text.py`, `tools/viewer/text_editor.py`,
+`tools/plugin_manager.py` and `tools/panels/preflight.py`, tracing text
+selection, styled drafts, subprocess ownership and PDF publication; plugin
+discovery and staged installation; and preflight checks and worker resources.
+The associated tests and `single_page.py` job callbacks were examined for
+these interactions; the latter was not reviewed as a whole.
+
+Text replacement used the first span's opacity for every replacement run.
+It now rejects replacements containing multiple non-space opacities, and uses
+the retained run's opacity when only one remains. Empty replacement still
+removes the selected text. Plugin refresh clears details for the previous
+selection. Preflight now compares physical page size using `/UserUnit`, closes
+its pypdf reader, and only opens PDFium when colour rendering is selected.
+The text-edit, miscellaneous-panel and hygiene modules passed 53 tests;
+the final visible-page, colour and hygiene run passed 65 tests. PDF/X and
+preflight integration tests also passed before the final renderer-opening
+refactor (40 PDF/X tests).
+
+Limits: shaped text, font substitution, transparency and complex PDF graphics
+cannot be exhaustively verified by these tests; mixed-opacity replacements are
+intentionally refused. Preflight's raster colour detection remains a sampled
+heuristic, and its general pass wording can overstate confidence when only a
+subset of checks is enabled. Its process-wide GC coordination remains the
+known cross-worker issue below. `/UserUnit` handling elsewhere in the viewer,
+printing and export still needs a separate end-to-end audit. Plugin modules
+execute arbitrary code at startup by design; this pass did not attempt plugin
+isolation. The inventory count is 59 reviewed of 94 application files, not a
+measure of risk coverage.
+
 ## Follow-up findings from the page-manager pass
 
 - The shared page clipboard stores source paths and page indexes, not a stable
