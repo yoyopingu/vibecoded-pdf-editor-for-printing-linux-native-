@@ -50,7 +50,7 @@ from tools.viewer.scrollbar import SlimScrollBar
 from tools.viewer.tab_base import owning_tab
 from tools.viewer.text_editor import PageTextEditor
 from tools.viewer.viewport import (ScreenWatcher, anchored_scroll,
-                                   clamp_scroll, clamp_zoom, document_position,
+                                   clamp_scroll, clamp_zoom, document_track_position,
                                    sheet_offset, sync_document_track, wheel_step)
 from tools.preview_status import PreviewStatusBar
 from tools.theme import _TV, _register_themed
@@ -776,7 +776,7 @@ class SinglePageView(GuideHost, QWidget):
         if slot <= 0 or n <= 0:
             return
         max_sy = float(max(0, slot - avail_h))
-        page, offset = document_position(value, slot, n, avail_h)
+        page, offset = document_track_position(self._vbar, value, slot, n, avail_h)
         if page != self._current:
             if self.has_unapplied_text():
                 self._sync_scrollbars(self._hbar.maximum(), max_sy)

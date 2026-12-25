@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QApplication
 
 MIN_ZOOM = 0.1
 MAX_ZOOM = 40.0
+_QT_INT_MAX = 2 ** 31 - 1
 
 
 def clamp_zoom(zoom):
@@ -50,20 +51,27 @@ def sync_document_track(bar, page, pages, view_h, max_sy, scroll_y):
     slot = view_h + int(max_sy)
     maximum = max(0, (pages - 1) * slot + int(max_sy))
     value = int(round(page * slot + scroll_y))
+    # Qt stores scrollbar positions as signed 32-bit integers. A long
+    # document at deep zoom can exceed that even though each page fits. Scale
+    # the track only when necessary; keep page geometry in full pixel units.
+    factor = max(1, (maximum + _QT_INT_MAX - 1) // _QT_INT_MAX)
+    old_factor = getattr(bar, "_document_track_factor", 1)
+    bar._document_track_factor = factor
+    bar_maximum = (maximum + factor - 1) // factor
     # A drag lands anywhere inside a fitted page's slot. Snapping the thumb to
     # the top of that slot is what made it jump off the cursor.
-    shown, offset = document_position(bar.value(), slot, pages, view_h)
-    matches = shown == page and abs(offset - scroll_y) < 1.0
+    shown, offset = document_track_position(bar, bar.value(), slot, pages, view_h)
+    matches = old_factor == factor and shown == page and abs(offset - scroll_y) < factor
     blocked = bar.blockSignals(True)
-    bar.setRange(0, maximum)
+    bar.setRange(0, bar_maximum)
     if max_sy <= 1:
-        bar.setSingleStep(slot)
-        bar.setPageStep(slot)
+        bar.setSingleStep(max(1, slot // factor))
+        bar.setPageStep(max(1, slot // factor))
     else:
-        bar.setSingleStep(max(16, int(view_h * 0.08)))
-        bar.setPageStep(max(1, int(view_h * 0.9)))
+        bar.setSingleStep(max(1, max(16, int(view_h * 0.08)) // factor))
+        bar.setPageStep(max(1, int(view_h * 0.9) // factor))
     if not bar.isSliderDown() and not matches:
-        bar.setValue(max(0, min(value, maximum)))
+        bar.setValue(max(0, min(round(value / factor), bar_maximum)))
     bar.blockSignals(blocked)
     return slot
 
@@ -72,6 +80,12 @@ def document_position(value, slot, pages, view_h):
     """(page, scroll within it) for a value of the document track."""
     page = min(max(0, pages - 1), max(0, int(value) // slot))
     return page, min(float(int(value) - page * slot), float(max(0, slot - view_h)))
+
+
+def document_track_position(bar, value, slot, pages, view_h):
+    """Decode a scrollbar value using the scale set by sync_document_track."""
+    return document_position(value * getattr(bar, "_document_track_factor", 1),
+                             slot, pages, view_h)
 
 
 class ScreenWatcher:

@@ -11,6 +11,28 @@ from tools.preview_status import PreviewStatusBar
 from tools.viewer.navigation import DocumentNavigation
 
 
+def test_document_track_scales_when_pixel_range_exceeds_qt_integer_limit():
+    from tools.viewer.viewport import document_track_position, sync_document_track
+
+    bar = SlimScrollBar(Qt.Orientation.Vertical)
+    try:
+        pages, view_h, max_scroll = 50000, 1000, 50000
+        slot = sync_document_track(bar, 25000, pages, view_h, max_scroll, 1234)
+        assert bar.maximum() <= 2 ** 31 - 1
+        page, offset = document_track_position(bar, bar.value(), slot, pages, view_h)
+        assert page == 25000 and abs(offset - 1234) < bar._document_track_factor
+        page, offset = document_track_position(bar, bar.maximum(), slot, pages, view_h)
+        assert page == pages - 1 and offset == max_scroll
+
+        # Returning to a small document must restore exact pixel coordinates.
+        slot = sync_document_track(bar, 1, 3, view_h, 100, 25)
+        assert bar._document_track_factor == 1
+        assert document_track_position(bar, bar.value(), slot, 3, view_h) == (1, 25)
+    finally:
+        bar.deleteLater()
+        _app.processEvents()
+
+
 def test_preview_status_treats_document_name_as_plain_text():
     status = PreviewStatusBar()
     try:

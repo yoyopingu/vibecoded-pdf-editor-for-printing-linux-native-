@@ -19,7 +19,7 @@ from tools.render.region import covers, region_for_viewport
 from tools.viewer.navigation import DocumentNavigation, physical_dpi
 from tools.viewer.rulers import GuideHost, GuideSurface, RulerBar, RulerCorner
 from tools.viewer.viewport import (ScreenWatcher, anchored_scroll, clamp_scroll,
-                                   clamp_zoom, document_position, sheet_offset,
+                                   clamp_zoom, document_track_position, sheet_offset,
                                    sync_document_track, wheel_step)
 
 
@@ -460,7 +460,8 @@ class PreviewPane(GuideHost, QWidget):
 
     def _on_track(self, value):
         pages = max(1, self._pages())
-        page, offset = document_position(value, self._v_slot, pages, self.label.height())
+        page, offset = document_track_position(
+            self._vbar, value, self._v_slot, pages, self.label.height())
         if self._page_bar is not None and page != self._page_bar.value():
             self._shown_page = page      # keeps begin_sheet from going to its top
             self._scroll_x, self._scroll_y = 0.0, offset
