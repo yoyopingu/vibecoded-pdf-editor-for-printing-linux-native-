@@ -20,6 +20,43 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Render pipeline and colour-tool pass — 2026-12-25
+
+Read `tools/render/raster.py`, `region.py`, `images.py`, `form_appearances.py`
+and `queue.py`, tracing page and thumbnail tasks, bitmap ownership, progressive
+render cancellation, text geometry, form repair, cache reuse, source leases
+and queue shutdown. A failed thumbnail used to cache its numbered error image
+as a successful render, preventing retries. Error presentation is now separate
+from cacheable output. A task raising out of the queue is also marked cancelled
+so retained task references cannot suppress future work. Regression tests cover
+both failure paths. These fixes permit a later request to retry; they do not
+schedule an automatic retry. A source change can still span geometry, pixels
+and text, and a region can retain partial character boxes until its next render.
+Form repair intentionally handles only recognizable blank text appearances;
+unusual authored appearances, native failures and every cancellation timing are
+not proven by this pass. Bounded shutdown remains an open lifetime concern.
+
+Read `tools/panels/_colour.py`, `_icc.py` and `colour_profile.py`, including
+profile resolution and staged installation, histogram classification, CMYK
+conversion, damaged-page recovery, publication and reporting. The CMYK tool's
+post-conversion check only examined top-level images; it could miss RGB vector
+content and nested artwork. It now reuses the shared colour-space scan, reports
+unknown spaces as inconclusive, and preserves an existing output if the scan
+fails. The inspection report no longer labels a CMYK file press-ready. Tests
+exercise nested vector RGB, unknown inline images, a CMYK case and scan failure.
+The scanner is heuristic, can report unused resources and does not establish
+press readiness or fully classify ICC, indexed, spot and inline colour spaces.
+ICC installation checks the header's colour-space and signature, not full ICC
+validity or whether the selected profile matches its stated press condition.
+Colour inspection still scans on the GUI thread; moving it to an owned job is a
+future responsiveness improvement. The shared scanner and its consumers were
+followed for this work, not reclassified as universally complete.
+
+`tests/run.py render placeholders hygiene` passed 51 checks with the queue
+exception regression; `tests/run.py tools_colour pdfx hygiene` passed 88 before
+the additional inspection and failed-scan tests, and `tools_colour hygiene`
+passed 54 with those additions.
+
 ### Prepress image and imposition pass — 2026-12-25
 
 Read `tools/panels/_images.py` end to end and traced its use in PDF/X export.

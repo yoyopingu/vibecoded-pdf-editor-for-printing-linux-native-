@@ -66,17 +66,17 @@ No past work has been promoted to a complete review without evidence.
 ### tools/panels
 
 - [ ] `tools/panels/__init__.py`
-- [ ] `tools/panels/_colour.py`
+- [x] `tools/panels/_colour.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
 - [ ] `tools/panels/_crop_controls.py`
 - [x] `tools/panels/_cropmarks.py` — 2026-12-24; see placeholder and crop-mark pass in progress record.
-- [ ] `tools/panels/_icc.py`
+- [x] `tools/panels/_icc.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
 - [x] `tools/panels/_images.py` — 2026-12-25; see prepress image and imposition pass in progress record.
 - [x] `tools/panels/_imposition.py` — 2026-12-25; see prepress image and imposition pass in progress record.
 - [ ] `tools/panels/_prepress.py`
 - [ ] `tools/panels/_press_boxes.py`
 - [ ] `tools/panels/_shared.py`
 - [ ] `tools/panels/_verify.py`
-- [ ] `tools/panels/colour_profile.py`
+- [x] `tools/panels/colour_profile.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
 - [ ] `tools/panels/compress.py`
 - [ ] `tools/panels/crop_resize.py`
 - [ ] `tools/panels/export_file.py`
@@ -105,12 +105,12 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/render/__init__.py`
 - [x] `tools/render/caches.py` — 2026-12-25; see shared infrastructure pass in progress record.
 - [x] `tools/render/document_cache.py` — 2026-12-25; see shared infrastructure pass in progress record.
-- [ ] `tools/render/form_appearances.py`
-- [ ] `tools/render/images.py`
+- [x] `tools/render/form_appearances.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
+- [x] `tools/render/images.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
 - [x] `tools/render/placeholder.py` — 2026-12-24; see placeholder and crop-mark pass in progress record.
-- [ ] `tools/render/queue.py`
-- [ ] `tools/render/raster.py`
-- [ ] `tools/render/region.py`
+- [x] `tools/render/queue.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
+- [x] `tools/render/raster.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
+- [x] `tools/render/region.py` — 2026-12-25; see render pipeline and colour-tool pass in progress record.
 
 ### tools/shell
 
