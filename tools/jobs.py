@@ -32,6 +32,8 @@ import threading
 
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, pyqtSignal
 
+from tools.gui_release import give_back
+
 
 class JobSignals(QObject):
     """Results, delivered on the thread that created the job (the GUI thread)."""
@@ -111,6 +113,11 @@ class Job(QRunnable):
                 self.signals.finished.emit()
             except RuntimeError:
                 pass       # receiver already gone
+            # From _done on, a submit() may prune this job, and then the last
+            # reference is the one this thread is running on.
+            holder = [self.signals]
+            self.signals = None
+            give_back(holder)
 
 
 class Cancelled(Exception):

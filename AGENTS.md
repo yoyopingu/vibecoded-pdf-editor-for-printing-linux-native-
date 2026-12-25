@@ -88,6 +88,10 @@ Imports only point downwards.
 - Widgets are touched on the GUI thread. A worker delivers results with a
   signal or the jobs callbacks. `QTimer.singleShot` created on a worker never
   fires — that thread has no event loop.
+- A worker never drops the last reference to a Qt object it reports through.
+  `tools/jobs.py` and the render queue return theirs with
+  `tools.gui_release.give_back()`. Destroyed on the worker, the object dies
+  while the GUI thread is delivering its last signal, and the process with it.
 - Before touching a dialog a worker might outlive, check `_is_gone`
   (`sip.isdeleted`). `deleteLater` leaves a Python wrapper whose C++ half is
   already dead; using it does not raise, it takes the process down.

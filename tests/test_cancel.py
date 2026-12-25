@@ -65,7 +65,8 @@ def test_stopping_kills_the_child_process():
     assert elapsed < 5, f"took {elapsed:.1f}s to stop a cancelled child"
 
     # And it is gone, not merely abandoned to keep a core busy.
-    leftover = subprocess.run(["pgrep", "-f", "^sleep 30$"],
+    # Our own children only: another test module may be sleeping beside us.
+    leftover = subprocess.run(["pgrep", "-P", str(os.getpid()), "-f", "^sleep 30$"],
                               capture_output=True, text=True).stdout.strip()
     assert not leftover, f"sleep survived the cancel: {leftover}"
     return f"child stopped and reaped in {elapsed:.1f}s"
@@ -407,3 +408,55 @@ def test_queued_job_callbacks_ignore_a_deleted_panel():
         release.set()
         if not sip.isdeleted(panel):
             sip.delete(panel)
+
+
+def test_workers_never_destroy_the_objects_they_report_through():
+    """The native crash in QObject::event: once a job was finished the next
+    submit() pruned it, the worker held the last reference, and its signal
+    object died on the pool thread while the GUI thread was still delivering
+    `finished`. The render thread did the same for a closed view's task."""
+    import threading
+    import weakref
+    from tests.support import _app, _wait_for
+    from tools import jobs
+    from tools.render.queue import _ThumbSignals, _render_queue
+
+    freed = []
+
+    def watch(obj, name):
+        weakref.finalize(obj, lambda: freed.append((name, threading.current_thread())))
+
+    leaving, leave = threading.Event(), threading.Event()
+    finished = []
+
+    def cleanup():
+        # The next submit() runs while this one is still on its way out.
+        job_ref()._done.set()
+        leaving.set()
+        leave.wait(5)
+
+    job = jobs.submit(lambda job: None, name="lifetime", on_cleanup=cleanup,
+                      on_finished=lambda: finished.append(True))
+    job_ref = weakref.ref(job)
+    watch(job.signals, "job")
+    del job
+    assert leaving.wait(5)
+    jobs.submit(lambda job: None, name="pruner")
+    leave.set()
+
+    class Task:
+        def __init__(self):
+            self.signals = _ThumbSignals()
+            watch(self.signals, "render")
+
+        def cancel(self):
+            pass
+
+        def run(self):
+            pass
+
+    _render_queue.submit(Task(), 0)
+    assert _wait_for(lambda: len(freed) == 2), freed
+    assert finished == [True], "the pruned job lost its last signal"
+    assert all(thread is threading.main_thread() for _name, thread in freed), freed
+    _app.processEvents()

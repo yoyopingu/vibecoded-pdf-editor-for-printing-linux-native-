@@ -21,6 +21,7 @@ holding the thread and the pdfium lock until it finishes.
 import atexit, threading, heapq, logging
 from PyQt6.QtCore import Qt, pyqtSignal, QObject
 from PyQt6.QtGui import QImage
+from tools.gui_release import give_back
 from tools.pagebox import is_quarter_turned
 from tools.render.caches import _FullPageCache, _ThumbnailCache
 from tools.render.document_cache import _stat_key, close_all
@@ -214,22 +215,25 @@ class _RenderQueue:
                     self._cond.wait()
                 if self._stop:
                     return
-                _, _, task = heapq.heappop(self._heap)
-                self._running = task          # set while lock is held
+                holder = [heapq.heappop(self._heap)[2]]
+                self._running = holder[0]     # set while lock is held
             try:
-                task.run()
+                holder[0].run()
             except Exception:
                 logging.exception("RenderQueue task error")
                 # Views retain task objects to suppress duplicate requests. A
                 # task that raised must no longer look active, or it can block
                 # every later attempt to render that page.
                 try:
-                    task.cancel()
+                    holder[0].cancel()
                 except Exception:
                     logging.exception("RenderQueue task cancellation failed")
             finally:
                 with self._cond:
                     self._running = None      # clear while lock is held
+                # The view that asked may be closed by now. Its signal object
+                # must not die on this thread together with the task.
+                give_back(holder)
 
 
 _render_queue = _RenderQueue()
