@@ -8,6 +8,46 @@ from tools.panels.crop_resize import CropResizePanel
 from tools.render.images import MAX_RENDER_PX
 
 
+def test_layout_guides_and_clear_history_are_scoped_to_the_document():
+    from tools.panels._shared import PreviewPane
+
+    pane = PreviewPane(lambda *_: (None, ''), rulers=True,
+                       guide_page=lambda: ('shared-source.pdf', 0, 0))
+    document = ['first.pdf']
+    pane._document_key = lambda: document[0]
+    try:
+        def add_guides():
+            page_store, page_key = pane._guide_set(False)
+            document_store, document_key = pane._guide_set(True)
+            pane._edit_guides(lambda: (
+                page_store.setdefault(page_key, {'h': [], 'v': []})['h'].append(10),
+                document_store.setdefault(document_key, {'h': [], 'v': []})['v'].append(20)))
+
+        add_guides()
+        first_page = pane._guide_key()
+        document[0] = 'second.pdf'
+        assert pane._guide_key() != first_page
+        add_guides()
+        second_page = pane._guide_key()
+        second_history = pane._guide_stack().index()
+
+        document[0] = 'first.pdf'
+        pane._clear_guides(everywhere=True)
+        assert first_page not in pane._guides and 'first.pdf' not in pane._pinned
+        assert second_page in pane._guides and 'second.pdf' in pane._pinned
+        pane.history()
+        assert first_page in pane._guides and 'first.pdf' in pane._pinned
+        document[0] = 'second.pdf'
+        assert pane._guide_stack().index() == second_history
+        pane.history()
+        assert second_page not in pane._guides and 'second.pdf' not in pane._pinned
+        assert first_page in pane._guides and 'first.pdf' in pane._pinned
+    finally:
+        pane.close()
+        pane.deleteLater()
+        _app.processEvents()
+
+
 def _wheel(pane, delta, modifiers=Qt.KeyboardModifier.NoModifier, point=None):
     point = QPointF(point or pane.label.rect().center())
     _app.sendEvent(pane.label, QWheelEvent(

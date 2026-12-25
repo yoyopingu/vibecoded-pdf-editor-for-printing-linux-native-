@@ -21,6 +21,18 @@ def _at_mm(sv, axis, millimetres):
     return origin + millimetres / MM_PER_PT * px_per_pt
 
 
+def test_ruler_tick_spacing_stays_bounded_for_very_large_sheets():
+    from tools.viewer.rulers import RulerBar
+
+    bar = RulerBar()
+    try:
+        bar.set_scale(0, 0.00001)
+        assert bar._step_mm() * bar._px_per_mm >= 6
+    finally:
+        bar.deleteLater()
+        _app.processEvents()
+
+
 def test_ctrl_r_shows_the_rulers():
     """Acrobat's shortcut, and Acrobat's default: off until asked for.
 

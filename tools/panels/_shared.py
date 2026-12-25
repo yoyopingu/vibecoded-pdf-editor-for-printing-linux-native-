@@ -573,9 +573,16 @@ class PreviewPane(GuideHost, QWidget):
 
     def _guide_key(self):
         if self._guide_page is not None:
-            return self._guide_page()
-        page = self._page_bar.value() if self._page_bar is not None else 0
-        return AppState.get().current_pdf, page
+            page = self._guide_page()
+        else:
+            page = self._page_bar.value() if self._page_bar is not None else 0
+        # A source page can appear in more than one open document. Guides and
+        # their undo histories belong to the document that displays it.
+        return self._document_key(), page
+
+    def _document_guide_keys(self):
+        document = self._document_key()
+        return tuple(key for key in self._guides if key[0] == document)
 
     def _document_key(self):
         return AppState.get().current_pdf

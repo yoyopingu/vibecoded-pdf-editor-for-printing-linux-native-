@@ -278,6 +278,11 @@ class GuideHost:
             return self._pinned, self._document_key()
         return self._guides, self._guide_key()
 
+    def _document_guide_keys(self):
+        # A page viewer belongs to one document. Shared preview panes override
+        # this because their guide store spans several open documents.
+        return tuple(self._guides)
+
     def _show_guides(self, sheet):
         surface = self._guide_surface()
         if sheet is None:
@@ -344,8 +349,9 @@ class GuideHost:
     def _clear_guides(self, everywhere):
         def clear():
             if everywhere:
-                self._guides.clear()
-                self._pinned.clear()
+                for key in self._document_guide_keys():
+                    self._guides.pop(key, None)
+                self._pinned.pop(self._document_key(), None)
             else:
                 self._guides.pop(self._guide_key(), None)
 
@@ -429,7 +435,13 @@ class RulerBar(QWidget):
         for step in (1, 2, 5, 10, 20, 50, 100, 200, 500):
             if step * self._px_per_mm >= 6:
                 return step
-        return 500
+        # A very large page at fit zoom can make even 500 mm much smaller
+        # than a pixel. Keep spacing the ticks apart instead of iterating over
+        # thousands of invisible ticks during every repaint.
+        step = 500
+        while step * self._px_per_mm < 6:
+            step *= 10
+        return step
 
     def paintEvent(self, _e):
         p = QPainter(self)
