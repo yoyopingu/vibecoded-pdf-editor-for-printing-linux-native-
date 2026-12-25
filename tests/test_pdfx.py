@@ -74,6 +74,18 @@ def test_the_export_carries_everything_pdfx_requires():
     return "version marker, CMYK output intent, TrimBox on every page"
 
 
+def test_layer_summary_honours_base_state_and_explicit_on_list():
+    source = os.path.join(_TMP, "layers_default_off.pdf")
+    with pikepdf.open(FX["single"]) as pdf:
+        hidden = pdf.make_indirect(Dictionary(Type=Name("/OCG"), Name=String("Hidden")))
+        shown = pdf.make_indirect(Dictionary(Type=Name("/OCG"), Name=String("Shown")))
+        pdf.Root[Name("/OCProperties")] = Dictionary(
+            OCGs=Array([hidden, shown]),
+            D=Dictionary(BaseState=Name("/OFF"), ON=Array([shown])))
+        pdf.save(source)
+    assert layer_summary(source) == (["Shown"], ["Hidden"])
+
+
 def test_a_layer_switched_off_never_reaches_the_plate():
     """The reason this tool replaced "Ebenen (OCG)".
 
@@ -533,6 +545,73 @@ def test_image_resolution_follows_form_placements_and_ignores_page_rotation():
     assert abs(highest_image_dpi(rotated) - 100) < 0.1
 
 
+def test_prepress_measurements_use_page_user_units():
+    import pikepdf
+    from PIL import Image
+    from reportlab.pdfgen import canvas
+    from tools.panels._prepress import low_resolution_images, page_bleed
+    from tools.paper import MM_TO_PT
+
+    image = os.path.join(_TMP, "dpi_userunit_image.png")
+    original = os.path.join(_TMP, "dpi_userunit_original.pdf")
+    source = os.path.join(_TMP, "dpi_userunit.pdf")
+    Image.new("RGB", (100, 100), "red").save(image)
+    c = canvas.Canvas(original, pagesize=(200, 200))
+    c.drawImage(image, 0, 0, 72, 72)
+    c.showPage()
+    c.save()
+    with pikepdf.open(original) as pdf:
+        page = pdf.pages[0]
+        page.obj["/UserUnit"] = 2
+        page.obj["/TrimBox"] = pikepdf.Array([4, 4, 196, 196])
+        pdf.save(source)
+    assert dict(low_resolution_images(source)) == {1: 50}
+    assert highest_image_dpi(source) == 50
+    measured, bleeds, missing = page_bleed(source)
+    assert measured == 1 and not missing
+    assert abs(bleeds[0] - 8 / MM_TO_PT) < 0.001
+
+
+def test_prepress_resolution_includes_inline_images_without_xobjects():
+    import pikepdf
+    from tools.panels._prepress import low_resolution_images
+
+    source = os.path.join(_TMP, "dpi_inline_image.pdf")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(200, 200))
+        page.contents_add(pikepdf.Stream(
+            pdf, b"q 72 0 0 72 0 0 cm BI /W 2 /H 2 /BPC 8 /CS /RGB "
+                 b"ID " + bytes([255, 0, 0] * 4) + b" EI Q"))
+        pdf.save(source)
+    assert dict(low_resolution_images(source)) == {1: 2}
+    assert highest_image_dpi(source) == 2
+
+
+def test_prepress_resolution_does_not_certify_unmeasured_tiling_patterns():
+    import pikepdf
+    from tools.panels._prepress import low_resolution_images
+
+    source = os.path.join(_TMP, "dpi_tiling_pattern.pdf")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page()
+        pattern = pikepdf.Stream(pdf, b"")
+        pattern["/PatternType"] = 1
+        pattern["/PaintType"] = 1
+        pattern["/TilingType"] = 1
+        pattern["/BBox"] = pikepdf.Array([0, 0, 10, 10])
+        pattern["/XStep"] = pattern["/YStep"] = 10
+        pattern["/Resources"] = pikepdf.Dictionary()
+        page.obj["/Resources"] = pikepdf.Dictionary(Pattern=pikepdf.Dictionary(P=pattern))
+        pdf.save(source)
+    for scan in (low_resolution_images, highest_image_dpi):
+        try:
+            scan(source)
+        except (RuntimeError, ValueError):
+            pass
+        else:
+            raise AssertionError("an unmeasured tiling pattern was certified")
+
+
 def test_highest_image_resolution_checks_pages_beyond_preflight_limit():
     import pikepdf
     from PIL import Image
@@ -691,6 +770,20 @@ def test_type3_glyph_streams_are_not_mistaken_for_unembedded_fonts():
         assert "Seite 1" in str(exc)
     else:
         raise AssertionError("a Type 3 font without glyph programs was accepted")
+
+
+def test_preflight_detects_non_normal_blend_modes():
+    from tools.panels._prepress import transparent_pages
+
+    source = os.path.join(_TMP, "preflight_blend_modes.pdf")
+    with pikepdf.new() as pdf:
+        for blend in (Name("/Normal"), Name("/Multiply"),
+                      Array([Name("/Normal"), Name("/Screen")])):
+            page = pdf.add_blank_page()
+            page.obj["/Resources"] = Dictionary(
+                ExtGState=Dictionary(GS=Dictionary(BM=blend)))
+        pdf.save(source)
+    assert transparent_pages(source) == [2, 3]
 
 
 def test_preflight_finds_nested_transparency_and_reports_unreadable_states():

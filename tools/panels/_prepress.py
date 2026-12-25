@@ -20,6 +20,7 @@ The four questions a print shop actually asks of an incoming file:
     printed; the question is only whether the shop does it or the customer.
 """
 import logging
+import math
 
 from tools.i18n import tr
 from tools.panels._shared import MM_TO_PT, _visible_box
@@ -60,6 +61,14 @@ def standard_of(key):
 MIN_PRESS_DPI = 300
 
 
+def _page_user_unit(page):
+    """Physical points per page-space unit, relative to the default unit."""
+    unit = float(page.obj.get("/UserUnit", 1))
+    if not math.isfinite(unit) or unit <= 0:
+        raise ValueError("invalid page /UserUnit")
+    return unit
+
+
 def page_bleed(path):
     """(pages measured, bleed in mm per page, pages with no TrimBox).
 
@@ -79,7 +88,10 @@ def page_bleed(path):
                 continue
             x0, y0, x1, y1 = _visible_box(page)
             try:
+                unit = _page_user_unit(page)
                 t = [float(v) for v in page.obj["/TrimBox"]]
+                if len(t) != 4 or not all(math.isfinite(v) for v in t):
+                    raise ValueError("invalid TrimBox")
                 if "/BleedBox" in page.obj:
                     bx0, by0, bx1, by1 = map(float, page.obj["/BleedBox"])
                     x0, y0 = max(x0, min(bx0, bx1)), max(y0, min(by0, by1))
@@ -91,7 +103,7 @@ def page_bleed(path):
             tx0, ty0 = min(t[0], t[2]), min(t[1], t[3])
             tx1, ty1 = max(t[0], t[2]), max(t[1], t[3])
             gap = min(tx0 - x0, ty0 - y0, x1 - tx1, y1 - ty1)
-            bleeds.append(max(0.0, gap) / MM_TO_PT)
+            bleeds.append(max(0.0, gap) * unit / MM_TO_PT)
     return measured, bleeds, untrimmed
 
 
@@ -203,9 +215,7 @@ def low_resolution_images(path, min_dpi=300):
         for i, page in enumerate(pdf.pages):
             if i >= MAX_PAGES:
                 break
-            xobjects = (page.obj.get("/Resources") or {}).get("/XObject")
-            if not xobjects:
-                continue
+            xobjects = (page.obj.get("/Resources") or {}).get("/XObject") or {}
             try:
                 worst, _best = _page_image_dpi(page, xobjects)
             except Exception as exc:
@@ -242,9 +252,7 @@ def highest_image_dpi(path, stop_above=None):
     best = None
     with pikepdf.open(path) as pdf:
         for i, page in enumerate(pdf.pages):
-            xobjects = (page.obj.get("/Resources") or {}).get("/XObject")
-            if not xobjects:
-                continue
+            xobjects = (page.obj.get("/Resources") or {}).get("/XObject") or {}
             # This answer can skip PDF/X conversion. A failed or partial scan
             # must not be mistaken for proof that no image needs downsampling.
             _worst, page_best = _page_image_dpi(page, xobjects)
@@ -271,10 +279,19 @@ def _page_image_dpi(page, xobjects):
                 c * m[0] + d * m[2], c * m[1] + d * m[3],
                 e * m[0] + f * m[2] + m[4], e * m[1] + f * m[3] + m[5])
 
-    def walk(stream, objects, initial, ancestors):
+    def walk(stream, objects, initial, ancestors, resources):
         nonlocal worst, best
+        # A tiling pattern has its own drawing stream and placement matrix.
+        # Until that geometry is measured, its images cannot be certified by
+        # scanning only the page and Form XObjects.
+        if resources is not None:
+            for pattern in (resources.get("/Pattern") or {}).values():
+                if int(pattern.get("/PatternType", 0)) == 1:
+                    raise ValueError("image resolution in tiling patterns is not measured")
         ctm, stack = initial, []
-        for instruction in pikepdf.parse_content_stream(stream, "q Q cm Do"):
+        # Inline images have no XObject resource. QPDF only includes them in
+        # a filtered parse when all three BI/ID/EI tokens are requested.
+        for instruction in pikepdf.parse_content_stream(stream, "q Q cm Do BI ID EI"):
             op = str(instruction.operator)
             if op == "q":
                 stack.append(ctm)
@@ -285,35 +302,46 @@ def _page_image_dpi(page, xobjects):
             if op == "cm":
                 ctm = multiply(tuple(float(v) for v in instruction.operands), ctm)
                 continue
-            obj = objects.get(str(instruction.operands[0]))
-            if obj is None:
-                continue
-            subtype = obj.get("/Subtype")
-            if subtype == pikepdf.Name("/Form"):
-                key = obj.objgen
-                if key in ancestors or len(ancestors) >= 64:
-                    raise ValueError("cyclic or excessively nested PDF form")
-                matrix = tuple(float(v) for v in obj.get("/Matrix", (1, 0, 0, 1, 0, 0)))
-                resources = obj.get("/Resources")
-                nested = (resources.get("/XObject") or {}) if resources is not None else objects
-                walk(obj, nested, multiply(matrix, ctm), ancestors | {key})
-                continue
-            if subtype != pikepdf.Name("/Image"):
-                continue
+            if op == "INLINE IMAGE":
+                image_width, image_height = instruction.iimage.width, instruction.iimage.height
+            else:
+                obj = objects.get(str(instruction.operands[0]))
+                if obj is None:
+                    raise ValueError("unresolved PDF XObject")
+                subtype = obj.get("/Subtype")
+                if subtype == pikepdf.Name("/Form"):
+                    key = obj.objgen
+                    if key in ancestors or len(ancestors) >= 64:
+                        raise ValueError("cyclic or excessively nested PDF form")
+                    matrix = tuple(float(v) for v in obj.get("/Matrix", (1, 0, 0, 1, 0, 0)))
+                    resources = obj.get("/Resources")
+                    nested = (resources.get("/XObject") or {}) if resources is not None else objects
+                    walk(obj, nested, multiply(matrix, ctm), ancestors | {key}, resources)
+                    continue
+                if subtype != pikepdf.Name("/Image"):
+                    continue
+                image_width, image_height = int(obj.Width), int(obj.Height)
             # The drawn width and height are the lengths of the unit square's
             # edges under the CTM, which is what "placed size" means for an
             # image however it is rotated or sheared.
             drawn_w = (ctm[0] ** 2 + ctm[1] ** 2) ** 0.5
             drawn_h = (ctm[2] ** 2 + ctm[3] ** 2) ** 0.5
+            if (not math.isfinite(drawn_w) or not math.isfinite(drawn_h)
+                    or image_width <= 0 or image_height <= 0):
+                raise ValueError("invalid image placement or dimensions")
             if drawn_w <= 0.0 or drawn_h <= 0.0:
                 continue
             # Page rotation turns both the image and its axes; it cannot alter
             # effective dpi, even when the image is not square.
-            dpi = min(int(obj.Width) / (drawn_w / 72.0),
-                      int(obj.Height) / (drawn_h / 72.0))
+            dpi = min(image_width / (drawn_w / 72.0),
+                      image_height / (drawn_h / 72.0))
             worst = dpi if worst is None else min(worst, dpi)
             best = dpi if best is None else max(best, dpi)
-    walk(page, xobjects, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), set())
+    # /UserUnit scales every page-space coordinate before it becomes a
+    # physical point. Ignoring it makes image resolution too high or low.
+    unit = _page_user_unit(page)
+    walk(page, xobjects, (unit, 0.0, 0.0, unit, 0.0, 0.0), set(),
+         page.obj.get("/Resources"))
     return worst, best
 
 
@@ -332,9 +360,8 @@ def transparent_pages(path):
       * it is slow. Flattening an A0 page means rendering roughly a
         thousand megapixels, and that is where the minutes go.
 
-    Detected from the three ways a PDF says "transparency": a page group
-    marked /Transparency, a soft mask, or a graphics state with a constant
-    alpha below 1.
+    Detected from transparency groups, soft masks, alpha below 1 and
+    non-normal blend modes in graphics states.
     """
     import pikepdf
     found = []
@@ -359,6 +386,11 @@ def transparent_pages(path):
             soft = state.get("/SMask")
             if soft is not None and str(soft) != "/None":
                 return True
+            blend = state.get("/BM")
+            if blend is not None:
+                modes = blend if isinstance(blend, pikepdf.Array) else (blend,)
+                if any(str(mode) not in ("/Normal", "/Compatible") for mode in modes):
+                    return True
             if (float(state.get("/ca", 1)) < 1.0
                     or float(state.get("/CA", 1)) < 1.0):
                 return True
@@ -398,18 +430,26 @@ def layer_summary(path):
     """
     from pypdf import PdfReader
     from pypdf.generic import ArrayObject
-    reader = PdfReader(path, strict=False)
-    oc = reader.trailer["/Root"].get("/OCProperties")
-    if not oc:
-        return [], []
-    oc = oc.get_object()
-    default = oc.get("/D")
-    off_ids = set()
-    if default is not None:
-        for ref in default.get_object().get("/OFF", ArrayObject()):
-            off_ids.add(ref.idnum)
-    on, off = [], []
-    for ref in oc.get("/OCGs", ArrayObject()):
-        name = str(ref.get_object().get("/Name", tr("(unbenannt)")))
-        (off if ref.idnum in off_ids else on).append(name)
-    return on, off
+    with PdfReader(path, strict=False) as reader:
+        oc = reader.trailer["/Root"].get("/OCProperties")
+        if not oc:
+            return [], []
+        oc = oc.get_object()
+        default = oc.get("/D")
+        on_ids, off_ids = set(), set()
+        base_state = "/ON"
+        if default is not None:
+            default = default.get_object()
+            base_state = str(default.get("/BaseState", "/ON"))
+            for key, target in (("/ON", on_ids), ("/OFF", off_ids)):
+                for ref in default.get(key, ArrayObject()):
+                    target.add((ref.idnum, ref.generation))
+        if base_state not in ("/ON", "/OFF") or on_ids & off_ids:
+            raise ValueError(tr("Die Standardsichtbarkeit der Ebenen ist nicht eindeutig."))
+        on, off = [], []
+        for ref in oc.get("/OCGs", ArrayObject()):
+            name = str(ref.get_object().get("/Name", tr("(unbenannt)")))
+            ident = (ref.idnum, ref.generation)
+            visible = ident in on_ids or (ident not in off_ids and base_state == "/ON")
+            (on if visible else off).append(name)
+        return on, off
