@@ -140,6 +140,16 @@ def _visual_size(box, rot):
     return w, h
 
 
+def _selected_pages(pages, count):
+    """Reject stale selections instead of silently printing an incomplete job."""
+    selected = list(range(count)) if pages is None else list(pages)
+    if any(type(page) is not int or page < 0 or page >= count for page in selected):
+        raise ValueError("imposition: invalid source page selection")
+    if not selected:
+        raise RuntimeError("imposition: no pages to impose")
+    return selected
+
+
 def build_poster_pdf(src, pages, paper_pts, tile_pct, overlap_mm, cut_marks,
                      labels, dest, label_name="", page_labels=None,
                      page_paper_pts=None, progress=None):
@@ -161,11 +171,7 @@ def build_poster_pdf(src, pages, paper_pts, tile_pct, overlap_mm, cut_marks,
         report.check()
         _flatten_annots(src_doc)
         n_src = len(src_doc.pages)
-        if pages is None:
-            pages = list(range(n_src))
-        pages = [p for p in pages if isinstance(p, int) and 0 <= p < n_src]
-        if not pages:
-            raise RuntimeError("poster: no pages to tile")
+        pages = _selected_pages(pages, n_src)
 
         overlap_mm = max(0.0, float(overlap_mm or 0.0))
         want_marks = bool(cut_marks)
@@ -545,7 +551,7 @@ def _imposition_source(src, pages, report):
             n_src = len(doc.pages)
             subset = src
             if pages is not None:
-                pages = [p for p in pages if isinstance(p, int) and 0 <= p < n_src]
+                pages = _selected_pages(pages, n_src)
                 if pages != list(range(n_src)):
                     fd, subset = tempfile.mkstemp(suffix="_impose_sub.pdf")
                     work.append(subset)

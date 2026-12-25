@@ -2,9 +2,7 @@
 One open document.
 
 Owns the model, and switches between the single-page view and the page manager
-over it. It is also the anchor of the viewer's one reference cycle: a tab builds
-its children, and each child walks back up the parent chain to ask which tab
-owns it, so the tab imports them at call time and they import the tab normally.
+over it. Its children can find their owning tab through the widget hierarchy.
 """
 import os, logging, tempfile
 from contextlib import closing
@@ -12,7 +10,6 @@ from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QFrame, QScrollArea, QStac
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 from tools.app_state import AppState
 from tools.i18n import tr
-from tools.pdf_access import is_locked
 from tools.pagebox import write_view_pages
 from tools.render.caches import _set_active
 from tools.viewer.model import PageModel
@@ -79,14 +76,17 @@ class PdfTab(PdfTabBase):
         Both construction sites report the exception instead."""
         from pypdf import PdfReader
         try:
-            reader = PdfReader(self.pdf_path, strict=False)
-            encrypted = reader.is_encrypted
-            n = len(reader.pages)
+            with PdfReader(self.pdf_path, strict=False) as reader:
+                encrypted = reader.is_encrypted
+                if encrypted and not reader.decrypt(""):
+                    n = None
+                else:
+                    n = len(reader.pages)
         except Exception as e:
             logging.error(f"PdfTab._load: {e}")
             raise RuntimeError(tr('Die Datei ist beschaedigt oder keine gueltige PDF.\n{p0}')
                                .format(p0=e)) from e
-        if encrypted and is_locked(self.pdf_path):
+        if encrypted and n is None:
             # Only a file nothing can read without a password. A *restricted*
             # one — an owner password with no user password, which is most of
             # them — opens here as it does in every other viewer; the

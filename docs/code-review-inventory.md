@@ -37,7 +37,7 @@ No past work has been promoted to a complete review without evidence.
 ### tools
 
 - [ ] `tools/__init__.py`
-- [ ] `tools/_base.py`
+- [x] `tools/_base.py` — 2026-12-25; see imposition and document ownership pass in progress record.
 - [ ] `tools/app.py`
 - [x] `tools/app_state.py` — 2026-12-24; see shared application-state pass in progress record.
 - [x] `tools/colorspace.py` — 2026-12-25; see colour and ownership pass in progress record.
@@ -94,7 +94,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/printing/__init__.py`
 - [x] `tools/printing/content.py` — 2026-12-25; see print content, OCR and prepress verification pass in progress record.
 - [ ] `tools/printing/dialog.py`
-- [ ] `tools/printing/handling.py`
+- [x] `tools/printing/handling.py` — 2026-12-25; see imposition and document ownership pass in progress record.
 - [x] `tools/printing/prefs.py` — 2026-12-25; see printer preferences pass in progress record.
 - [ ] `tools/printing/preview.py`
 - [x] `tools/printing/progress.py` — 2026-12-25; see document pipeline pass in progress record.
@@ -140,7 +140,7 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/viewer/scrollbar.py` — 2026-12-25; see viewer controls pass in progress record.
 - [x] `tools/viewer/shortcuts.py` — 2026-12-25; see viewer controls pass in progress record.
 - [ ] `tools/viewer/single_page.py`
-- [ ] `tools/viewer/tab.py`
+- [x] `tools/viewer/tab.py` — 2026-12-25; see imposition and document ownership pass in progress record.
 - [x] `tools/viewer/tab_base.py` — 2026-12-25; see document pipeline pass in progress record.
 - [x] `tools/viewer/text_editor.py` — 2026-12-25; see text editing, plugins and preflight pass in progress record.
 - [x] `tools/viewer/viewport.py` — 2026-12-25; see viewer controls pass in progress record.

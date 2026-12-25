@@ -20,6 +20,37 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Imposition and document ownership pass — 2026-12-25
+
+Systematically read `tools/printing/handling.py`, including poster geometry,
+N-up order and orientation, booklet faces, preview layout, intermediate-file
+ownership, and the print-dialog handoff. Its three builders now share explicit
+page-selection validation: stale, invalid or empty selections fail before
+writing output instead of silently omitting pages. The current dialog normally
+passes a prepared whole document; this also protects direct callers. Preview
+and vector imposition still need an end-to-end `/UserUnit` geometry fix, and
+the dialog, spooler and physical printer behavior are not fully reviewed here.
+
+Read `tools/viewer/tab.py` through loading, view switching, print ownership and
+atomic saving. Loading now closes its reader, and detects a locked PDF before
+accessing its page tree so it reports the password problem accurately. Reviewed
+`tools/_base.py` through snapshots, tool layout, job callbacks and output paths.
+File-list movement now handles no current row; new tool output paths use the
+private per-user temporary directory, reject insecure directory permissions,
+and avoid short random names. Existing output in the former shared directory
+is intentionally untouched. These output files can still persist until managed
+by the user; their lifecycle and cleanup need a separate design. Snapshot
+construction and some PDF checks remain synchronous on the GUI thread; job
+cancellation can race publication as recorded below. A deeper review of the
+tool switch and shutdown interactions remains warranted.
+
+The final focused page-manager, print-handling, miscellaneous-tool and hygiene
+run passed 108 tests. An earlier page-manager run crashed with signal 11
+partway through; subsequent runs passed. The native crash was not diagnosed
+or fixed by this pass.
+The inventory records 75 of 94 application files reviewed, not a measure of
+overall risk coverage.
+
 ### Page boxes, guides and theme pass — 2026-12-25
 
 Read `tools/pagebox.py` through displayed boxes and rotations, affine

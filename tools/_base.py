@@ -297,7 +297,7 @@ class FileDropList(QListWidget):
 
     def move_down(self):
         r = self.currentRow()
-        if r < self.count()-1:
+        if 0 <= r < self.count()-1:
             item = self.takeItem(r); self.insertItem(r+1, item); self.setCurrentRow(r+1)
 
 
@@ -845,22 +845,24 @@ class BasePanel(QWidget):
         return True
 
     def save_pdf(self, caption="PDF speichern als") -> str:
+        from tools.temp_ownership import check_private_dir, private_temp_dir
         src = AppState.get().current_pdf
         stem = os.path.splitext(os.path.basename(src))[0] if src else "output"
         slug = caption.lower()
         for ch in " äöüßàáâãèéêëìíîïòóôõùúûü./\\:()→":
             slug = slug.replace(ch, "_")
         slug = slug.strip("_")[:30]
-        tmp_dir = os.path.join(tempfile.gettempdir(), "folio_output")
-        os.makedirs(tmp_dir, exist_ok=True)
-        return os.path.join(tmp_dir, f"{stem}_{slug}_{uuid.uuid4().hex[:6]}.pdf")
+        tmp_dir = private_temp_dir("output")
+        check_private_dir(tmp_dir, create=True)
+        return os.path.join(tmp_dir, f"{stem}_{slug}_{uuid.uuid4().hex}.pdf")
 
     def save_dir(self) -> str:
+        from tools.temp_ownership import check_private_dir, private_temp_dir
         src = AppState.get().current_pdf
         stem = os.path.splitext(os.path.basename(src))[0] if src else "output"
-        tmp_dir = os.path.join(tempfile.gettempdir(), "folio_output", f"{stem}_{uuid.uuid4().hex[:6]}")
-        os.makedirs(tmp_dir, exist_ok=True)
-        return tmp_dir
+        tmp_dir = private_temp_dir("output")
+        check_private_dir(tmp_dir, create=True)
+        return tempfile.mkdtemp(prefix=f"{stem}_", dir=tmp_dir)
 
     def pick_pdf(self, caption="PDF öffnen") -> str:
         path, _ = QFileDialog.getOpenFileName(self, tr(caption), "", tr("PDF Dateien (*.pdf)"))

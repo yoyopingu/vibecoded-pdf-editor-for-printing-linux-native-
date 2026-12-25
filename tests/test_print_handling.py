@@ -50,6 +50,32 @@ def _poster_dark(path, page_i, box, scale=1.5):
     return sum(1 for v in crop.get_flattened_data() if v < 200)
 
 
+def test_imposition_rejects_stale_page_selections():
+    from tools.printing.handling import (
+        build_booklet_pdf, build_nup_pdf, build_poster_pdf)
+
+    src = _poster_src("impose_invalid_selection.pdf", n=2)
+    out = os.path.join(_TMP, "impose_invalid_selection_out.pdf")
+    builders = (
+        lambda pages: build_poster_pdf(src, pages, A4, 100, 0, False, False, out),
+        lambda pages: build_nup_pdf(src, pages, A4, 4, "h", False, False, out),
+        lambda pages: build_booklet_pdf(src, pages, A4, "left", "both", 1, 0,
+                                       False, out),
+    )
+    for build in builders:
+        for pages in ([0, 2], [0, -1], [0, True], []):
+            with open(out, "wb") as existing:
+                existing.write(b"existing output")
+            try:
+                build(pages)
+            except (ValueError, RuntimeError):
+                pass
+            else:
+                raise AssertionError(f"accepted invalid selection {pages!r}")
+            with open(out, "rb") as existing:
+                assert existing.read() == b"existing output"
+
+
 def test_poster_200_percent_a4_is_four_tiles():
     """Acrobat Poster at 200 % of A4 on A4 paper is a 2×2 — four sheets,
     each the paper's size, not one enlarged page."""

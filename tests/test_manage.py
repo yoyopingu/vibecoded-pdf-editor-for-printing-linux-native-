@@ -451,6 +451,74 @@ def _manage(n_pages=6, name="mgr.pdf"):
     return tab, tab._manage_panel
 
 
+def test_tab_load_closes_reader_and_reports_locked_pdf():
+    from contextlib import closing
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from pypdf import PdfReader, PdfWriter
+    from tools.viewer.tab import PdfTab
+
+    path = os.path.join(_TMP, "tab_locked.pdf")
+    with closing(PdfWriter()) as writer:
+        writer.add_blank_page(width=100, height=100)
+        writer.encrypt("secret")
+        with open(path, "wb") as output:
+            writer.write(output)
+    closed = []
+    original_close = PdfReader.close
+
+    def close(reader):
+        closed.append(reader)
+        original_close(reader)
+
+    with patch.object(PdfReader, "close", close):
+        try:
+            PdfTab._load(SimpleNamespace(pdf_path=path))
+        except RuntimeError as error:
+            assert "passwort" in str(error).lower()
+        else:
+            raise AssertionError("locked PDF was opened")
+    assert len(closed) == 1
+
+
+def test_file_drop_list_move_down_without_current_item_is_a_noop():
+    from tools._base import FileDropList
+
+    widget = FileDropList()
+    try:
+        widget.add_files(["first.pdf", "second.pdf"])
+        widget.setCurrentRow(-1)
+        widget.move_down()
+        assert widget.get_paths() == ["first.pdf", "second.pdf"]
+    finally:
+        widget.deleteLater()
+
+
+def test_tool_outputs_use_private_temporary_directory():
+    import tempfile
+    from unittest.mock import patch
+    from tools._base import BasePanel
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as root:
+        output_dir = os.path.join(root, "private-output")
+        with patch("tools.temp_ownership.private_temp_dir", return_value=output_dir):
+            first = BasePanel.save_pdf(None)
+            second = BasePanel.save_pdf(None)
+            folder = BasePanel.save_dir(None)
+            assert os.path.dirname(first) == output_dir
+            assert first != second
+            assert os.path.dirname(folder) == output_dir
+            if os.name == "posix":
+                assert os.stat(output_dir).st_mode & 0o077 == 0
+                os.chmod(output_dir, 0o755)
+                try:
+                    BasePanel.save_pdf(None)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError("accepted an accessible output directory")
+
+
 def _answer_dialog(word):
     """Answer the copy/move QMessageBox by button text, without showing it."""
     from PyQt6.QtWidgets import QMessageBox
