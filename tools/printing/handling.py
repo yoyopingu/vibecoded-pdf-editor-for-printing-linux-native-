@@ -293,6 +293,23 @@ def nup_order(n, cols, rows, order):
     return [cells.index(i) for i in range(n)]
 
 
+# The three scaling modes, in the order the dialog's radio buttons sit in
+# (tools/printing/dialog.py: An Seite anpassen / Feste Groesse / Auf
+# bedruckbaren Bereich verkleinern).
+FIT, FIXED, SHRINK = 0, 1, 2
+
+
+def size_scale(source, printable, mode, percent, *, units_per_pt=1.0):
+    """Output units per source point. Unknown stock has no fit constraint."""
+    if mode == FIXED:
+        return units_per_pt * percent / 100.0
+    if printable is None:
+        return units_per_pt
+    width, height = source
+    fit = min(printable[0] / max(width, 1.0), printable[1] / max(height, 1.0))
+    return fit if mode == FIT else min(units_per_pt, fit)
+
+
 def size_orientation(paper_pts, orient_idx, page_size, *, physical=False):
     """Return the Size-mode sheet and whether to turn the displayed page.
 

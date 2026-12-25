@@ -26,7 +26,7 @@ from tools.ghostscript import unlink
 from tools.printing.content import DOCUMENT, prepare_print_page
 from tools.render.placeholder import paint_page_number, source_page_index
 from tools.printing.handling import (
-    preview_sheets, size_orientation, cut_mark_geometry, _tile_id, nup_grid)
+    preview_sheets, size_orientation, size_scale, cut_mark_geometry, _tile_id, nup_grid)
 from tools.pagebox import displayed_size, MM_TO_PT
 
 
@@ -205,11 +205,7 @@ class _PrintPreview(QWidget):
             # Comments & Forms changes what is *on* the page, so the bitmap
             # has to be made again. Paper and scale only change how that
             # bitmap is placed on the sheet.
-            self._render_page()
-        elif changed or mode_changed:
-            n = self._nav_count()
-            if self._current >= n:
-                self._current = max(0, n - 1)
+        if content_changed or changed or mode_changed:
             self._render_page()
         self._update_availability()
 
@@ -225,14 +221,14 @@ class _PrintPreview(QWidget):
         """Restrict the preview to a subset of page positions (the print
         selection: all / current page / range). Jumps to the first page of the
         new selection."""
-        positions = list(positions) if positions else list(range(len(self._model.order)))
+        # None resets to all. An invalid range must clear the old job.
+        positions = list(range(len(self._model.order))) if positions is None else list(positions)
         if positions == self._pages:
             return
         self._pages   = positions
         self._layout_cache = None
         self._current = 0
         self._render_page()
-        self._update_availability()
 
     def _prev_page(self):
         if self._current > 0:
@@ -525,7 +521,6 @@ class _PrintPreview(QWidget):
             self._sources.pop(pos, None)
         self._layout_cache = None
         self._render_page()
-        self._update_availability()
 
     def _on_sheet_render_done(self, token, pos, data):
         if token != self._render_token:
@@ -550,8 +545,7 @@ class _PrintPreview(QWidget):
         self._update_availability()
 
     def _size_orientation(self):
-        from tools.printing.spool import paper_size_pt
-        return size_orientation(paper_size_pt(self._paper_key), self._orient_idx,
+        return size_orientation(self._paper_size(), self._orient_idx,
                                 (self._page_w_pt, self._page_h_pt),
                                 physical=self._physical)
 
@@ -590,6 +584,9 @@ class _PrintPreview(QWidget):
         if cw < 20 or ch < 20:
             return
 
+        if not self._pages:
+            self._show_message(tr("Keine Seiten ausgewählt."))
+            return
         if self._handling != "size" and self._paper_size() is None:
             self._show_message(tr(
                 "Für diese Anordnung wird ein bekanntes Papierformat benötigt. "
@@ -619,14 +616,17 @@ class _PrintPreview(QWidget):
             self._redraw_poster(cw, ch)
             return
 
-        page_w_mm = self._page_w_pt * 25.4 / 72.0
-        page_h_mm = self._page_h_pt * 25.4 / 72.0
+        page_w_mm = self._page_w_pt / MM_TO_PT
+        page_h_mm = self._page_h_pt / MM_TO_PT
         pixmap = self._pixmap
-        sheet_pt, turn = self._size_orientation()
-        if self._handling == "size" and turn:
-            page_w_mm, page_h_mm = page_h_mm, page_w_mm
-            if pixmap is not None:
-                pixmap = pixmap.transformed(QTransform().rotate(90))
+        if self._handling == "size":
+            sheet_pt, turn = self._size_orientation()
+            if turn:
+                page_w_mm, page_h_mm = page_h_mm, page_w_mm
+                if pixmap is not None:
+                    pixmap = pixmap.transformed(QTransform().rotate(90))
+        else:
+            sheet_pt = self._sheets()[self._current].size
 
         # No chosen paper means no sheet to draw the page against, and nothing
         # here knows what it will land on. Everything the sheet is used for —
@@ -634,10 +634,7 @@ class _PrintPreview(QWidget):
         # the warning about edges that will be cut — is a statement about a
         # sheet nobody picked, so none of it is drawn. The page is shown at its
         # own size, which is all that is actually known.
-        sheet = tuple(v * 25.4 / 72.0 for v in sheet_pt) if sheet_pt else None
-        if self._handling != "size" and self._pages:
-            layouts = self._sheets()
-            sheet = tuple(v * 25.4 / 72 for v in layouts[self._current].size)
+        sheet = tuple(v / MM_TO_PT for v in sheet_pt) if sheet_pt else None
         on_a_sheet = sheet is not None
         if on_a_sheet:
             paper_w_mm, paper_h_mm = sheet
@@ -649,20 +646,10 @@ class _PrintPreview(QWidget):
         printable_w = paper_w_mm if full_bleed else max(1.0, paper_w_mm - 2*m)
         printable_h = paper_h_mm if full_bleed else max(1.0, paper_h_mm - 2*m)
 
-        # Compute the scale factor that will actually be applied when printing
-        scale_fit  = min(printable_w / max(page_w_mm, 0.001),
-                         printable_h / max(page_h_mm, 0.001))
-        if not on_a_sheet:
-            # Fit and shrink both need a sheet to work against; the percentage
-            # is the operator's own number and still means what it says.
-            content_scale = (self._scale_pct / 100.0
-                             if self._scale_idx == 1 else 1.0)
-        elif self._scale_idx == 0:      # Fit
-            content_scale = scale_fit
-        elif self._scale_idx == 1:      # Originalgrösse, at the chosen %
-            content_scale = self._scale_pct / 100.0
-        else:                           # Shrink only
-            content_scale = min(1.0, scale_fit)
+        printable = (printable_w * MM_TO_PT, printable_h * MM_TO_PT) if on_a_sheet else None
+        content_scale = size_scale(
+            (page_w_mm * MM_TO_PT, page_h_mm * MM_TO_PT), printable,
+            self._scale_idx, self._scale_pct)
 
         content_w_mm = page_w_mm * content_scale
         content_h_mm = page_h_mm * content_scale
@@ -674,7 +661,7 @@ class _PrintPreview(QWidget):
         # preview go red for jobs that print perfectly — and a warning that
         # cries wolf on every file is one nobody reads on the file that
         # deserves it.
-        will_clip = on_a_sheet and overflows and self._ink_outside(
+        will_clip = self._handling == "size" and on_a_sheet and overflows and self._ink_outside(
             content_w_mm, content_h_mm, printable_w, printable_h, pixmap)
 
         # Map the paper rectangle into the canvas
@@ -700,12 +687,10 @@ class _PrintPreview(QWidget):
             p.fillRect(ox, oy, pw, ph, QColor(255, 255, 255))
 
         # Printable-area rect (where content can go)
-        if full_bleed:
-            pr = QRectF(ox, oy, pw, ph)
-        else:
-            mx = m * s
-            my = m * s
-            pr = QRectF(ox + mx, oy + my, pw - 2*mx, ph - 2*my)
+        # Centre the same clamped area used for fitting, even on tiny stock.
+        area_w, area_h = (pw, ph) if full_bleed else (printable_w * s, printable_h * s)
+        pr = QRectF(ox + (pw - area_w) / 2, oy + (ph - area_h) / 2,
+                    area_w, area_h)
 
         # Content rect — centred within the printable area
         cw_px = content_w_mm * s
@@ -717,33 +702,7 @@ class _PrintPreview(QWidget):
         if self._handling != "size":
             self._draw_handling(p, QRectF(ox, oy, pw, ph), pr)
         else:
-            # Draw page image into content_rect (clipped to printable_area if overflows)
-            if pixmap and not pixmap.isNull():
-                p.save()
-                p.setClipRect(pr)           # clip to printable area
-                p.drawPixmap(content_rect, pixmap, QRectF(pixmap.rect()))
-                p.restore()
-                # Mark what will be lost — outside the clip, which is where it is.
-                # The tint used to be drawn inside it, so it landed on the printable
-                # area instead of on the overhang: the whole visible page went red,
-                # saying "this page is a problem" when what is true is "these edges
-                # are".
-                if will_clip:
-                    clip_tint = QColor(220, 60, 60, 70)
-                    left   = QRectF(cx, cy, max(0.0, pr.left() - cx), ch_px)
-                    right  = QRectF(pr.right(), cy,
-                                    max(0.0, cx + cw_px - pr.right()), ch_px)
-                    top    = QRectF(cx, cy, cw_px, max(0.0, pr.top() - cy))
-                    bottom = QRectF(cx, pr.bottom(), cw_px,
-                                    max(0.0, cy + ch_px - pr.bottom()))
-                    for band in (left, right, top, bottom):
-                        if band.width() > 0.5 and band.height() > 0.5:
-                            p.fillRect(band, clip_tint)
-            else:
-                # The sheet geometry is already known; identify its pending
-                # source page without waiting for the raster worker.
-                p.fillRect(content_rect, QColor(243, 245, 248))
-                paint_page_number(p, content_rect, self._placeholder_index)
+            self._draw_size_content(p, content_rect, pr, pixmap, will_clip)
 
         # Margin indicator — dashed line showing the printable-area boundary.
         if on_a_sheet and not full_bleed:
@@ -764,6 +723,35 @@ class _PrintPreview(QWidget):
 
         self._set_caption(on_a_sheet, will_clip, page_w_mm, page_h_mm,
                           paper_w_mm, paper_h_mm)
+
+    def _draw_size_content(self, p, content_rect, pr, pixmap, will_clip):
+        cx, cy, cw_px, ch_px = content_rect.getRect()
+        if pixmap and not pixmap.isNull():
+            p.save()
+            p.setClipRect(pr)           # clip to printable area
+            p.drawPixmap(content_rect, pixmap, QRectF(pixmap.rect()))
+            p.restore()
+            # Mark what will be lost — outside the clip, which is where it is.
+            # The tint used to be drawn inside it, so it landed on the printable
+            # area instead of on the overhang: the whole visible page went red,
+            # saying "this page is a problem" when what is true is "these edges
+            # are".
+            if will_clip:
+                clip_tint = QColor(220, 60, 60, 70)
+                left   = QRectF(cx, cy, max(0.0, pr.left() - cx), ch_px)
+                right  = QRectF(pr.right(), cy,
+                                max(0.0, cx + cw_px - pr.right()), ch_px)
+                top    = QRectF(cx, cy, cw_px, max(0.0, pr.top() - cy))
+                bottom = QRectF(cx, pr.bottom(), cw_px,
+                                max(0.0, cy + ch_px - pr.bottom()))
+                for band in (left, right, top, bottom):
+                    if band.width() > 0.5 and band.height() > 0.5:
+                        p.fillRect(band, clip_tint)
+        else:
+            # The sheet geometry is already known; identify its pending
+            # source page without waiting for the raster worker.
+            p.fillRect(content_rect, QColor(243, 245, 248))
+            paint_page_number(p, content_rect, self._placeholder_index)
 
     def _canvas_pixmap(self, width, height):
         dpr = self._canvas.devicePixelRatioF()

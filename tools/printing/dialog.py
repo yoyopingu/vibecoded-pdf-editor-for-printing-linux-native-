@@ -1242,24 +1242,26 @@ class PrintDialog(QDialog):
 
     def _sync_preview_pages(self):
         pages = self._preview_pages()
-        if pages:   # None/empty → leave the current preview in place
-            # Booklet sheet ranges refer to the selected signature, not to
-            # the source file's page count. Keep an "all sheets" endpoint
-            # following the new selection, and clamp explicit endpoints.
-            total = max(1, (len(pages) + 3) // 4)
-            end = self.booklet_to.value()
-            all_sheets = end == self.booklet_to.maximum()
-            for spin in (self.booklet_from, self.booklet_to):
-                spin.blockSignals(True)
-                spin.setMaximum(total)
-            if all_sheets:
-                self.booklet_to.setValue(total)
-            if self.booklet_from.value() > self.booklet_to.value():
-                self.booklet_to.setValue(self.booklet_from.value())
-            for spin in (self.booklet_from, self.booklet_to):
-                spin.blockSignals(False)
-            self._preview.set_pages(pages)
-            self._sync_preview()
+        if not pages:
+            self._preview.set_pages([])
+            return
+        # Booklet sheet ranges refer to the selected signature, not to
+        # the source file's page count. Keep an "all sheets" endpoint
+        # following the new selection, and clamp explicit endpoints.
+        total = max(1, (len(pages) + 3) // 4)
+        end = self.booklet_to.value()
+        all_sheets = end == self.booklet_to.maximum()
+        for spin in (self.booklet_from, self.booklet_to):
+            spin.blockSignals(True)
+            spin.setMaximum(total)
+        if all_sheets:
+            self.booklet_to.setValue(total)
+        if self.booklet_from.value() > self.booklet_to.value():
+            self.booklet_to.setValue(self.booklet_from.value())
+        for spin in (self.booklet_from, self.booklet_to):
+            spin.blockSignals(False)
+        self._preview.set_pages(pages)
+        self._sync_preview()
 
     def _load_printers(self):
         """Populate the printer combo.

@@ -15,7 +15,7 @@ from tools.i18n import tr
 from tools.render.document_cache import PDFIUM_LOCK as _pdfium_lock
 from tools.render.document_cache import open_document as _open_pdf
 from tools.printing.content import DOCUMENT, prepare_print_pdf
-from tools.printing.handling import size_orientation
+from tools.printing.handling import FIT, FIXED, SHRINK, size_orientation, size_scale
 from tools.printing.progress import page_update
 
 # The printer's own reader, not CUPS, draws the job: these queues pass the PDF
@@ -688,15 +688,9 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
 
                         target_w, target_h = _target_dims(page_is_ls, pdfw, pdfh)
 
-                        scale_fit = min(target_w / max(pdfw, 1),
-                                        target_h / max(pdfh, 1))
-                        scale_100 = qt_dpi / 72.0
-                        if scale_idx == 0:
-                            scale = scale_fit
-                        elif scale_idx == 1:
-                            scale = scale_100 * (scale_pct / 100.0)
-                        else:
-                            scale = min(scale_100, scale_fit)
+                        scale = size_scale(
+                            (pdfw, pdfh), (target_w, target_h) if sheet else None,
+                            scale_idx, scale_pct, units_per_pt=qt_dpi / 72.0)
 
                         bm  = pdfpage.render(scale=scale,
                                             optimize_mode="print")
@@ -743,12 +737,6 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
     if not produced:
         raise RuntimeError(tr("Keine Seiten konnten gerendert werden."))
     return rendered, skipped
-
-
-# The three scaling modes, in the order the dialog's radio buttons sit in
-# (tools/printing/dialog.py: An Seite anpassen / Feste Groesse / Auf
-# bedruckbaren Bereich verkleinern).
-FIT, FIXED, SHRINK = 0, 1, 2
 
 
 def _scaling_options(scale_idx):
@@ -819,14 +807,9 @@ def _place_on_sheet(src_path, dest_path, paper_w_pt, paper_h_pt,
             elif auto_orient:
                 (sheet_w, sheet_h), _ = size_orientation(
                     (paper_w_pt, paper_h_pt), 0, (dw, dh))
-            fit = min(max(1.0, sheet_w - 2*margin_pt) / max(dw, 1.0),
-                      max(1.0, sheet_h - 2*margin_pt) / max(dh, 1.0))
-            if scale_idx == FIXED:
-                factor = scale_pct / 100.0
-            elif scale_idx == FIT:
-                factor = fit
-            else:
-                factor = min(1.0, fit)
+            printable = (max(1.0, sheet_w - 2 * margin_pt),
+                         max(1.0, sheet_h - 2 * margin_pt))
+            factor = size_scale((dw, dh), printable, scale_idx, scale_pct)
             w1, h1 = dw * factor, dh * factor
             tx = (sheet_w - w1) / 2.0
             ty = (sheet_h - h1) / 2.0

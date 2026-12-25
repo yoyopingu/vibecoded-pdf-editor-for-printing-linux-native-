@@ -13,7 +13,11 @@ def test_print_preview_and_job_agree_on_a_bad_range():
         dlg.range_edit.setText("5-99")
         assert dlg._get_pages() is None, "the job accepted an out-of-range request"
         assert not dlg._preview_pages(), "the preview promised pages that will not print"
+        assert dlg._preview._pages == []
+        assert not dlg._preview.ready_for_print()
+        assert not dlg.print_btn.isEnabled()
         dlg.range_edit.setText("4-6")
+        assert dlg._preview._pages == [3, 4, 5]
         assert dlg._get_pages() == [3, 4, 5]
         assert [p + 1 for p in dlg._preview_pages()] == [4, 5, 6]
     finally:
