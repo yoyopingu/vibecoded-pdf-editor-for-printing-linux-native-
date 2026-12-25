@@ -20,6 +20,131 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Layout preview pass — 2026-12-25
+
+Reviewed tools/panels/_shared.py and crop_resize.py completely: preview state,
+zoom, panning, guides, page track, detail renders, paper selection, metadata and
+raster requests, page and N-Up geometry, controls, reset, cancellation and both
+runs. Commit 99ff15d.
+
+- A page that could not be drawn was requested again after every answer: 480
+  requests in 1.5 s in page view, 1463 in N-Up, all on the one render thread.
+  A task now records that it failed and the preview stops asking until the
+  document, the view or the render size changes.
+- The paper selector looked its label up in the sizes currently offered. Hiding
+  or removing the selected size in the settings therefore meant "unchanged",
+  without a word. Entries keep the size they were offered with, and the list
+  follows the settings when the panel is shown. Preflight had the same lookup.
+- A sideways swipe has no vertical part and counted as scrolling up, so it
+  turned the page back. With Ctrl it zoomed out, also in the three card grids.
+- Page and N-Up previews are split into metadata, geometry and drawing.
+  `PressLayout` names what was a four-part tuple. `_nup_sheet_of` keeps the
+  page-to-sheet rule beside `_nup_sheet_pages`, and is tested against it.
+
+Preview and written PDF were compared as rasters in 104 cases: turned, cropped,
+mixed-size and reordered pages, every content scaling, all four N-Up orders.
+None differed, before or after the restructuring. A smaller set is a test.
+
+Limits: guide lines are left out of that comparison, boxes in the file are
+covered by the existing tests, and nonstandard UserUnit remains open.
+
+### Viewer host and single-page pass — 2026-12-25
+
+Reviewed tools/viewer/panel.py and single_page.py completely, with callers in
+tab.py, manage.py, model.py, window.py and the snapshot code: tab switching,
+shortcuts, opening, merging, saving, export, closing, undo, quick crop, text
+editing, rendering, zoom, scrolling and cancellation. Commit 176e43c. Each of
+these was reproduced before it was fixed:
+
+- Status messages had no display at all, so a failed Ctrl+S looked like a saved
+  one. Messages now appear above the page; failed saves open a warning.
+- Saving selected pages over their own document reduced the file to those pages.
+- An existing file was replaced without asking when Folio added the suffix.
+- Closing a tab or the window asked only about text edits. Reordered, deleted,
+  turned, inserted or cropped pages were dropped silently. It now asks about any
+  page change. **This is a visible behaviour change.**
+- Saving over a file changed the pages other tabs, their undo histories and the
+  page clipboard had taken from it. They now read a private copy of the old
+  version (`PageModel.keep_source`), made only when something refers to it.
+- Ctrl+S on a converted, unlocked or merged document, or on a tool's result,
+  wrote to a temporary file. It now asks for a destination.
+- Closed tabs were never deleted; each kept its widgets and page bitmaps until
+  exit. Deletion waits while a drag from that tab is still running.
+- A render that finished during a zoom gesture was placed at its old size and
+  moved the point under the pointer.
+- An all-pages crop ran on the GUI thread: 6.6 s for 300 pages. Crops and merge
+  assembly are jobs now. Crops for pages changed meanwhile are discarded.
+- A failed merge could leave its tab busy or lose it; it can be tried again.
+
+The key filter is split into claiming, acting and zooming. Page turning, tab
+insertion, toolbar state, overwrite confirmation and model rebasing each have
+one implementation. Tests are in test_viewer_saving.py.
+
+Limits: with one file open in two tabs, saving the second replaces what the
+first saved. Tools writing directly over an open file do not go through this
+protection. Drags were simulated, not made with a real pointer. Inserting large
+files and extracting selections still run on the GUI thread.
+
+### Worker signal ownership — 2026-12-25
+
+The intermittent native crash became reproducible: test_manage failed 24 of 24
+runs with signal 11 after an unrelated change in timing, while the previous
+commit passed. A finished job is pruned by the next submit(), which can leave
+the worker with the last reference. Its signal object then died on the pool
+thread while the GUI thread delivered `finished`. The render thread did the same
+with tasks of closed views. Finalizer tracing confirmed the thread.
+
+In afe0740 workers hand these objects back through tools/gui_release.py. With
+the two callers reverted the crash returned in 4 of 4 runs; with the fix 12 of
+12 passed, and later 48 of 48 runs of eight affected modules. This matches the
+earlier traces (posted-event dispatch, idle render queue), but those cannot be
+re-examined, so an additional cause is not excluded.
+
+### Print dialog and spooler pass — 2026-12-25
+
+Reviewed tools/printing/dialog.py and spool.py completely, from settings through
+preview, vector, bitmap and Qt handoff. Commit 88bbffe.
+
+- Bitmap pages over Qt's 256 MB reader limit (A3 at 600 dpi, A4 at 1200) became
+  empty pixmaps: blank sheets, reported as sent.
+- Saved and printed PDFs kept the 0600 mode of their staging file.
+  `publish_staged` keeps an existing file's mode, or applies the umask.
+- With the paper left to the printer, bitmap output ignored Fit and Shrink, and
+  a fixed percentage scaled the picture but not the page.
+- A shop's local paper label was sent to CUPS as media, a range of ready sizes
+  used its lower bound, and more monochrome option names are recognised.
+- An unanswered queue query was cached for the session; Print to PDF could
+  replace the open source; a Qt failure after drawing began now says to check
+  the queue before printing again.
+
+The job itself moved to tools/printing/job.py, without widgets, and takes a
+frozen `PrintRequest`. Setup, printer change and submission are split by task.
+
+Limits: CUPS was unreachable, so **nothing was printed**. With unknown paper the
+vector path relies on CUPS for scaling. Tray media are not matched for driver
+queues that spell tray names differently. The font check compares the first page
+only. Publishing over a symlink replaces the link.
+
+### Test runs for the four passes above
+
+Every module ran in its own runner, up to nine at a time.
+
+| Run | Result |
+|---|---|
+| Print modules, before changes | 151 passed, 1 failed: test_printing_prefs_reopen, a race in its fixed event-loop waits; replaced by `_settle_queries` |
+| Before 88bbffe | 242 passed; test_manage crashed with signal 11. **The commit was made regardless**, because the helper script did not report the failure |
+| Before afe0740 | 779 passed, 2 failed: a tooltip expectation outdated before this work, and a process check that saw another module's `sleep`; both tests corrected |
+| Viewer changes | 3 tests expected the old synchronous crop or patch target; test_export then waited on the new dialogs, twice until its time limit; tests corrected |
+| 176e43c | 73 modules, 793 passed |
+| 99ff15d | 74 modules, 798 passed, including all of test_app |
+
+The full test_app module finished in every one of these runs. Its earlier hang
+was not seen, and its cause was not established.
+
+Inventory reconciled at 97 of 97: the 94 files plus publish.py, gui_release.py
+and printing/job.py. This is file coverage, not a statement that Folio is ready
+for production.
+
 ### Print preview, window and manager pass — 2026-12-25
 
 Reviewed tools/printing/preview.py through selection, layout caching, navigation,
@@ -1294,13 +1419,9 @@ measure of risk coverage.
 
 ## Follow-up findings from the page-manager pass
 
-- The shared page clipboard stores source paths and page indexes, not a stable
-  snapshot. Saving or replacing a source before paste can change which pages
-  are pasted or make those indexes invalid. Design a snapshot with an owned
-  lifetime that also survives pasting into another tab and undo/redo; account
-  for the cost of flattening large selections on the GUI thread. Copied
-  decrypted sources now survive tab close, but they are retained until process
-  exit rather than released when the clipboard and all histories let them go.
+- The shared page clipboard is stable across saves since 176e43c. Copied
+  decrypted sources are still retained until process exit rather than released
+  when the clipboard and all histories let them go.
 - Grayscale, preflight, forms and verification independently disable and enable
   process-wide cyclic GC, including nested and overlapping calls. Some collect
   outside the PDFium lock. Audit coordinated GC ownership and finalizers with
@@ -1323,24 +1444,19 @@ measure of risk coverage.
   of which do not yet lease their inputs. Audit those readers before changing
   the lifetime; do not trade a retained file for missing pages in a live job.
 
-## Suggested next sections
+## Outstanding work
 
-1. **Viewer and page manager:** `tools/viewer/`, especially model mutations,
-   undo/redo, save/rebase, cross-tab moves, text editing and widget lifetimes.
-2. **Crop/scale and prepress:** `tools/panels/crop_resize.py`, `_press_boxes.py`,
-   `_cropmarks.py`, `_prepress.py` and their preview/export geometry.
-3. **Printing:** systematically trace `dialog.py`, `prefs.py`, `preview.py`,
-   `handling.py`, `content.py` and `spool.py` from operator settings through
-   handoff. Parts of imposition and printing have been tested and examined;
-   do not assume the whole subsystem was reviewed.
-4. **Remaining sidebar tools:** grayscale, OCR, preflight, colour and forms,
-   including cancellation, page-manager snapshots, output safety and external
-   program errors.
-5. **Remaining infrastructure:** render raster/region/image paths, shell
-   settings and shutdown, input-format edge cases, and top-level services.
+Every application file has had one systematic pass. What remains is outside
+that list, or needs equipment or a decision:
 
-At the last inventory, `tools/` contained roughly 34,770 lines in 90 Python
-files. More than half likely still needs systematic review, but this is a
-rough planning estimate, not measured coverage. Update this ledger with the
-specific behavior examined, relevant commits, tests and unresolved findings;
-avoid marking a whole subsystem complete based on a narrow fix.
+1. **Physical printing:** both delivery paths, trays, duplex, margins, scaling
+   and marks on each press. Nothing in this review was printed.
+2. **Packaging and installation:** install.sh, uninstall.sh, pyproject.toml and
+   requirements.txt, on a clean machine, including upgrades and missing
+   external programs.
+3. **UserUnit:** an end-to-end audit through viewer, printing and export.
+4. **Shutdown and GC ownership:** the two follow-up findings above.
+5. **Desktop checks:** real drags between tabs, activation under the compositor
+   in use, touchpad scrolling, and memory over a long day.
+6. **Operator decision:** whether closing a tab with changed pages should ask,
+   as it does now, for temporary documents that were only turned and printed.

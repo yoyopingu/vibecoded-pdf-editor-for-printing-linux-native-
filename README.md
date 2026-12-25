@@ -464,7 +464,9 @@ line, drag and drop, the multi-file merge preview, and the image-to-PDF tool:
 Each converted input gets its own output directory and LibreOffice profile,
 so same-name inputs cannot overwrite one another or reuse a stale conversion.
 
-**Ctrl+S** saves the current PDF. **File → Save As (Ctrl+Shift+S)** and the
+**Ctrl+S** saves the current PDF. For a converted, unlocked or merged document,
+or the result of a tool, it asks where to. Closing a document with changed pages
+offers to save them. **File → Save As (Ctrl+Shift+S)** and the
 **Export File** sidebar tool offer the same formats. The sidebar writes a
 copy and shows image resolution, quality, and compression controls where
 the selected format supports them. It also offers **PDF/X**, converted against

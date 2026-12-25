@@ -165,6 +165,10 @@ Imports only point downwards.
   exporter cannot handle PDF-imported drawing objects. Never infer PDF export
   support from the list of Office files the app can open. Missing binaries get
   a named error.
+- Resolve a page through `PageModel.page_source()`, never `foreign_src` or `src`
+  alone: a file another tab has saved over is read from a private copy.
+- Register a document made for a tab with `temp_ownership.delete_at_exit()`.
+  Ctrl+S then asks for a destination instead of saving into it.
 - A file staged with `mkstemp` is published with `tools.publish.publish_staged`,
   never a bare `os.replace`: the staging mode is 0600, and a document saved
   that way locks colleagues out of the shared folder.
