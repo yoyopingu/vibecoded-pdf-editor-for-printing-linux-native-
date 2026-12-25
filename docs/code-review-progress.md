@@ -20,6 +20,19 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Crash-report dialog pass — 2026-12-25
+
+Read `tools/shell/crash_report.py` through exception classification, GUI-thread
+dispatch, duplicate suppression, dialog actions and previous-session reporting,
+and traced its logging hooks. Duplicate suppression used only exception type
+and message, so distinct failures with identical messages could be hidden from
+the operator. It now also includes the innermost traceback location; a child
+process test covers two locations, while the existing repeated-fault test keeps
+the dialog limit in place. Failures remain in the log after dialog suppression.
+`tests/run.py crash_report hygiene` passed 20 tests.
+The shared cross-process native-crash mailbox and log rotation races described
+below remain unresolved; the dialog cap intentionally limits later reports.
+
 ### Render pipeline and colour-tool pass — 2026-12-25
 
 Read `tools/render/raster.py`, `region.py`, `images.py`, `form_appearances.py`

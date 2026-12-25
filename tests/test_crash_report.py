@@ -132,6 +132,20 @@ def test_the_same_fault_repeating_shows_one_dialog():
         "suppressing the dialog also suppressed the log entries"
 
 
+def test_same_error_message_from_different_locations_is_not_suppressed():
+    d = tempfile.mkdtemp(dir=_TMP)
+    shown = _dialogs(
+        "def first():\n"
+        "    try: raise ValueError('same message')\n"
+        "    except ValueError: sys.excepthook(*sys.exc_info())\n"
+        "def second():\n"
+        "    try: raise ValueError('same message')\n"
+        "    except ValueError: sys.excepthook(*sys.exc_info())\n"
+        "first(); app.processEvents()\n"
+        "second(); app.processEvents()\n", d)
+    assert len(shown) == 2, f"only {len(shown)} distinct faults were reported"
+
+
 def test_a_worker_thread_failure_is_shown_from_the_gui_thread():
     """threading.excepthook runs on the thread that died, and widgets may only
     be touched from the thread that owns them — so the report has to cross

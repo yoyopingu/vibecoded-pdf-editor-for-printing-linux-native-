@@ -115,7 +115,7 @@ No past work has been promoted to a complete review without evidence.
 ### tools/shell
 
 - [ ] `tools/shell/__init__.py`
-- [ ] `tools/shell/crash_report.py`
+- [x] `tools/shell/crash_report.py` — 2026-12-25; see crash-report dialog pass in progress record.
 - [x] `tools/shell/inputs.py` — 2026-12-25; see launch and input pass in progress record.
 - [x] `tools/shell/instance.py` — 2026-12-25; see launch and input pass in progress record.
 - [x] `tools/shell/settings.py` — 2026-12-25; see prepress settings pass in progress record.

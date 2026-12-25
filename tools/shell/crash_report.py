@@ -253,7 +253,9 @@ def _on_report(kind, exc_type, exc_value, text, parent=None):
         return          # already said so; the log still has every one of them
     # One dialog per distinct fault. The signature is the exception and where
     # it was raised, so the same fault repeating on every repaint is one box.
-    sig = (getattr(exc_type, "__name__", "?"), text.strip().rsplit("\n", 1)[-1])
+    lines = text.strip().splitlines()
+    location = next((line for line in reversed(lines) if line.lstrip().startswith("File ")), "")
+    sig = (getattr(exc_type, "__name__", "?"), location, lines[-1] if lines else "")
     if sig in _seen:
         return
     _seen.add(sig)
