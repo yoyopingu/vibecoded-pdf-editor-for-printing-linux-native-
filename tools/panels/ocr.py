@@ -123,6 +123,26 @@ def _page_has_text(pdf_path, index):
                            .format(p0=index + 1, p1=exc)) from exc
 
 
+def _has_annotations(page, index):
+    """Detect interactive content before the fallback replaces a page with pixels."""
+    from pypdf.generic import ArrayObject, DictionaryObject
+    try:
+        annots = page.get('/Annots')
+        if annots is None:
+            return False
+        annots = annots.get_object()
+        if not isinstance(annots, ArrayObject):
+            raise ValueError('invalid /Annots')
+        for ref in annots:
+            annot = ref.get_object()
+            if not isinstance(annot, DictionaryObject):
+                raise ValueError('invalid annotation')
+        return bool(annots)
+    except Exception as exc:
+        raise RuntimeError(tr('Anmerkungen auf Seite {p0} konnten nicht geprüft werden.')
+                           .format(p0=index + 1)) from exc
+
+
 def _ocr_with_tesseract(src, out, lang, deskew, skip, report):
     """OCR without ocrmypdf, using tesseract's own PDF renderer.
 
@@ -161,6 +181,14 @@ def _ocr_with_tesseract(src, out, lang, deskew, skip, report):
                 writer.append(reader, pages=[i], import_outline=False)
                 skipped += 1
                 continue
+            # A text-page probe does not necessarily see widget values or
+            # other interactive content. Rasterizing would discard them.
+            if _has_annotations(reader.pages[i], i):
+                raise RuntimeError(tr(
+                    'Seite {p0} enthält Anmerkungen oder Formularfelder. Die '
+                    'Tesseract-Ersatzmethode würde diese entfernen; bitte '
+                    'ocrmypdf verwenden oder sie vorher reduzieren oder entfernen.'
+                ).format(p0=i + 1))
             png  = os.path.join(tmp, f"p{i:04d}.png")
             prefix = os.path.splitext(png)[0]
             base = os.path.join(tmp, f"o{i:04d}")

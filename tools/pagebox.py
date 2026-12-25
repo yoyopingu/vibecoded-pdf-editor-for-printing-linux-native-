@@ -493,6 +493,15 @@ def materialize_visible(src, dest) -> bool:
         for page in pdf.pages:
             if not _crop_hides_content(page):
                 continue
+            annots = page.obj.get("/Annots")
+            if annots is not None and (not isinstance(annots, pikepdf.Array) or len(annots)):
+                # The transform below moves the content stream but does not
+                # transform widget, link or annotation geometry. Refuse rather
+                # than pass a visibly misaligned page to OCR.
+                from tools.i18n import tr
+                raise ValueError(tr(
+                    "Eine zugeschnittene Seite enthält Anmerkungen oder "
+                    "Formularfelder. Bitte diese vor der OCR reduzieren oder entfernen."))
             changed = True
             box = _visible_box(page)
             apply_visible_transform(

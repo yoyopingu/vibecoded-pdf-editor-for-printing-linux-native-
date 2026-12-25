@@ -231,6 +231,87 @@ def test_ocr_fallback_preserves_skipped_page_form_without_rendering():
         assert fields['customer'].get('/V') == 'Alice'
 
 
+def test_ocr_fallback_refuses_to_rasterize_unskipped_form_fields():
+    from unittest.mock import patch
+    from tools.panels.ocr import _run_ocr
+
+    class Report:
+        def __call__(self, _message): pass
+        def check(self): pass
+        def run(self, *args, **kwargs):
+            raise AssertionError('OCR started before checking for form fields')
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        source = os.path.join(folder, 'form.pdf')
+        out = os.path.join(folder, 'output.pdf')
+        doc = canvas.Canvas(source, pagesize=A4)
+        doc.acroForm.textfield(name='customer', value='Alice', x=40, y=680,
+                               width=120, height=20)
+        doc.showPage()
+        doc.save()
+        with open(out, 'wb') as stream:
+            stream.write(b'old output')
+        def which(name):
+            return None if name == 'ocrmypdf' else '/usr/bin/' + name
+        with patch('tools.panels.ocr.tesseract_langs', return_value=['eng']), \
+             patch('tools.panels.ocr.shutil.which', side_effect=which), \
+             patch('tools.panels.ocr._page_has_text', return_value=False):
+            try:
+                _run_ocr(source, out, 'eng', False, True, Report())
+            except RuntimeError as exc:
+                assert 'Formularfelder' in str(exc) and 'Seite 1' in str(exc)
+            else:
+                raise AssertionError('editable form fields were silently removed')
+        with open(out, 'rb') as stream:
+            assert stream.read() == b'old output'
+
+
+def test_ocr_rejects_cropped_page_with_annotations_before_coordinate_change():
+    import pikepdf
+    from unittest.mock import patch
+    from tools.panels.ocr import _run_ocr
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        original = os.path.join(folder, 'original.pdf')
+        src = os.path.join(folder, 'cropped.pdf')
+        out = os.path.join(folder, 'output.pdf')
+        doc = canvas.Canvas(original, pagesize=A4)
+        doc.acroForm.textfield(name='customer', value='Alice', x=40, y=680,
+                               width=120, height=20)
+        doc.showPage()
+        doc.save()
+        with pikepdf.open(original) as pdf:
+            pdf.pages[0].obj['/CropBox'] = pikepdf.Array([20, 20, 500, 800])
+            pdf.save(src)
+        with open(out, 'wb') as stream:
+            stream.write(b'old output')
+        with patch('tools.panels.ocr._run_ocr_on') as run:
+            try:
+                _run_ocr(src, out, 'eng', False, True, null_progress())
+            except ValueError as exc:
+                assert 'zugeschnittene Seite' in str(exc)
+            else:
+                raise AssertionError('cropped form coordinates were silently changed')
+            run.assert_not_called()
+        with open(out, 'rb') as stream:
+            assert stream.read() == b'old output'
+
+
+def test_ocr_fallback_refuses_to_discard_link_annotations():
+    import pikepdf
+    from tools.panels.ocr import _has_annotations
+
+    path = os.path.join(_TMP, 'ocr_link.pdf')
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page()
+        page.obj['/Annots'] = pikepdf.Array([pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link,
+            Rect=pikepdf.Array([10, 10, 40, 40])))])
+        pdf.save(path)
+    with open(path, 'rb') as stream:
+        assert _has_annotations(PdfReader(stream).pages[0], 0)
+
+
 def test_ocr_cancel_during_page_render_preserves_destination():
     from unittest.mock import patch
     from tools.jobs import Cancelled
