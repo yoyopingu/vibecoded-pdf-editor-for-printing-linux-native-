@@ -1015,6 +1015,39 @@ page-manager and hygiene modules passed 99 tests before the additional `/TM`
 check; targeted tests for that check passed afterwards. These are isolated
 module checks, not physical-printer verification.
 
+## Forms, booklet and window controls pass — 2026-12-25
+
+Systematically read `tools/panels/forms.py`, `tools/panels/impose.py`,
+`tools/shell/titlebar.py` and `tools/viewer/document_tabs.py`, including form
+field loading and staged publication, booklet preview and export ownership,
+menu actions, tab ordering, close and drop-preview behavior. Traced their
+shared writer, print-content, view-snapshot and lifetime interactions where
+needed; those surrounding modules were not re-reviewed in full.
+
+QPDF can leave a widget with no usable appearance after flattening. Forms now
+rejects remaining widgets before publication, rather than relying solely on a
+whole-page ink count that could be satisfied by another field. The booklet
+tool captures UI settings on the GUI thread but performs its page-tree
+geometry read, sheet validation and imposition setup in the owned job. The
+title bar now anchors a maximized-window drag to the window's monitor position
+and accepts an origin at (0, 0). Preflight was revisited to stop calling a
+file print-ready merely because the chosen subset of checks passed; with no
+applicable checks it now says so instead of reporting a pass.
+
+Forms, print-form and hygiene tests passed 55; booklet preview, N-up,
+temporary ownership and hygiene tests passed 62; tab/drop, shell preferences
+and hygiene tests passed 43. The preflight, colour and hygiene run passed 66;
+the final preflight, shell preferences and hygiene run passed 21. Limitations:
+a successful flatten still depends on
+the underlying renderer and coarse ink comparison to detect a widget removed
+without drawing its value. Some non-widget annotations can remain interactive;
+signature validity and uncommon field types need further interoperability
+testing. `require_pdf()` and snapshot construction can still do synchronous
+work before booklet submission, and cancellation cannot interrupt a single
+page-tree parse. Sampled preflight colour detection is not a conformance test.
+The inventory now records 63 reviewed of 94 application files, not risk
+coverage.
+
 ## Text editing, plugins and preflight pass — 2026-12-25
 
 Systematically read `tools/pdf_text.py`, `tools/viewer/text_editor.py`,
@@ -1038,8 +1071,8 @@ refactor (40 PDF/X tests).
 Limits: shaped text, font substitution, transparency and complex PDF graphics
 cannot be exhaustively verified by these tests; mixed-opacity replacements are
 intentionally refused. Preflight's raster colour detection remains a sampled
-heuristic, and its general pass wording can overstate confidence when only a
-subset of checks is enabled. Its process-wide GC coordination remains the
+heuristic; the subsequent pass above corrected its general pass wording. Its
+process-wide GC coordination remains the
 known cross-worker issue below. `/UserUnit` handling elsewhere in the viewer,
 printing and export still needs a separate end-to-end audit. Plugin modules
 execute arbitrary code at startup by design; this pass did not attempt plugin

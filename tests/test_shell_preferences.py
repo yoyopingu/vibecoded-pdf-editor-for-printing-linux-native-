@@ -60,6 +60,36 @@ def test_deferred_numeric_selection_tolerates_destroyed_widget():
     _select_all(spin)
 
 
+def test_dragging_maximized_window_uses_its_monitor_offset():
+    from types import SimpleNamespace
+    from PyQt6.QtCore import QPoint, QPointF, QRect, Qt
+    from tools.shell.titlebar import TitleBar
+
+    for left in (-1920, 1920):
+        win = SimpleNamespace(
+            isMaximized=lambda: True,
+            frameGeometry=lambda: QRect(left, 0, 1920, 1080),
+            showNormal=lambda: None,
+            width=lambda: 800,
+        )
+        moves = []
+        win.move = moves.append
+        bar = SimpleNamespace(_win=win, _drag_pos=QPoint(1, 1), height=lambda: 42)
+        event = SimpleNamespace(buttons=lambda: Qt.MouseButton.LeftButton,
+                                globalPosition=lambda: QPointF(left + 960, 50),
+                                accept=lambda: None)
+        TitleBar.mouseMoveEvent(bar, event)
+        assert moves == [QPoint(left + 560, 29)]
+
+    moves = []
+    win = SimpleNamespace(isMaximized=lambda: False, move=moves.append)
+    bar = SimpleNamespace(_win=win, _drag_pos=QPoint(0, 0))
+    event = SimpleNamespace(buttons=lambda: Qt.MouseButton.LeftButton,
+                            globalPosition=lambda: QPointF(20, 30), accept=lambda: None)
+    TitleBar.mouseMoveEvent(bar, event)
+    assert moves == [QPoint(20, 30)]
+
+
 def test_language_menu_saves_for_next_launch_and_keeps_session_open():
     settings = QSettings(os.path.join(_TMP, 'language-preference.ini'), QSettings.Format.IniFormat)
     window = MainWindow()

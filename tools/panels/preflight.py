@@ -208,6 +208,8 @@ def _preflight(src, checks, target, min_dpi, report):
     it on screen back on the GUI thread.
     """
     from pypdf import PdfReader
+    active_checks = any(enabled for name, enabled in checks.items()
+                        if name != "size" or target is not None)
     try:
         reader = PdfReader(src, strict=False)
     except Exception as e:
@@ -280,7 +282,10 @@ def _preflight(src, checks, target, min_dpi, report):
                      tr('Seiten: {p0}  |  {p1} KB').format(
                          p0=n, p1=os.path.getsize(src) // 1024), ""]
             if issues: lines += [tr('PROBLEME ({p0}):').format(p0=len(issues))] + [f"  x  {x}" for x in issues] + [""]
-            else: lines.append(tr("BESTANDEN -- Datei scheint druckfertig."))
+            elif active_checks:
+                lines.append(tr("Die ausgewählten Prüfungen haben keine Probleme gefunden."))
+            else:
+                lines.append(tr("Keine wirksamen Prüfungen ausgewählt."))
             if oks: lines += [tr("BESTANDEN:")] + [f"  v  {x}" for x in oks]
         finally:
             if doc is not None:
@@ -291,5 +296,7 @@ def _preflight(src, checks, target, min_dpi, report):
             reader.close()
         finally:
             gc.collect(); gc.enable()
-    return lines, (tr("BESTANDEN") if not issues
-                   else tr('FEHLER ({p0} Problem(e))').format(p0=len(issues)))
+    verdict = (tr('FEHLER ({p0} Problem(e))').format(p0=len(issues)) if issues
+               else tr("BESTANDEN") if active_checks
+               else tr("Keine wirksamen Prüfungen ausgewählt."))
+    return lines, verdict

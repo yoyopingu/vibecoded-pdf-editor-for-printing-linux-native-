@@ -12,6 +12,26 @@ from tools.render.document_cache import PDFIUM_LOCK
 from tools.render.images import _render_image
 
 
+def test_booklet_export_reads_geometry_in_owned_job():
+    from tools.jobs import null_progress
+
+    panel = ImposePanel()
+    output = os.path.join(_TMP, 'booklet-background-geometry.pdf')
+    captured = {}
+    try:
+        panel.require_pdf = lambda: FX['normal']
+        panel.save_pdf = lambda *args: output
+        panel.run_async = lambda work, **kwargs: captured.update(work=work, options=kwargs)
+        with patch('tools.panels.impose._largest_page', side_effect=AssertionError('GUI read')):
+            panel._run_action()
+        assert captured['options']['source_paths'] == (FX['normal'],)
+        result = captured['work'](null_progress())
+        assert result[0] == output and os.path.exists(output)
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
 def test_booklet_preview_navigation_and_padding():
     state = _open(FX['normal'])  # Five source pages occupy four sheet faces.
     panel = ImposePanel()

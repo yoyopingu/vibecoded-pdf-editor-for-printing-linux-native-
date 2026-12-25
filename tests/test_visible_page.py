@@ -360,6 +360,22 @@ def test_preflight_size_accounts_for_user_unit():
     assert not any("pt !=" in line for line in lines), (lines, verdict)
 
 
+def test_preflight_does_not_claim_unchecked_file_is_print_ready():
+    checks = {k: False for k in (
+        "size", "orient", "colour", "enc", "bleed", "fonts", "dpi", "trans", "layers")}
+    lines, verdict = _preflight(FX["normal"], checks, None, 300, null_progress())
+    assert "Keine wirksamen Prüfungen ausgewählt." in lines
+    assert verdict == "Keine wirksamen Prüfungen ausgewählt."
+    checks["size"] = True  # "Any size" has no target to compare against.
+    lines, verdict = _preflight(FX["normal"], checks, None, 300, null_progress())
+    assert verdict == "Keine wirksamen Prüfungen ausgewählt."
+    checks["size"] = False
+    checks["enc"] = True
+    lines, verdict = _preflight(FX["normal"], checks, None, 300, null_progress())
+    assert "Die ausgewählten Prüfungen haben keine Probleme gefunden." in lines
+    assert verdict == "BESTANDEN"
+
+
 def test_exporting_pages_as_images_uses_the_crop():
     """Poppler defaults to the MediaBox, so PDF-to-images and the OCR render
     exported the hidden page."""

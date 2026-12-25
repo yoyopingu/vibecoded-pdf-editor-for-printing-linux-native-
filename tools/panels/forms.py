@@ -12,6 +12,7 @@ from tools._base import _model_signature
 from tools.app_state import AppState
 from tools.i18n import tr
 from tools.panels._shared import row
+from tools.printing.content import _iter_annots
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -65,6 +66,15 @@ def _flatten_form(filled, out, has_values):
         if acro is not None and "/NeedAppearances" in acro:
             del acro["/NeedAppearances"]
         pdf.flatten_annotations("all")
+        # QPDF can leave a widget behind when its appearance is missing or
+        # unusable. A global ink increase from another field cannot prove that
+        # every field was baked into the page.
+        if any(str(annot.get("/Subtype", "")) == "/Widget"
+               for page in pdf.pages for annot in _iter_annots(page)):
+            raise RuntimeError(tr(
+                "Reduzieren hat die ausgefuellten Werte nicht ins Seitenbild "
+                "uebernommen — die Datei wurde nicht gespeichert. Bitte ohne "
+                "'Reduzieren' erneut speichern."))
         pdf.save(out)
     after = _plain_ink(out)
     # Refuse to hand over a form that lost what was typed into it.

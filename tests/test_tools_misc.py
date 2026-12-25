@@ -1122,6 +1122,30 @@ def test_form_flatten_refuses_an_incomplete_page_comparison():
         forms._plain_ink = original
 
 
+def test_form_flatten_refuses_widget_left_behind_despite_increased_ink():
+    import pikepdf
+    from unittest.mock import patch
+    from tools.panels import forms
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as directory:
+        source = os.path.join(directory, "missing_appearance.pdf")
+        output = os.path.join(directory, "flattened.pdf")
+        c = canvas.Canvas(source, pagesize=A4)
+        c.acroForm.textfield(name="name", value="Alice", x=50, y=50, width=100, height=20)
+        c.showPage(); c.save()
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            del pdf.pages[0].Annots[0]["/AP"]
+            pdf.save(source)
+        with patch.object(forms, "_plain_ink", side_effect=([10], [20])):
+            try:
+                forms._flatten_form(source, output, True)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("a widget without an appearance was accepted")
+        assert not os.path.exists(output)
+
+
 def test_form_flatten_failure_preserves_existing_destination():
     from tools.panels import forms
 

@@ -281,42 +281,15 @@ class ImposePanel(BasePanel):
         layout.addWidget(nb)
 
     def _run_action(self):
-        import pikepdf
         src = self.require_pdf()
         out = self.save_pdf(tr("Ausgeschossene PDF speichern als"))
         if not out: raise ValueError(tr("Kein Ausgabepfad."))
-
-        with pikepdf.open(src) as doc:
-            n = len(doc.pages)
-            if not n: raise ValueError(tr("Die PDF hat keine Seiten."))
-            page_w, page_h = _largest_page(doc)
-
-        sheet = self.out_fmt.target_size_pt()      # None = "Wie Quellseite × 2"
-        if sheet is None:
-            sheet_w, sheet_h = page_w * 2, page_h
-        else:
-            sheet_w, sheet_h = sheet               # Querformat already applied
-        half_w = sheet_w / 2.0
-        halves = [(0.0, 0.0, half_w, sheet_h), (half_w, 0.0, sheet_w, sheet_h)]
-
+        # Capture widgets here; page-tree parsing and layout can take a long
+        # time for large documents and belong to the owned worker job.
+        sheet = self.out_fmt.target_size_pt()
         fit = self.norm_check.isChecked()
-        if not fit:
-            # Without normalising, each page goes on at its own size. Before the
-            # sheet could be chosen it was always twice the page, so that always
-            # fitted; now it need not, and clipped content is not something to
-            # discover after printing.
-            problem = full_scale_problem(page_w, page_h, half_w, sheet_h,
-                                         need_w=page_w * 2, need_h=page_h)
-            if problem:
-                raise ValueError(problem)
-
-        sheets = [list(zip(side, halves)) for side in _booklet_sides(n)]
-        summary = lambda placed, nsheets: tr(
-            'Broschüre: {p0} Seiten auf {p1} Blattseiten.').format(p0=placed, p1=nsheets)
-
         self.run_async(
-            lambda report: _build_impose(src, out, sheets, sheet_w, sheet_h,
-                                         fit, report, summary),
+            lambda report: _impose_booklet(src, out, sheet, fit, report),
             on_done=self._impose_done,
             busy_label="Ausschießen …",
             source_paths=(src,),
@@ -327,6 +300,30 @@ class ImposePanel(BasePanel):
         out_path, summary = result
         self.log.log(summary)
         self.open_result(out_path, "Ausgeschossen")
+
+
+def _impose_booklet(src, out, sheet, fit, report):
+    import pikepdf
+    report.check()
+    with pikepdf.open(src) as doc:
+        n = len(doc.pages)
+        if not n:
+            raise ValueError(tr("Die PDF hat keine Seiten."))
+        page_w, page_h = _largest_page(doc)
+    report.check()
+    sheet_w, sheet_h = sheet or (page_w * 2, page_h)
+    half_w = sheet_w / 2.0
+    halves = [(0.0, 0.0, half_w, sheet_h), (half_w, 0.0, sheet_w, sheet_h)]
+    if not fit:
+        # Refuse a sheet that would clip a page at its original size.
+        problem = full_scale_problem(page_w, page_h, half_w, sheet_h,
+                                     need_w=page_w * 2, need_h=page_h)
+        if problem:
+            raise ValueError(problem)
+    sheets = [list(zip(side, halves)) for side in _booklet_sides(n)]
+    summary = lambda placed, nsheets: tr(
+        'Broschüre: {p0} Seiten auf {p1} Blattseiten.').format(p0=placed, p1=nsheets)
+    return _build_impose(src, out, sheets, sheet_w, sheet_h, fit, report, summary)
 
 
 def _booklet_page_sizes(sources):

@@ -139,9 +139,13 @@ class TitleBar(QWidget):
             e.accept()
 
     def mouseMoveEvent(self, e):
-        if self._drag_pos and e.buttons() == Qt.MouseButton.LeftButton:
+        if self._drag_pos is not None and e.buttons() == Qt.MouseButton.LeftButton:
             if self._win.isMaximized():
-                ratio = e.globalPosition().x() / max(1, self._win.width())
+                # Global coordinates include the monitor's offset. Anchor to
+                # this window, including on monitors left of the primary one.
+                frame = self._win.frameGeometry()
+                ratio = max(0., min(1., (e.globalPosition().x() - frame.left())
+                                    / max(1, frame.width())))
                 self._win.showNormal()
                 self._drag_pos = QPoint(int(self._win.width() * ratio), self.height() // 2)
             self._win.move(e.globalPosition().toPoint() - self._drag_pos)
