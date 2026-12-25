@@ -97,6 +97,32 @@ def test_dropped_render_cleanup_does_not_hold_the_queue_lock():
         queue.shutdown()
 
 
+def test_failed_render_task_is_cancelled_and_queue_continues():
+    import threading
+    from tools.render.queue import _RenderQueue
+
+    finished = threading.Event()
+    class Task:
+        def __init__(self, fail):
+            self.fail, self.active = fail, True
+        def cancel(self):
+            self.active = False
+        def run(self):
+            if self.fail:
+                raise RuntimeError("render failed")
+            finished.set()
+
+    queue = _RenderQueue()
+    failed = Task(True)
+    try:
+        queue.submit(failed, 0)
+        queue.submit(Task(False), 1)
+        assert finished.wait(2)
+        assert not failed.active
+    finally:
+        queue.shutdown()
+
+
 def test_grayscale_thumbnail_snapshot_leases_follow_queue_lifetime():
     import threading
     from unittest.mock import patch
@@ -368,6 +394,30 @@ def test_replaced_source_during_render_does_not_cache_old_pixels():
             caches._ThumbnailCache.invalidate(path)
             caches._FullPageCache.invalidate(path)
             caches.invalidate_revision(path)
+
+
+def test_failed_thumbnail_is_shown_but_not_cached_and_can_be_retried():
+    from unittest.mock import patch
+    from types import SimpleNamespace
+    from tools.render import images, queue
+
+    path = FX["normal"]
+    key = (path, 0, 0, 128)
+    rendered = []
+    signals = SimpleNamespace(ready=SimpleNamespace(
+        emit=lambda *args: rendered.append(args[-1])))
+    original = images.render_window
+    _ThumbnailCache.invalidate(path)
+    try:
+        with patch.object(images, "render_window", side_effect=[None, original(path, 0, 128, 180)]):
+            queue._ThumbTask(0, 0, path, 0, 0, 128, signals).run()
+            assert len(rendered) == 1 and not rendered[0].isNull()
+            assert _ThumbnailCache.get(key) is None
+            queue._ThumbTask(0, 0, path, 0, 0, 128, signals).run()
+            assert len(rendered) == 2
+            assert _ThumbnailCache.get(key) is not None
+    finally:
+        _ThumbnailCache.invalidate(path)
 
 
 def test_stale_render_cannot_replace_a_newer_cached_image():

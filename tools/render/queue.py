@@ -24,7 +24,8 @@ from PyQt6.QtGui import QImage
 from tools.pagebox import is_quarter_turned
 from tools.render.caches import _FullPageCache, _ThumbnailCache
 from tools.render.document_cache import _stat_key, close_all
-from tools.render.images import MAX_RENDER_PX, _SCALE_EPS, _good_enough, _render_image
+from tools.render.images import (MAX_RENDER_PX, _SCALE_EPS, _error_placeholder,
+                                 _good_enough, _render_image)
 from tools.render.raster import render_window
 from tools.render.region import (page_chars, page_px_size, page_size_pt,
                                  render_region, target_scale)
@@ -110,9 +111,16 @@ class _ThumbTask:
                     width, Qt.TransformationMode.SmoothTransformation)
             else:
                 img = _render_image(self._path, self._pidx, self._w, self._rot,
-                                    should_cancel=lambda: not self._active)
+                                    should_cancel=lambda: not self._active,
+                                    placeholder=False)
             if img is None:
-                return                    # cancelled mid-render
+                if self._active and self._signals is not None:
+                    # A failed render needs a visible stand-in, but caching it
+                    # would prevent a later request from retrying the page.
+                    self._signals.ready.emit(
+                        self._gen, self._cidx, _error_placeholder(self._pidx, self._w))
+                self._active = False
+                return
             if self._active:
                 _ThumbnailCache.put(key, img, revision=revision)
         if self._active and self._signals is not None:
@@ -212,6 +220,13 @@ class _RenderQueue:
                 task.run()
             except Exception:
                 logging.exception("RenderQueue task error")
+                # Views retain task objects to suppress duplicate requests. A
+                # task that raised must no longer look active, or it can block
+                # every later attempt to render that page.
+                try:
+                    task.cancel()
+                except Exception:
+                    logging.exception("RenderQueue task cancellation failed")
             finally:
                 with self._cond:
                     self._running = None      # clear while lock is held

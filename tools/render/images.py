@@ -66,13 +66,27 @@ def pil_to_qpixmap(pil) -> QPixmap:
     return QPixmap.fromImage(QImage.fromData(buf.read()))
 
 
-def _render_image(pdf_path, page_index, width, rotation=0, should_cancel=None):
+def _error_placeholder(page_index, width):
+    """Make a numbered stand-in without treating it as rendered page content."""
+    img = QImage(max(1, int(width)), max(1, int(width * 1.414)),
+                 QImage.Format.Format_RGB32)
+    img.fill(QColor(_TV['placeholder']))
+    painter = QPainter(img)
+    paint_page_number(painter, img.rect(), page_index)
+    painter.end()
+    return img
+
+
+def _render_image(pdf_path, page_index, width, rotation=0, should_cancel=None,
+                  *, placeholder=True):
     """Render a whole PDF page to a QImage `width` pixels across (before
     rotation). Safe to call from background threads.
 
     Returns a placeholder rather than None when the page cannot be rendered:
     callers put the result straight into a label. A cancelled render is the one
-    case that comes back None, because nobody is waiting for it.
+    case that comes back None, because nobody is waiting for it. Callers that
+    cache successful renders can disable the placeholder and handle failure
+    separately, so a transient failure does not become a permanent cache hit.
     """
     try:
         w_pt, h_pt = page_size_pt(pdf_path, page_index)
@@ -86,11 +100,5 @@ def _render_image(pdf_path, page_index, width, rotation=0, should_cancel=None):
             return None
         raise RuntimeError("render failed")
     except Exception:
-        img = QImage(max(1, int(width)), max(1, int(width * 1.414)),
-                     QImage.Format.Format_RGB32)
-        img.fill(QColor(_TV['placeholder']))
-        painter = QPainter(img)
-        paint_page_number(painter, img.rect(), page_index)
-        painter.end()
-        return img
+        return _error_placeholder(page_index, width) if placeholder else None
 
