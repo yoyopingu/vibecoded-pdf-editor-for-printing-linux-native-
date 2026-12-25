@@ -316,7 +316,7 @@ class PageGrid(QWidget):
         if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             if e.angleDelta().y() > 0:
                 self.zoom_in()
-            else:
+            elif e.angleDelta().y() < 0:
                 self.zoom_out()
             e.accept()
         else:

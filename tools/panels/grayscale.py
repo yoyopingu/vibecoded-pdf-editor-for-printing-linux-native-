@@ -621,7 +621,7 @@ class GrayscalePanel(BasePanel):
     def _preview_wheel(self, e):
         if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             if e.angleDelta().y() > 0: self._zoom_in()
-            else: self._zoom_out()
+            elif e.angleDelta().y() < 0: self._zoom_out()
             e.accept()
         else:
             QScrollArea.wheelEvent(self._preview_scroll, e)

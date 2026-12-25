@@ -492,8 +492,12 @@ class SinglePageView(GuideHost, QWidget):
         ctrl  = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         dy    = e.angleDelta().y()
+        dx    = e.angleDelta().x()
 
         if ctrl:
+            if not dy:
+                e.accept()      # sideways only, or the end of a gesture
+                return
             factor = 1.15 if dy > 0 else 1.0 / 1.15
             mp = self._view.mapFrom(self, e.position().toPoint())
             self._apply_zoom(self._zoom * factor, float(mp.x()), float(mp.y()))
@@ -502,16 +506,17 @@ class SinglePageView(GuideHost, QWidget):
             e.accept()
             return
 
-        # Shift + wheel → horizontal scroll within page
-        if shift:
-            # Use vertical wheel axis (most mice don't have a horizontal wheel)
-            dx = -dy   # wheel-down → scroll right, wheel-up → scroll left
+        # Shift + wheel, or a sideways swipe → horizontal scroll within page.
+        # The swipe has no vertical part, and used to count as scrolling up.
+        if shift or not dy:
+            # wheel-down → scroll right, wheel-up → scroll left
+            dx = -(dy or dx)
             disp_w, _ = self._capped_display_size(self._zoom)
             if disp_w is None and self._last_pm is not None and self._last_zoom > 0:
                 disp_w = self._last_pm.width() * (self._zoom / self._last_zoom)
             avail_w = float(self._view.width())
             max_sx  = max(0.0, (disp_w or 0.0) - avail_w)
-            if max_sx > 0:
+            if max_sx > 0 and dx:
                 step_x = wheel_step(avail_w)
                 self._scroll_x = max(0.0, min(self._scroll_x + (step_x if dx > 0 else -step_x), max_sx))
                 self._render_preview(); self._schedule_settle()

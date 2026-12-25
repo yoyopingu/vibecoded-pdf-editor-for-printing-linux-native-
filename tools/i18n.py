@@ -1444,6 +1444,7 @@ _EN: dict[str, str] = {
     "Gespeichert: {p0}": "Saved: {p0}",
     "Gespeichert als: {p0}": "Saved as: {p0}",
     "Speicherfehler: {p0}": "Could not save: {p0}",
+    "Diese Seite kann nicht dargestellt werden.": "This page cannot be displayed.",
     "Seiten werden zugeschnitten …": "Cropping pages …",
     "Die Seiten wurden inzwischen geändert. Bitte erneut zuschneiden.":
         "The pages have changed in the meantime. Please crop again.",

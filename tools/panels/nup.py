@@ -59,6 +59,18 @@ def _nup_sheet_pages(n_pages, n_slot, mode, sheet, cols=None):
     return [page if page < n_pages else None for page in pages]
 
 
+def _nup_sheet_of(position, n_pages, n_slot, mode):
+    """The first sheet side _nup_sheet_pages() puts this page on."""
+    if mode == 0:
+        return position // n_slot
+    if mode == 1:
+        return position
+    sheets = _nup_sheet_count(n_pages, n_slot, mode)
+    if mode == 3:
+        return 2 * (position // 2 % (sheets // 2)) + position % 2
+    return position % sheets
+
+
 def _nup_slot_rects(params, n_slot):
     """The (x0, y0, x1, y1) rectangle (PDF points, origin bottom-left) of every
     slot on a sheet. Pages fit inside these cells; crop marks follow the

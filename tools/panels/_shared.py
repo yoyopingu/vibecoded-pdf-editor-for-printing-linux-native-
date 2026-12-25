@@ -628,16 +628,21 @@ class PreviewPane(GuideHost, QWidget):
         """The viewer's wheel: Ctrl zooms about the pointer, Shift pans across,
         and plain scrolls down the sheet before it turns the page."""
         dy = event.angleDelta().y()
+        dx = event.angleDelta().x()
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            if not dy:
+                return True     # sideways only, or the end of a gesture
             step = 1.15 if dy > 0 else (1 / 1.15)
             self._set_zoom(self.zoom * step, event.position())
             return True
-        if not dy:
+        if not (dy or dx):
             return False
         width, height = self._sheet_px or (0, 0)
         view_w, view_h = self.label.width(), self.label.height()
-        direction = -1 if dy > 0 else 1
-        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and width > view_w:
+        direction = -1 if (dy or dx) > 0 else 1
+        if not dy and width <= view_w:
+            return False
+        if not dy or (event.modifiers() & Qt.KeyboardModifier.ShiftModifier and width > view_w):
             self._set_scroll(self._scroll_x + direction * wheel_step(view_w), self._scroll_y)
             return True
         room = self._scroll_y if direction < 0 else height - view_h - self._scroll_y
@@ -689,7 +694,9 @@ class PaperFormatSelector(QWidget):
 
         self.combo = QComboBox()
         self.combo.addItems(self._before)
-        self.combo.addItems(list(_paper_sizes_pt().keys()))
+        self._offered = _paper_sizes_pt()
+        for name, size in self._offered.items():
+            self.combo.addItem(name, size)
         self.combo.addItem(self._custom)
         self.combo.addItems(self._after)
         self.combo.currentIndexChanged.connect(self._on_combo)
@@ -726,6 +733,31 @@ class PaperFormatSelector(QWidget):
 
         self._sync_custom_row()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._refresh_papers()
+
+    def _refresh_papers(self):
+        """Offer what Einstellungen says now, keeping the selected size."""
+        papers = _paper_sizes_pt()
+        if papers == self._offered:
+            return
+        self._offered = papers
+        selected = self.combo.currentText()
+        with QSignalBlocker(self.combo):
+            for index in reversed(range(len(self._before), self.combo.findText(self._custom))):
+                if self.combo.itemText(index) != selected:
+                    self.combo.removeItem(index)
+            # Only the selected paper can be left. Put the others around it,
+            # and it stays offered while in use even when it is on no list.
+            names = list(papers)
+            split = names.index(selected) if selected in papers else 0
+            for offset, name in enumerate(names[:split]):
+                self.combo.insertItem(len(self._before) + offset, name, papers[name])
+            for name in names[split:]:
+                if name != selected:
+                    self.combo.insertItem(self.combo.findText(self._custom), name, papers[name])
+
     # ── what is selected ─────────────────────────────────────────────────────
 
     def current_text(self):
@@ -746,7 +778,10 @@ class PaperFormatSelector(QWidget):
             size = (self.width_mm.value() * MM_TO_PT,
                     self.height_mm.value() * MM_TO_PT)
         else:
-            size = _paper_sizes_pt().get(self.combo.currentText())
+            # The size this entry was offered with. Looking the label up again
+            # found nothing once the paper had been hidden or removed in
+            # Einstellungen, and the job silently kept its old size.
+            size = self.combo.currentData()
         if size is None:
             return None
         w, h = size

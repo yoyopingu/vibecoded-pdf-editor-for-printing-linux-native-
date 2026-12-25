@@ -20,9 +20,10 @@ from tools.panels._shared import MM_TO_PT, PaperFormatSelector, PreviewPane, Pre
 from tools.panels._crop_controls import BoxSection, Insets, field_pair, measurement
 from tools.panels._cropmarks import DEFAULT_TRIM_MARK_PATTERN
 from tools.leased_render import LeasedThumbTask
-from tools.panels._press_boxes import (DEFAULT_TRIM_MM, PagePreparation, PressBoxes, read_piece_boxes,
+from tools.panels._press_boxes import (DEFAULT_TRIM_MM, PagePreparation, PressBoxes, PressLayout, read_piece_boxes,
                                       resolve_sheet, write_press_boxes)
-from tools.panels.nup import NUpSettings, _nup_sheet_count, _nup_sheet_pages, write_nup
+from tools.panels.nup import (NUpSettings, _nup_sheet_count, _nup_sheet_of, _nup_sheet_pages,
+                              write_nup)
 from tools.render.placeholder import paint_page_number
 from tools.render.region import cached_page_size_pt, page_size_pt
 from tools.jobs import Progress, null_progress, submit
@@ -30,6 +31,12 @@ from tools.viewer.box_overlay import paint_boxes
 
 _NUP_EDGE_MM = 3
 _NUP_GAP_MM = 6
+
+
+def _screen_rect(box, height, sx, sy):
+    """A box in points, from the sheet's bottom left, in sheet pixels."""
+    x0, y0, x1, y1 = box
+    return QRectF(x0 * sx, (height - y1) * sy, (x1 - x0) * sx, (y1 - y0) * sy)
 
 
 def _same_box(a, b):
@@ -53,6 +60,7 @@ class CropResizePanel(BasePanel):
         self._preview_gen = 0
         self._preview_task = None
         self._preview_task_key = None
+        self._preview_failed = None     # the last image that could not be drawn
         self._preview_meta_job = None
         self._preview_meta_key = None
         self._preview_meta_error = None
@@ -185,18 +193,8 @@ class CropResizePanel(BasePanel):
             position = positions.index(page)
             self._preview_index = position
             settings = self._nup_settings()
-            if settings.order == 0:
-                self._sheet_index = position // settings.cells
-            elif settings.order == 1:
-                self._sheet_index = position
-            elif settings.order == 3:
-                physical_sheets = _nup_sheet_count(
-                    len(positions), settings.cells, settings.order) // 2
-                pair = position // 2
-                self._sheet_index = 2 * (pair % physical_sheets) + position % 2
-            else:
-                self._sheet_index = position % _nup_sheet_count(
-                    len(positions), settings.cells, settings.order)
+            self._sheet_index = _nup_sheet_of(
+                position, len(positions), settings.cells, settings.order)
             self._update_preview()
 
     def _show_preview_page(self, index):
@@ -692,6 +690,7 @@ class CropResizePanel(BasePanel):
 
     def _cancel_preview_work(self):
         self._cancel_preview_image()
+        self._preview_failed = None
         self._cancel_grid_rasters()
         if self._preview_meta_job is not None:
             self._preview_meta_job.cancel()
@@ -958,6 +957,10 @@ class CropResizePanel(BasePanel):
 
     def _request_preview_image(self, source, render_width):
         key = (*source, render_width)
+        if self._preview_failed == key:
+            # Every answer refreshes the preview, which asks here again. A page
+            # that cannot be drawn kept the render thread busy for good.
+            return
         if (self._preview_task_key == key and self._preview_task is not None
                 and self._preview_task._active):
             return
@@ -975,6 +978,8 @@ class CropResizePanel(BasePanel):
     def _on_preview_image_ready(self, gen, _card, _image):
         if gen != self._preview_gen or sip.isdeleted(self):
             return
+        if self._preview_task is not None and self._preview_task.failed:
+            self._preview_failed = self._preview_task_key
         self._preview_task = None
         self._preview_task_key = None
         self._pane.refresh()
@@ -996,9 +1001,8 @@ class CropResizePanel(BasePanel):
                 task.cancel()
             return image
         task = self._grid_tasks.get(source)
-        if task is not None and not task._active and image is not None:
-            # A failed raster may be cached as a numbered fallback. Keep its
-            # pixels until this sheet changes instead of retrying every paint.
+        if task is not None and task.failed:
+            # Not again on every paint; the next sheet or document retries.
             return image
         if task is None or not task._active:
             width = ph if is_quarter_turned(source[2]) else pw
@@ -1026,6 +1030,62 @@ class CropResizePanel(BasePanel):
             preparation if preparation is not None and preparation.changes_page else None,
             mark_pattern=self._mark_pattern.currentData())
 
+    def _nup_metadata(self, sources, representative, settings, async_load):
+        """Page sizes and declared boxes for one sheet, as far as known.
+
+        Returns (sizes, declared, complete); whatever is missing is on its way.
+        Raises ValueError with the reason once it could not be read.
+        """
+        wanted = sources | {representative}
+        sizes = {source: self._known_preview_size(source) for source in wanted}
+        missing = {source for source, size in sizes.items() if min(size) <= 0}
+        declared = {}
+        piece_keys = {}
+        if settings.needs_declared_boxes:
+            for source in wanted if settings.preparation is not None else sources:
+                revision = _revision(source[0])
+                if (source, revision) in self._piece_boxes:
+                    declared[source] = self._piece_boxes[source, revision]
+                else:
+                    piece_keys[source] = revision
+        if not missing and not piece_keys:
+            return sizes, declared, True
+        if async_load:
+            key = (tuple(sorted({source[:2] for source in missing})), tuple(sorted(piece_keys)))
+            if self._preview_meta_error is not None and self._preview_meta_error[0] == key:
+                raise ValueError(tr("Vorschau: {p0}").format(p0=self._preview_meta_error[1]))
+            self._request_preview_sizes(missing, piece_keys)
+            return sizes, declared, False
+        for source in missing:
+            w, h = page_size_pt(*source[:2])
+            sizes[source] = (h, w) if is_quarter_turned(source[2]) else (w, h)
+        if piece_keys:
+            declared.update(read_piece_boxes(piece_keys, null_progress()))
+        return sizes, declared, True
+
+    def _nup_sheet_size(self, settings, reference_size, declared):
+        """The output sheet in points, or None until the page it follows is
+        measured. Shows the prepared page's boxes beside their settings."""
+        size = reference_size
+        known = min(reference_size) > 0
+        preparation = settings.preparation
+        if known and preparation is not None:
+            width, height, _ = self._sync_media_fields(*reference_size)
+            size = (width, height)
+            if declared is not None or not preparation.needs_declared_boxes:
+                _, _, press = preparation.geometry(*reference_size, declared)
+                self._show_page_box_sizes(size, press.bleed, press.trim)
+        elif preparation is not None and preparation.media_target is not None:
+            kind, value = preparation.media_target
+            if kind == "size":
+                size = value
+        elif known and self.nup_use_preparation.isChecked():
+            visible_page = (0, 0, *reference_size)
+            self._show_page_box_sizes(reference_size, visible_page, visible_page)
+        if settings.stock_size is not None:
+            return settings.stock_size
+        return settings.sheet_size(*size) if min(size) > 0 else None
+
     def _render_nup(self, pdf_path, avail_w, avail_h, zoom, async_load):
         positions = self._preview_positions()
         settings = self._nup_settings()
@@ -1043,56 +1103,16 @@ class CropResizePanel(BasePanel):
         # Drop queued work for cells that have scrolled off the sheet.
         for source in self._grid_tasks.keys() - visible:
             self._grid_tasks.pop(source).cancel()
-        sizes = {source: self._known_preview_size(source) for source in visible | {representative}}
-        missing = {source for source, size in sizes.items() if min(size) <= 0}
-        declared = {}
-        piece_keys = {}
-        preparation = settings.preparation
-        if settings.needs_declared_boxes:
-            for source in visible | ({representative} if preparation is not None else set()):
-                revision = _revision(source[0])
-                if (source, revision) in self._piece_boxes:
-                    declared[source] = self._piece_boxes[source, revision]
-                else:
-                    piece_keys[source] = revision
-        if missing or piece_keys:
-            if async_load:
-                key = (tuple(sorted({source[:2] for source in missing})), tuple(sorted(piece_keys)))
-                if self._preview_meta_error is not None and self._preview_meta_error[0] == key:
-                    return None, tr("Vorschau: {p0}").format(p0=self._preview_meta_error[1])
-                self._request_preview_sizes(missing, piece_keys)
-            else:
-                for source in missing:
-                    w, h = page_size_pt(*source[:2])
-                    sizes[source] = (h, w) if is_quarter_turned(source[2]) else (w, h)
-                if piece_keys:
-                    declared.update(read_piece_boxes(piece_keys, null_progress()))
-
-        reference_size = sizes[representative]
         try:
-            size = reference_size
-            if min(reference_size) > 0 and preparation is not None:
-                width, height, _ = self._sync_media_fields(*reference_size)
-                size = (width, height)
-                if representative in declared or not preparation.needs_declared_boxes:
-                    _, _, press = preparation.geometry(*reference_size, declared.get(representative))
-                    self._show_page_box_sizes(size, *press[:2])
-            elif preparation is not None and preparation.media_target is not None:
-                kind, value = preparation.media_target
-                if kind == "size":
-                    size = value
-            elif min(reference_size) > 0 and self.nup_use_preparation.isChecked():
-                visible_page = (0, 0, *reference_size)
-                self._show_page_box_sizes(reference_size, visible_page, visible_page)
-            if settings.stock_size is not None:
-                width, height = settings.stock_size
-            elif min(size) > 0:
-                width, height = settings.sheet_size(*size)
-            else:
+            sizes, declared, complete = self._nup_metadata(
+                visible, representative, settings, async_load)
+            stock = self._nup_sheet_size(
+                settings, sizes[representative], declared.get(representative))
+            if stock is None:
                 # Keep slots identifiable while the metadata arrives.
                 return self._pending_nup_grid(avail_w, avail_h, settings, sources)
-            self.nup.set_size(width, height)
-            layout = settings.layout(width, height)
+            self.nup.set_size(*stock)
+            layout = settings.layout(*stock)
             pieces = []
             for source, slot in zip(sources, layout.slots):
                 if source is None:
@@ -1103,22 +1123,32 @@ class CropResizePanel(BasePanel):
                 pieces.append((source, slot, layout.place(page, slot) if page else None))
         except ValueError as exc:
             return None, str(exc)
-        self._pane.sheet_size_pt = (width, height)
-        cs = self._pane.page_scale(min(avail_w / width, avail_h / height), zoom)
-        px_w, px_h = max(1, int(width * cs)), max(1, int(height * cs))
+        result, drawn = self._draw_nup_sheet(
+            stock, self._pane.page_scale(min(avail_w / stock[0], avail_h / stock[1]), zoom),
+            settings, layout, pieces, sizes, declared, complete, async_load)
+        info = f"{size_text(*stock)}  ·  "
+        info += tr("{p0}×{p1} = {p2} Plätze").format(
+            p0=settings.cols, p1=settings.rows, p2=settings.cells)
+        return result, info if drawn else f"{info}  ·  {tr('rendert …')}"
+
+    def _draw_nup_sheet(self, stock, scale, settings, layout, pieces, sizes, declared,
+                        complete, async_load):
+        """Returns the sheet, and whether every piece on it has its artwork."""
+        width, height = stock
+        self._pane.sheet_size_pt = stock
+        px_w, px_h = max(1, int(width * scale)), max(1, int(height * scale))
         area = self._pane.begin_sheet(px_w, px_h)
         result = QPixmap(area.size())
         result.fill(QColor(PAPER))
         sheet = QRectF(0, 0, px_w, px_h)
         sx, sy = px_w / width, px_h / height
-        pending = async_load and bool(missing or piece_keys)
+        drawn = complete
         painter = QPainter(result)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.translate(-area.x(), -area.y())
 
         def screen(box):
-            x0, y0, x1, y1 = box
-            return QRectF(x0 * sx, (height - y1) * sy, (x1 - x0) * sx, (y1 - y0) * sy)
+            return _screen_rect(box, height, sx, sy)
 
         for slot in layout.slots:
             painter.setPen(QPen(QColor(_TV["border"]), 1, Qt.PenStyle.DotLine))
@@ -1126,7 +1156,8 @@ class CropResizePanel(BasePanel):
         for source, slot, piece in pieces:
             image = self._grid_image(source, sizes[source], async_load) if piece else None
             if image is None:
-                pending = True
+                task = self._grid_tasks.get(source)
+                drawn = drawn and task is not None and task.failed
                 paint_page_number(painter, screen(piece.page if piece else slot).toRect(), source[1])
             elif piece.clip is not None:
                 pw, ph = sizes[source]
@@ -1145,8 +1176,8 @@ class CropResizePanel(BasePanel):
         # the physical half-point stroke defined by the mark stream.
         painter.setPen(QPen(QColor(INK), max(1, .5 * sx)))
         # A piece can only receive marks once all neighbours have known geometry.
-        marks = (layout.sheet_marks if async_load and (missing or piece_keys)
-                 else layout.marks([piece for _, _, piece in pieces]))
+        marks = (layout.marks([piece for _, _, piece in pieces]) if complete
+                 else layout.sheet_marks)
         for a, b, c, d in marks:
             painter.drawLine(round(a * sx), round((height - b) * sy),
                              round(c * sx), round((height - d) * sy))
@@ -1156,10 +1187,7 @@ class CropResizePanel(BasePanel):
         painter.setPen(QPen(QColor(_TV["border"]), 1))
         painter.drawRect(0, 0, px_w - 1, px_h - 1)
         painter.end()
-        info = f"{size_text(width, height)}  ·  "
-        info += tr("{p0}×{p1} = {p2} Plätze").format(
-            p0=settings.cols, p1=settings.rows, p2=settings.cells)
-        return result, f"{info}  ·  {tr('rendert …')}" if pending else info
+        return result, drawn
 
     def _pending_nup_grid(self, avail_w, avail_h, settings, sources):
         side = max(1, min(avail_w, avail_h))
@@ -1195,11 +1223,10 @@ class CropResizePanel(BasePanel):
         rect = QRect(0, 0, width, height)
         paint_page_number(painter, rect, source_index)
         if press is not None:
-            bleed, trim, _, _ = press
             media_box = (0.0, 0.0, media_w, media_h)
             paint_boxes(painter, QRectF(rect), media_w, media_h, {
                 "MediaBox": media_box, "CropBox": media_box,
-                **self._piece_guides(bleed, trim)})
+                **self._piece_guides(press.bleed, press.trim)})
         painter.end()
         return pm, tr('rendert …')
 
@@ -1221,6 +1248,16 @@ class CropResizePanel(BasePanel):
             return None, tr("Datei nicht mehr auffindbar")
         if self._showing_nup_sheet():
             return self._render_nup(pdf_path, avail_w, avail_h, zoom, async_load)
+        try:
+            return self._render_page(self._show_scope(), pdf_path,
+                                     avail_w, avail_h, zoom, async_load)
+        except ValueError as exc:
+            for section in self.sections:
+                section.size_label.setText("—")
+            return None, str(exc)
+
+    def _show_scope(self):
+        """Say which pages a run would change; returns the position on show."""
         positions = self._preview_positions()
         model = AppState.get().page_model
         page_idx = self._preview_position(positions)
@@ -1234,7 +1271,25 @@ class CropResizePanel(BasePanel):
             self._sel_info.setText(f"{n_pages} {tr('Seiten')}")
         else:
             self._sel_info.setText(f"{tr('Seite')} {page_idx + 1}")
+        return page_idx
 
+    def _declared_boxes(self, source, async_load):
+        """The page's own piece boxes, or None while they are being read."""
+        revision = _revision(source[0])
+        declared = self._piece_boxes.get((source, revision))
+        if declared is not None:
+            return declared
+        if not async_load:
+            return read_piece_boxes((source,), null_progress())[source]
+        error = self._preview_meta_error
+        if error is not None and error[0] == ((), (source,)):
+            raise ValueError(tr("Vorschau: {p0}").format(p0=error[1]))
+        self._request_preview_sizes((), {source: revision})
+        for section in (self.sheet, self.trim):
+            section.size_label.setText("—")
+        return None
+
+    def _render_page(self, page_idx, pdf_path, avail_w, avail_h, zoom, async_load):
         source = self._preview_source(pdf_path, page_idx)
         if self._preview_task_key is not None and self._preview_task_key[:3] != source:
             # Geometry reads also take the pdfium lock. Cancel the outgoing
@@ -1247,7 +1302,7 @@ class CropResizePanel(BasePanel):
                     section.size_label.setText("—")
                 error = self._preview_meta_error
                 if error is not None and error[0] == ((source[:2],), ()):
-                    return None, tr('Vorschau: {p0}').format(p0=error[1])
+                    raise ValueError(tr('Vorschau: {p0}').format(p0=error[1]))
                 self._request_preview_sizes((source,))
                 target = self._media_target
                 uses_preparation = not self.nup.button.isChecked() or self.nup_use_preparation.isChecked()
@@ -1262,44 +1317,25 @@ class CropResizePanel(BasePanel):
         nup = self.nup.button.isChecked()
         bypass = nup and not self.nup_use_preparation.isChecked()
         settings = self._press_settings(include_marks=not nup)
-        declared = None
-        pending_boxes = False
-        if not bypass and self._crop_target is None:
-            revision = _revision(source[0])
-            declared = self._piece_boxes.get((source, revision))
-            if declared is None:
-                if async_load:
-                    key = ((), (source,))
-                    error = self._preview_meta_error
-                    if error is not None and error[0] == key:
-                        return None, tr("Vorschau: {p0}").format(p0=error[1])
-                    self._request_preview_sizes((), {source: revision})
-                    pending_boxes = True
-                    for section in (self.sheet, self.trim):
-                        section.size_label.setText("—")
-                else:
-                    declared = read_piece_boxes((source,), null_progress())[source]
-        try:
-            if bypass:
-                media_w, media_h = pw, ph
-                visible = (0, 0, pw, ph)
-                press = (visible, visible, (1, 0, 0, 1, 0, 0), ())
+        needs_boxes = not bypass and self._crop_target is None
+        declared = self._declared_boxes(source, async_load) if needs_boxes else None
+        pending_boxes = needs_boxes and declared is None
+        if bypass:
+            media_w, media_h = pw, ph
+            visible = (0, 0, pw, ph)
+            press = PressLayout(visible, visible, (1, 0, 0, 1, 0, 0), ())
+        else:
+            media_w, media_h, edges = self._sync_media_fields(pw, ph)
+            if pending_boxes:
+                # Reuse the raster while metadata is pending, without
+                # advertising provisional box coordinates or marks.
+                media = (0, 0, media_w, media_h)
+                press = PressLayout(media, media, (1, 0, 0, 1, -edges[2], -edges[1]), ())
             else:
-                media_w, media_h, edges = self._sync_media_fields(pw, ph)
-                if pending_boxes:
-                    # Reuse the raster while metadata is pending, without
-                    # advertising provisional box coordinates or marks.
-                    media = (0, 0, media_w, media_h)
-                    press = (media, media, (1, 0, 0, 1, -edges[2], -edges[1]), ())
-                else:
-                    press = settings.on_sheet(
-                        media_w, media_h, pw, ph, edges, self._crop_target, declared)
-        except ValueError as exc:
-            for section in self.sections:
-                section.size_label.setText("—")
-            return None, str(exc)
+                press = settings.on_sheet(
+                    media_w, media_h, pw, ph, edges, self._crop_target, declared)
         if not bypass and not pending_boxes:
-            self._show_page_box_sizes((media_w, media_h), *press[:2])
+            self._show_page_box_sizes((media_w, media_h), press.bleed, press.trim)
         self._pane.sheet_size_pt = (media_w, media_h)
         fit = min(avail_w / media_w, avail_h / media_h)
         cs = self._pane.page_scale(fit, zoom)
@@ -1310,7 +1346,7 @@ class CropResizePanel(BasePanel):
         # source image this tool needs. Use either immediately. Only a display
         # size wider than every cached image calls for a new shared thumbnail.
         source_w = ph if is_quarter_turned(source[2]) else pw
-        artwork_scale = max(press[2][0], press[2][3])
+        artwork_scale = max(press.artwork[0], press.artwork[3])
         render_scale = min(cs * artwork_scale, 1400.0 / max(pw, ph))
         wanted_w = max(1, int(pw * render_scale))
         render_w = _thumb_render_width(max(1, int(source_w * render_scale)),
@@ -1328,10 +1364,15 @@ class CropResizePanel(BasePanel):
         else:
             self._cancel_preview_image()
         if image is None:
-            return self._pending_preview(avail_w, avail_h, zoom, source[1],
-                                         (media_w, media_h), None if pending_boxes else press)
-        return self._render_sheet(image, pw, ph, media_w, media_h, cw_px, ch_px,
-                                  press, sharp, source=source, guides=not pending_boxes)
+            result, info = self._pending_preview(avail_w, avail_h, zoom, source[1],
+                                                 (media_w, media_h), None if pending_boxes else press)
+        else:
+            result, info = self._render_sheet(
+                image, pw, ph, media_w, media_h, cw_px, ch_px,
+                press, sharp, source=source, guides=not pending_boxes)
+        if self._preview_failed == (*source, render_w):
+            info = tr("Diese Seite kann nicht dargestellt werden.")
+        return result, info
 
     def _show_page_box_sizes(self, size, bleed, trim):
         self.media.set_size(*size)
@@ -1356,7 +1397,7 @@ class CropResizePanel(BasePanel):
     def _render_sheet(self, image, pw, ph, width, height, px_w, px_h, press,
                        sharp, *, source, guides=True):
         media = (0.0, 0.0, width, height)
-        bleed, trim, placement, marks = press
+        bleed, trim = press.bleed, press.trim
         area = self._pane.begin_sheet(px_w, px_h)
         result = QPixmap(area.size())
         result.fill(QColor(PAPER))
@@ -1366,18 +1407,17 @@ class CropResizePanel(BasePanel):
         sx, sy = px_w / width, px_h / height
 
         def screen(box):
-            x0, y0, x1, y1 = box
-            return QRectF(x0 * sx, (height - y1) * sy, (x1 - x0) * sx, (y1 - y0) * sy)
+            return _screen_rect(box, height, sx, sy)
 
         painter.setClipRect(screen(bleed))
         self._pane.draw_page(painter, source,
-                             screen(transform_rect((0, 0, pw, ph), placement)), image)
+                             screen(transform_rect((0, 0, pw, ph), press.artwork)), image)
         painter.setClipping(False)
         if not guides:
             painter.end()
             return result, tr('rendert …')
         painter.setPen(QPen(QColor(INK), max(1.0, 0.5 * sx)))
-        for x0, y0, x1, y1 in marks:
+        for x0, y0, x1, y1 in press.marks:
             painter.drawLine(QPointF(x0 * sx, (height - y0) * sy),
                              QPointF(x1 * sx, (height - y1) * sy))
         boxes = {"MediaBox": media, "CropBox": media,

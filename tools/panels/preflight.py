@@ -24,7 +24,8 @@ class PreflightPanel(BasePanel):
     def build_ui(self, layout):
         cb=QGroupBox(tr("PRUEFUNGEN")); cl=QVBoxLayout(cb)
         self.size_combo=QComboBox(); self.size_combo.addItem(tr("Beliebige Groesse"))
-        self.size_combo.addItems(list(_paper_sizes_pt().keys()))
+        for name, size in _paper_sizes_pt().items():
+            self.size_combo.addItem(name, size)
         cl.addLayout(row(tr("Erwartetes Format:"), self.size_combo))
         self.chk_size=QCheckBox(tr("Seitenformat korrekt")); self.chk_size.setChecked(True); cl.addWidget(self.chk_size)
         self.chk_orient=QCheckBox(tr("Einheitliche Ausrichtung")); self.chk_orient.setChecked(True); cl.addWidget(self.chk_orient)
@@ -69,7 +70,7 @@ class PreflightPanel(BasePanel):
             "trans":  self.chk_trans.isChecked(),
             "layers": self.chk_layers.isChecked(),
         }
-        target = _paper_sizes_pt().get(self.size_combo.currentText())
+        target = self.size_combo.currentData()
 
         self.run_async(
             lambda report: _preflight(src, checks, target, MIN_PRESS_DPI, report),

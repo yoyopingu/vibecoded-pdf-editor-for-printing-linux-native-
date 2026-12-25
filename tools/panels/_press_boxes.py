@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 import os
 import shutil
 import tempfile
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import pikepdf
 
@@ -71,6 +71,14 @@ def read_piece_boxes(sources, report):
                 report.check()
                 boxes[path, index, rotation] = declared_piece_boxes(pdf.pages[index], rotation)
     return boxes
+
+
+class PressLayout(NamedTuple):
+    """Where one page's boxes, artwork and marks sit on its sheet."""
+    bleed: tuple
+    trim: tuple
+    artwork: tuple          # matrix from the source page to the sheet
+    marks: tuple            # line segments
 
 
 @dataclass(frozen=True)
@@ -230,7 +238,7 @@ class PressBoxes:
                 or dy + sy * source_height <= bleed[1]):
             raise ValueError(tr("Das Motiv liegt außerhalb der BleedBox."))
 
-        return bleed, trim, matrix, segments
+        return PressLayout(bleed, trim, matrix, segments)
 
 
 def _inset(box, edges):

@@ -74,6 +74,7 @@ class _ThumbTask:
         self._rot, self._w      = rot, render_w
         self._signals           = signals
         self._active            = True
+        self.failed             = False    # ran, and the page cannot be drawn
 
     def cancel(self): self._active = False
 
@@ -115,6 +116,7 @@ class _ThumbTask:
                                     should_cancel=lambda: not self._active,
                                     placeholder=False)
             if img is None:
+                self.failed = self._active      # otherwise it was cancelled
                 if self._active and self._signals is not None:
                     # A failed render needs a visible stand-in, but caching it
                     # would prevent a later request from retrying the page.

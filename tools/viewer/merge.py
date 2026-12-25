@@ -234,7 +234,10 @@ class FileGrid(QWidget):
 
     def wheelEvent(self, e):
         if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            self.zoom_in() if e.angleDelta().y() > 0 else self.zoom_out()
+            if e.angleDelta().y() > 0:
+                self.zoom_in()
+            elif e.angleDelta().y() < 0:
+                self.zoom_out()
             e.accept()
         else:
             e.ignore()
