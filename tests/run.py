@@ -30,7 +30,8 @@ next person to look at it has the reproduction to hand.
 import importlib
 import os
 import pathlib
-import shutil
+import subprocess
+import tempfile
 import sys
 import time
 import traceback
@@ -66,16 +67,24 @@ def _selection(patterns):
     return chosen
 
 
+def _run_child(args, **options):
+    # The child exits with live native workers. Only after it has exited can
+    # we safely remove its private fixtures, preview files and settings.
+    with tempfile.TemporaryDirectory(prefix="folio_") as root:
+        return subprocess.run(
+            [sys.executable, "-u", __file__, "--worker", *args],
+            env=dict(os.environ, TMPDIR=root, TEMP=root, TMP=root), **options)
+
+
 def isolated(selection, timings=False):
     """One child process per module. Returns the exit code."""
-    import subprocess
     passed = failed = crashed = 0
     for stem, names in selection.items():
         args = [stem] if names is None else [f"{stem}::{name}" for name in sorted(names)]
         start = time.perf_counter()
-        r = subprocess.run([sys.executable, "-u", __file__, "--one-process",
-                            *(["--timings"] if timings else []), *args],
-                           capture_output=True, text=True)
+        if timings:
+            args.insert(0, "--timings")
+        r = _run_child(args, capture_output=True, text=True)
         elapsed = time.perf_counter() - start
         sys.stdout.write(r.stdout)
         module_failed = 0
@@ -101,7 +110,7 @@ def isolated(selection, timings=False):
 def main(selection, timings=False):
     # Importing support starts QApplication and builds fixtures. A single-test
     # run should only pay that cost in the child that actually runs the test.
-    from tests import support
+    import tests.support  # noqa: initialize Qt before importing test modules
     passed = failed = 0
     for stem, selected_names in selection.items():
         import_start = time.perf_counter()
@@ -133,8 +142,6 @@ def main(selection, timings=False):
         if timings:
             print(f"  TESTS {stem}: {time.perf_counter() - import_start:.3f}s including import")
     print(f"\n{passed} passed, {failed} failed")
-    shutil.rmtree(support._TMP, ignore_errors=True)
-    support._suite_temp.cleanup()
     sys.stdout.flush()
     # Skip Qt / daemon-thread teardown, which segfaults harmlessly on the way
     # out and would turn a green run into a non-zero exit.
@@ -146,12 +153,15 @@ if __name__ == "__main__":
     try:
         selection = _selection([a for a in args if not a.startswith("--")])
         unknown = [a for a in args if a.startswith("--") and a not in
-                   ("--one-process", "--timings")]
+                   ("--one-process", "--timings", "--worker")]
         if unknown:
             raise ValueError(f"unknown option: {', '.join(unknown)}")
     except ValueError as exc:
         print(exc, file=sys.stderr)
         raise SystemExit(2)
-    if "--one-process" not in args:
+    if "--worker" in args:
+        main(selection, "--timings" in args)
+    elif "--one-process" in args:
+        raise SystemExit(_run_child(args).returncode)
+    else:
         raise SystemExit(isolated(selection, "--timings" in args))
-    main(selection, "--timings" in args)
