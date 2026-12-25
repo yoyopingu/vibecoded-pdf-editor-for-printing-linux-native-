@@ -1076,7 +1076,7 @@ def test_existing_status_bar_centers_filename_without_moving_page_details():
         win.viewer._retarget_tab(current, renamed)
         status = current.single._info_bar
         assert status.file_label.text() == os.path.basename(renamed)
-        assert status.file_label.toolTip() == os.path.basename(renamed)
+        assert os.path.basename(renamed) in status.file_label.toolTip()
 
         win.viewer._close_tab(tabs.currentIndex())
         current = tabs.currentWidget()

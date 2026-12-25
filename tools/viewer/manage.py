@@ -20,6 +20,7 @@ from tools.jobs import Cancelled, Progress, submit
 from tools.pagebox import displayed_size, write_view_pages
 from tools.pdf_access import retain_unlocked_copy, submit_with_unlocked_sources
 from tools.scrollbar import use_slim_scrollbars
+from tools.temp_ownership import delete_at_exit, keep_copy
 from tools.theme import _TV, _register_themed
 from tools.viewer.model import _parse_positions, _positions_to_str
 from tools.viewer.shortcuts import ThumbGridShortcutFilter
@@ -435,6 +436,16 @@ class ManagePanel(QWidget):
         self.grid.delete_selected()
         self.status.setText(tr('{p0} Seite(n) geloescht.  Strg+Z = Rueckgaengig.').format(p0=n))
 
+    @classmethod
+    def keep_clipboard_source(cls, path, keep):
+        """`path` is about to be replaced: copied pages mean the old one."""
+        real = os.path.realpath(path)
+        if any(os.path.realpath(source) == real for source, _, _ in cls._shared_clipboard):
+            copy = keep()
+            cls._shared_clipboard = [
+                (copy if os.path.realpath(source) == real else source, page, rotation)
+                for source, page, rotation in cls._shared_clipboard]
+
     def _copy(self):
         if not self.model.selected:
             self.status.setText(tr("Zuerst Seiten auswaehlen.")); return
@@ -539,6 +550,7 @@ class ManagePanel(QWidget):
             count = len(writer.pages)
             tmp = tempfile.NamedTemporaryFile(
                 suffix=".pdf", delete=False, prefix="folio_sel_")
+            delete_at_exit(tmp.name)
             try:
                 with tmp:
                     writer.write(tmp)
@@ -607,6 +619,10 @@ class ManagePanel(QWidget):
     def _insert_pages(self, sources):
         """Apply a batch in one history step and shift the order suffix once."""
         index = self._insertion_index()
+        # This model reads an older version of a file saved over meanwhile;
+        # a page picked from the new version needs a path of its own.
+        sources = [(keep_copy(path) if self.model.is_kept(path) else path, page, rotation)
+                   for path, page, rotation in sources]
         self._save_history()
         self.model.insert_pages(index, sources, self.pdf_path)
         self.grid._rebuild()
@@ -687,14 +703,11 @@ class ManagePanel(QWidget):
             self.status.setText(tr('Fehler: {p0}').format(p0=e))
 
     # ── Trennen ──────────────────────────────────────────────────────────────
-    def _protected_paths(self):
-        # A deleted page may still be restored by Undo, or reinserted by Redo.
-        paths = {self.pdf_path}
-        paths.update(path for path, _ in self.model.foreign_src.values())
+    def history_source_files(self):
+        """What a deleted page may still be restored from by Undo or Redo."""
         for snapshot in (*self._history, *self._redo_stack):
-            paths.add(snapshot.pdf_path)
-            paths.update(path for path, _ in snapshot.foreign_src.values())
-        return {os.path.realpath(path) for path in paths}
+            yield snapshot.pdf_path
+            yield from (path for path, _ in snapshot.foreign_src.values())
 
     def _split_selection(self, title=None):
         """Save the selection without creating a tab; that has its own action."""
@@ -706,7 +719,7 @@ class ManagePanel(QWidget):
         try:
             # Replacing a source with a subset invalidates the indexes held by
             # the rest of the model, including unselected foreign pages.
-            if os.path.realpath(path) in self._protected_paths():
+            if os.path.realpath(path) in self.tab.source_files():
                 raise ValueError(tr("Bitte eine andere Zieldatei als die Quelldatei wählen."))
             self.tab.save_to(path, self.model.selected)
             n = len(self.model.selected)
@@ -745,7 +758,7 @@ class ManagePanel(QWidget):
         stem = os.path.splitext(os.path.basename(self.pdf_path))[0]
         targets = tuple(os.path.join(out_dir, f"{stem}_{suffix}{i + 1:03d}.pdf")
                         for i in range(len(parts)))
-        protected = self._protected_paths()
+        protected = self.tab.source_files()
         if any(os.path.realpath(path) in protected for path in targets):
             self.status.setText(tr('Wählen Sie für den Export einen anderen Dateinamen.'))
             return

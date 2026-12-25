@@ -82,9 +82,8 @@ def sweep_orphan_snapshots():
 
 def _model_signature(model, base_path):
     """Everything about a PageModel that changes the document a tool should see."""
-    paths = {base_path}
-    paths.update(model.foreign_src[uid][0] for uid in model.order
-                 if uid in model.foreign_src)
+    sources = tuple(model.page_source(uid, base_path) for uid in model.order)
+    paths = {base_path, *(path for path, _index in sources)}
     revisions = []
     for path in sorted(paths):
         stat = os.stat(path)
@@ -92,9 +91,9 @@ def _model_signature(model, base_path):
                           stat.st_mtime_ns, stat.st_ctime_ns))
     return (base_path,
             tuple(model.order),
-            tuple(sorted(model.src.items())),
+            sources,
             tuple(sorted((u, r) for u, r in model.rotations.items() if r)),
-            tuple(sorted(model.foreign_src.items())), tuple(revisions))
+            tuple(revisions))
 
 
 def ensure_view_snapshot(base_path: str) -> str:
@@ -143,8 +142,7 @@ def ensure_view_snapshot(base_path: str) -> str:
         with PdfReader(base_path, strict=False) as reader:
             n_file = len(reader.pages)
         # Identity view — the file already *is* what the user sees.
-        if (not any(model.rotations.values()) and not model.foreign_src
-                and [model.src.get(u) for u in model.order] == list(range(n_file))):
+        if model.matches_file() and len(model.order) == n_file:
             return base_path
         writer = PdfWriter()
         sources = []

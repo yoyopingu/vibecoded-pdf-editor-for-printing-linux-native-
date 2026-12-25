@@ -5,6 +5,7 @@ import struct
 import tempfile
 from pathlib import Path
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import Image
@@ -42,7 +43,7 @@ def test_single_image_open_uses_shared_converter_and_cleans_failed_output():
         Image.new('RGB', (10, 10), 'red').save(image)
         viewer = PageViewerPanel()
         seen = []
-        result = object()
+        result = SimpleNamespace()
         def convert(path, work):
             seen.append((path, work))
             output = os.path.join(work, 'image.pdf')
@@ -51,10 +52,11 @@ def test_single_image_open_uses_shared_converter_and_cleans_failed_output():
         viewer._add_pdf_tab = lambda path: result
         try:
             with patch('tools.multi_open.convert_to_pdf', side_effect=convert), \
-                 patch('tools.viewer.panel.atexit.register') as register:
+                 patch('tools.viewer.panel.delete_at_exit') as register:
                 assert viewer._open(image) is result
                 assert seen[0][0] == image and os.path.isdir(seen[0][1])
                 assert register.called
+                assert result.save_suggestion == os.path.join(folder, 'image.pdf')
             import shutil
             shutil.rmtree(seen[0][1])
 

@@ -6,6 +6,8 @@ everything the page manager edits and the viewer, the tools and the print path
 read. It holds no widgets and no pdfium handles: reordering a document is a list
 operation here, and only becomes a file when something asks it to be saved.
 """
+import os
+
 from tools.i18n import tr
 
 
@@ -64,12 +66,51 @@ class PageModel:
         self.selected    = set()  # Menge von UIDs
         # foreign_src: uid → (pdf_path, orig_idx) for pages from other tabs
         self.foreign_src = {}
+        # real path → private copy, for files another tab has saved over
+        self._kept = {}
+        self._saved_pages = n
 
     def page_source(self, uid, default_path):
         """Returns (pdf_path, orig_page_idx) for rendering uid."""
-        if uid in self.foreign_src:
-            return self.foreign_src[uid]
-        return (default_path, self.src[uid])
+        path, index = self.foreign_src.get(uid) or (default_path, self.src[uid])
+        if self._kept:
+            path = self._kept.get(os.path.realpath(path), path)
+        return path, index
+
+    def keep_source(self, path, copy):
+        """Read `copy` wherever this model refers to `path` from now on.
+
+        The page indexes held here, in the undo histories and in commands
+        describe the file as it was. The first copy therefore stays: a later
+        save of the same file is one more version they do not describe.
+        """
+        self._kept.setdefault(os.path.realpath(path), copy)
+
+    def is_kept(self, path):
+        return os.path.realpath(path) in self._kept
+
+    def is_modified(self):
+        """Do the pages differ from the file they were opened or saved as?"""
+        return [(self.foreign_src.get(uid), self.src[uid], self.get_rotation(uid))
+                for uid in self.order] != [(None, i, 0) for i in range(self._saved_pages)]
+
+    def matches_file(self):
+        """Is the file on disk, page for page, what this model shows?"""
+        return not self._kept and not self.is_modified()
+
+    def rebase(self):
+        """The model has just been written out as a file of its own.
+
+        Saving writes the pages in display order with rotations baked in, so in
+        the new file page i *is* order position i, while the sources still held
+        indexes into the old files and the rotations asked for a turn already
+        applied.
+        """
+        self.src = {uid: i for i, uid in enumerate(self.order)}
+        self.foreign_src = {}
+        self.rotations = {}
+        self._kept = {}
+        self._saved_pages = len(self.order)
 
     def _new_uid(self):
         uid = self._next_uid

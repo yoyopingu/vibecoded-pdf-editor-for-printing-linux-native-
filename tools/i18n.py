@@ -1443,6 +1443,10 @@ _EN: dict[str, str] = {
     "Ergebnis geöffnet: {p0}": "Result opened: {p0}",
     "Gespeichert: {p0}": "Saved: {p0}",
     "Gespeichert als: {p0}": "Saved as: {p0}",
+    "Speicherfehler: {p0}": "Could not save: {p0}",
+    "Seiten werden zugeschnitten …": "Cropping pages …",
+    "Die Seiten wurden inzwischen geändert. Bitte erneut zuschneiden.":
+        "The pages have changed in the meantime. Please crop again.",
     "Gespeichert: {p0} Seiten": "Saved: {p0} pages",
     "Gespeichert: {p0} Seiten -> {p1}": "Saved: {p0} pages -> {p1}",
     "Text gespeichert: {p0}": "Text saved: {p0}",

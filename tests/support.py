@@ -190,6 +190,15 @@ def _sync_async(panel):
     panel.run_async = run
 
 
+def _close_unsaved(viewer, index=0):
+    """Close a tab whose pages a test has edited, giving the edits up."""
+    from unittest.mock import patch
+    from PyQt6.QtWidgets import QMessageBox
+    with patch.object(QMessageBox, "question",
+                      return_value=QMessageBox.StandardButton.Discard):
+        viewer._close_tab(index)
+
+
 def _dispose(*widgets):
     """Destroy widgets for real, so nothing of theirs outlives the test.
 

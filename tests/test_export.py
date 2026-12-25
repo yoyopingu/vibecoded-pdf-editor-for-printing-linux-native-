@@ -11,7 +11,7 @@ from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen import canvas
 from PyQt6.QtWidgets import QMessageBox
 
-from tests.support import _TMP, _app, _open_single_view, _wait_for
+from tests.support import _close_unsaved, _TMP, _app, _open_single_view, _wait_for
 from tools.export import export_formats, resolve_export, output_paths, export_document, export_pdf_parts, _snapshot
 from tools.jobs import Cancelled, null_progress
 
@@ -281,7 +281,7 @@ def test_save_as_routes_formats_honours_selection_and_keeps_pdf_tab():
                 viewer._export_current(tab, os.path.join(folder, 'all.png'), fmt)
                 assert tab._export_job is old_job
         finally:
-            viewer._close_tab(0)
+            _close_unsaved(viewer)
             viewer.close()
             viewer.deleteLater()
             _app.processEvents()
@@ -314,7 +314,7 @@ def test_export_confirms_replacement_of_dangling_symlinks():
                 assert tr('Vorhandene Dateien überschreiben?') in question.call_args.args[2]
             assert os.path.islink(target)
         finally:
-            viewer._close_tab(0)
+            _close_unsaved(viewer)
             viewer.close()
             viewer.deleteLater()
             _app.processEvents()
@@ -361,7 +361,7 @@ def test_export_tool_shares_catalog_and_applies_format_settings():
             assert tab.model.rotations[1] == 90
         finally:
             while window.viewer.tabs.count():
-                window.viewer._close_tab(0)
+                _close_unsaved(window.viewer)
             window.deleteLater()
             _app.processEvents()
 
@@ -606,11 +606,13 @@ def test_failed_pdf_save_as_does_not_delete_existing_destination():
         try:
             with patch('tools.viewer.panel.QFileDialog.getSaveFileName', return_value=(destination, '')), \
                  patch.object(tab, 'save_to', side_effect=OSError('disk full')):
-                viewer._save_as_current()
+                with patch.object(QMessageBox, 'warning') as warning:
+                    viewer._save_as_current()
+                warning.assert_called_once()
             assert Path(destination).read_bytes() == b'existing document'
             assert tab.pdf_path == source
         finally:
-            viewer._close_tab(0)
+            _close_unsaved(viewer)
             viewer.close()
             viewer.deleteLater()
             _app.processEvents()

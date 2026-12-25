@@ -6,8 +6,7 @@ the render work it started is cancelled, its thumbnails and page renders are
 dropped, and the parsed document behind them is released. A loaded page of a
 large PDF is hundreds of megabytes, so a tab that is gone must not keep one.
 """
-import os, shutil, atexit, logging
-from contextlib import closing
+import os, shutil, logging
 from PyQt6 import sip
 from PyQt6.QtWidgets import QInputDialog, QProgressDialog, QMessageBox, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFileDialog, QApplication, QLineEdit, QSizePolicy, QAbstractSpinBox
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QEvent, QTimer
@@ -19,7 +18,9 @@ from tools.jobs import Cancelled, Progress, submit
 from tools.pdf_access import lease_unlocked_copies, release_unlocked_copies
 from tools.render.caches import _FullPageCache, _ThumbnailCache, _set_active
 from tools.render.document_cache import release
+from tools.temp_ownership import delete_at_exit, is_temporary_document, keep_copy
 from tools.viewer.document_tabs import DocumentTabs
+from tools.viewer.manage import ManagePanel
 from tools.viewer.merge import FileCard, FileGrid, MergeOrderWidget
 from tools.viewer.navigation import NavigationButton
 from tools.viewer.page_grid import PageCard, PageGrid
@@ -37,160 +38,127 @@ class _ViewerKeyFilter(QObject):
         super().__init__(viewer_panel)
         self._vp = viewer_panel
 
+    _ZOOM_KEYS = {Qt.Key.Key_Plus: "in", Qt.Key.Key_Equal: "in", Qt.Key.Key_Minus: "out",
+                  Qt.Key.Key_0: "fit", Qt.Key.Key_1: "actual"}
+
     def eventFilter(self, obj, event):
         # Stand down entirely while a modal dialog (print dialog, settings, file
         # picker, message box) is open, so its own widgets get Tab/Escape/zoom
         # keys for normal focus traversal instead of us hijacking them for the
         # background viewer.
-        if QApplication.activeModalWidget() is not None:
+        kind = event.type()
+        if (kind not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+                or QApplication.activeModalWidget() is not None):
             return False
-        t = event.type()
-        # ShortcutOverride: Qt fragt Widget ob es die Taste übernehmen will.
-        # event.accept() tells Qt "send this as KeyPress, not as shortcut".
-        # We MUST return False here so Qt still sees the accepted state and
-        # dispatches the subsequent KeyPress — returning True would eat the
-        # ShortcutOverride entirely and no KeyPress would follow.
-        if t == QEvent.Type.ShortcutOverride:
-            k = event.key()
-            mods = event.modifiers()
-            ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
-            # Escape is claimed (exits the manage view). Tab is intentionally
-            # NOT claimed anymore so it performs normal focus traversal between
-            # input fields — the manage view moved to Ctrl+Shift+O.
-            if k == Qt.Key.Key_Escape:
-                focused = QApplication.focusWidget()
-                if not isinstance(focused, QLineEdit):
-                    event.accept()
-                    return False
-            # Qt reports Ctrl+Shift+Tab as Key_Backtab with Ctrl modifier
-            zoom_key = k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal,
-                             Qt.Key.Key_Minus, Qt.Key.Key_0, Qt.Key.Key_1)
-            preview_visible = (self._vp.tabs.pages.isVisible()
-                               or self._vp.active_tool_preview is not None)
-            if ctrl and (k in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab, Qt.Key.Key_W)
-                         or (zoom_key and preview_visible)):
+        ctrl  = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if kind == QEvent.Type.ShortcutOverride:
+            # Qt fragt das Widget, ob es die Taste übernehmen will.
+            # event.accept() tells Qt "send this as KeyPress, not as shortcut".
+            # We MUST return False here so Qt still sees the accepted state and
+            # dispatches the subsequent KeyPress — returning True would eat the
+            # ShortcutOverride entirely and no KeyPress would follow.
+            if self._claims(event.key(), ctrl):
                 event.accept()
-                return False
             return False
+        try:
+            return self._handle(event.key(), ctrl, shift)
+        except Exception:
+            # An exception leaving an event filter aborts the process.
+            logging.exception("viewer shortcut failed")
+            return True
 
-        if t != QEvent.Type.KeyPress:
+    def _claims(self, key, ctrl):
+        # Escape is claimed (exits the manage view). Tab is intentionally
+        # NOT claimed anymore so it performs normal focus traversal between
+        # input fields — the manage view moved to Ctrl+Shift+O.
+        if key == Qt.Key.Key_Escape:
+            return not isinstance(QApplication.focusWidget(), QLineEdit)
+        # Qt reports Ctrl+Shift+Tab as Key_Backtab with Ctrl modifier
+        if not ctrl:
             return False
+        return (key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab, Qt.Key.Key_W)
+                or (key in self._ZOOM_KEYS
+                    and (self._vp.tabs.pages.isVisible()
+                         or self._vp.active_tool_preview is not None)))
 
-        k    = event.key()
-        mods = event.modifiers()
-        ctrl  = bool(mods & Qt.KeyboardModifier.ControlModifier)
-        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
-
+    def _handle(self, k, ctrl, shift):
+        """Act on a key press; True when it is dealt with."""
         # Ctrl+Shift+O → toggle the pages overview (Manage view). Handled BEFORE
         # the text-field guard so it works globally, even while a field is
         # focused. This replaces the old plain-Tab binding, which hijacked Tab
         # everywhere and made normal field-to-field focus traversal impossible.
         if ctrl and shift and k == Qt.Key.Key_O:
-            try:
-                self._vp._toggle_manage()
-            except Exception as exc:
-                logging.error(f"_toggle_manage: {exc}", exc_info=True)
+            self._vp._toggle_manage()
             return True
 
         # Nie abfangen wenn ein Textfeld fokussiert ist
         focused = QApplication.focusWidget()
         if isinstance(focused, QLineEdit):
             return False
+        if k == Qt.Key.Key_Escape:
+            self._escape()
+            return True
+        if not ctrl:
+            return False
 
+        pane = self._vp.active_tool_preview
         # Layout has the guides to undo and no key handler of its own. A number
         # field keeps Ctrl+Z for what is being typed in it.
-        if (ctrl and k in (Qt.Key.Key_Z, Qt.Key.Key_Y)
-                and self._vp.active_tool_preview is not None
+        if (k in (Qt.Key.Key_Z, Qt.Key.Key_Y) and pane is not None
                 and not isinstance(focused, QAbstractSpinBox)):
             self._vp.history(redo=k == Qt.Key.Key_Y or shift)
             return True
-
-        if ctrl and k == Qt.Key.Key_R:
-            pane = self._vp.active_tool_preview
-            if pane is not None and not pane.navigation.rulers.isHidden():
-                pane.navigation.rulers.toggle()
-                return True
-
+        if (k == Qt.Key.Key_R and pane is not None
+                and not pane.navigation.rulers.isHidden()):
+            pane.navigation.rulers.toggle()
+            return True
         # Ctrl+W → close current tab (like browser / Acrobat)
-        if ctrl and k == Qt.Key.Key_W:
-            try:
-                idx = self._vp.tabs.currentIndex()
-                if idx >= 0:
-                    self._vp._close_tab(idx)
-            except Exception as exc:
-                logging.error(f"_close_tab: {exc}", exc_info=True)
+        if k == Qt.Key.Key_W:
+            index = self._vp.tabs.currentIndex()
+            if index >= 0:
+                self._vp._close_tab(index)
             return True
-
         # Ctrl+Tab → forward, Ctrl+Shift+Tab (reported as Ctrl+Backtab) → backward
-        if ctrl and k == Qt.Key.Key_Tab:
-            try:
-                self._vp._cycle_tab(forward=True)
-            except Exception as exc:
-                logging.error(f"_cycle_tab: {exc}", exc_info=True)
+        if k in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+            self._vp._cycle_tab(forward=k == Qt.Key.Key_Tab)
             return True
-        if ctrl and k == Qt.Key.Key_Backtab:
-            try:
-                self._vp._cycle_tab(forward=False)
-            except Exception as exc:
-                logging.error(f"_cycle_tab: {exc}", exc_info=True)
-            return True
-
-        # ── Zoom shortcuts — work regardless of which widget has focus ──────
-        # Ctrl+0=fit/reset, Ctrl+1=actual size, Ctrl++/= zoom in, Ctrl+- zoom out
-        if ctrl and k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal,
-                          Qt.Key.Key_Minus, Qt.Key.Key_0, Qt.Key.Key_1):
-            # The viewer remains alive behind N-Up and Crop/Scale. Sending its
-            # zoom keys there changed an invisible page while the output sheet
-            # stayed still. The stage tells us which preview is actually shown.
-            pane = self._vp.active_tool_preview
-            if pane is not None:
-                if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
-                    pane._set_zoom(pane.zoom * 1.25)
-                elif k == Qt.Key.Key_Minus:
-                    pane._set_zoom(pane.zoom / 1.25)
-                elif k == Qt.Key.Key_0:
-                    pane.zoom_fit()
-                elif k == Qt.Key.Key_1:
-                    pane.zoom_actual_size()
-                return True
-            if not self._vp.tabs.pages.isVisible():
-                return False
-            tab = self._vp._current()
-            if tab:
-                in_manage = (tab._stack.currentWidget() is not tab.single)
-                if in_manage and tab._manage_panel:
-                    # Zoom the thumbnail grid
-                    grid = tab._manage_panel.grid
-                    try:
-                        if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal): grid.zoom_in()
-                        elif k == Qt.Key.Key_Minus:                   grid.zoom_out()
-                        elif k == Qt.Key.Key_0:                       grid.zoom_reset()
-                    except Exception as exc:
-                        logging.error(f"manage zoom shortcut: {exc}", exc_info=True)
-                else:
-                    sv = tab.single
-                    try:
-                        if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal): sv._zoom_in()
-                        elif k == Qt.Key.Key_Minus:                   sv._zoom_out()
-                        elif k == Qt.Key.Key_0:                       sv._zoom_fit()
-                        elif k == Qt.Key.Key_1:                       sv._zoom_actual_size()
-                    except Exception as exc:
-                        logging.error(f"zoom shortcut: {exc}", exc_info=True)
-            return True
-
-        if k == Qt.Key.Key_Escape:
-            tab = self._vp._current()
-            if tab is not None and tab.single.escape_text_edit():
-                return True
-            if tab is not None and tab.single._crop_btn.isChecked():
-                tab.single._cancel_quick_crop()
-                return True
-            try:
-                self._vp._ensure_single_view()
-            except Exception as exc:
-                logging.error(f"_ensure_single_view: {exc}", exc_info=True)
-            return True
+        if k in self._ZOOM_KEYS:
+            return self._zoom(self._ZOOM_KEYS[k])
         return False
+
+    def _zoom(self, step):
+        """Zoom what is on screen, whichever widget has the focus."""
+        # The viewer remains alive behind N-Up and Crop/Scale. Sending its
+        # zoom keys there changed an invisible page while the output sheet
+        # stayed still. The stage tells us which preview is actually shown.
+        pane = self._vp.active_tool_preview
+        if pane is not None:
+            {"in": lambda: pane._set_zoom(pane.zoom * 1.25),
+             "out": lambda: pane._set_zoom(pane.zoom / 1.25),
+             "fit": pane.zoom_fit, "actual": pane.zoom_actual_size}[step]()
+            return True
+        if not self._vp.tabs.pages.isVisible():
+            return False
+        tab = self._vp._current()
+        if tab is not None and tab.in_manage_mode():
+            grid = tab._manage_panel.grid
+            {"in": grid.zoom_in, "out": grid.zoom_out, "fit": grid.zoom_reset,
+             "actual": lambda: None}[step]()      # thumbnails have no true size
+        elif tab is not None:
+            view = tab.single
+            {"in": view._zoom_in, "out": view._zoom_out, "fit": view._zoom_fit,
+             "actual": view._zoom_actual_size}[step]()
+        return True
+
+    def _escape(self):
+        tab = self._vp._current()
+        if tab is not None and tab.single.escape_text_edit():
+            return
+        if tab is not None and tab.single._crop_btn.isChecked():
+            tab.single._cancel_quick_crop()
+            return
+        self._vp._ensure_single_view()
 
 
 class PageViewerPanel(QWidget):
@@ -236,8 +204,7 @@ class PageViewerPanel(QWidget):
             return
         # Wenn wir noch nicht im Viewer sind, müssen wir erst prüfen ob wir
         # gerade schon im Manage-Modus sind (Stack-Index 0 aber Manage aktiv)
-        currently_in_manage = (tab is not None and
-                               tab._stack.currentWidget() is not tab.single)
+        currently_in_manage = tab is not None and tab.in_manage_mode()
 
         if currently_in_manage:
             # → Manage verlassen und zurück zur vorherigen Ansicht
@@ -282,7 +249,7 @@ class PageViewerPanel(QWidget):
 
     def _leave_manage(self):
         tab = self._current()
-        if tab and tab._stack.currentWidget() is not tab.single:
+        if tab and tab.in_manage_mode():
             tab._exit_manage()
             if self.show_sidebar:
                 self.show_sidebar()
@@ -403,7 +370,13 @@ class PageViewerPanel(QWidget):
         layout.addWidget(self.tabs, 1)
 
         self._manage_tab = None
+        self._closed_tabs = []       # removed from the strip, not yet deleted
+        self._dropped_card = None
         self._toggle_in_progress     = False # reentrancy guard for _toggle_manage
+        self._status_timer = QTimer(self)
+        self._status_timer.setSingleShot(True)
+        self._status_timer.timeout.connect(self._clear_status)
+        self._status_shown = ""
 
         AppState.get().status_message.connect(self._on_status)
 
@@ -414,7 +387,7 @@ class PageViewerPanel(QWidget):
             return tab
         if not isinstance(tab, PdfTab):
             return None
-        if tab._stack.currentWidget() is not tab.single:
+        if tab.in_manage_mode():
             return tab._manage_panel
         if self.active_tool_preview is not None:
             return self.active_tool_preview
@@ -434,7 +407,14 @@ class PageViewerPanel(QWidget):
         self._history_box.setVisible(any(state))
 
     def _on_status(self, msg):
-        pass  # Status wird in der Info-Leiste der SinglePageView angezeigt
+        """Show a message in the bar above the page for a while."""
+        self._status_shown = " ".join(msg.split())
+        self._viewer_info.setText(self._status_shown)
+        self._status_timer.start(8000)
+
+    def _clear_status(self):
+        if self._viewer_info.text() == self._status_shown:
+            self._viewer_info.clear()
 
     def _current(self):
         w = self.tabs.currentWidget()
@@ -504,6 +484,7 @@ class PageViewerPanel(QWidget):
         Both grids encode positions as plain text for their own reordering, so
         that text alone cannot tell a page from a file (or identify its tab).
         """
+        self._dropped_card = card
         if isinstance(card, FileCard):
             grid = card.parent()
             while grid is not None and not isinstance(grid, FileGrid):
@@ -545,7 +526,7 @@ class PageViewerPanel(QWidget):
                 tab = self.tabs.widget(i)
                 if (isinstance(tab, PdfTab) and tab._manage_panel is not None
                         and tab._manage_panel.grid is grid
-                        and tab._stack.currentWidget() is not tab.single):
+                        and tab.in_manage_mode()):
                     def open_tab(path, title):
                         return self._open_result_tab(path, title, index=index)
 
@@ -602,6 +583,8 @@ class PageViewerPanel(QWidget):
         tmp_dir = tempfile.mkdtemp(prefix="folio_")
         try:
             converted = convert_to_pdf(path, tmp_dir)
+            # A copied page can outlive its tab, so retain its source until exit.
+            delete_at_exit(tmp_dir)
         except Exception as e:
             shutil.rmtree(tmp_dir, ignore_errors=True)
             QMessageBox.warning(self, tr("Konvertierung fehlgeschlagen"), str(e))
@@ -614,8 +597,7 @@ class PageViewerPanel(QWidget):
         if tab is None or os.path.abspath(converted) == os.path.abspath(path):
             shutil.rmtree(tmp_dir, ignore_errors=True)
         else:
-            # A copied page can outlive its tab, so retain its source until exit.
-            atexit.register(shutil.rmtree, tmp_dir, ignore_errors=True)
+            tab.save_suggestion = os.path.splitext(path)[0] + ".pdf"
         return tab
 
     def _add_pdf_tab(self, path):
@@ -627,8 +609,8 @@ class PageViewerPanel(QWidget):
         opened = ensure_openable(path, self)
         if opened is None:
             return              # cancelled at the password prompt
-        newly_unlocked = opened != path
-        path = opened
+        original, path = path, opened
+        newly_unlocked = path != original
         # A damaged, encrypted or truncated PDF makes this raise. Unhandled in a
         # slot, PyQt takes the whole process down — so a single bad file killed
         # the app instead of reporting one failed open.
@@ -643,16 +625,43 @@ class PageViewerPanel(QWidget):
                 self, tr("Datei konnte nicht geoeffnet werden"),
                 tr('{p0}\n\n{p1}').format(p0=os.path.basename(path), p1=e))
             return
-        tab.open_result_tab = self._open_result_tab
-        name = os.path.basename(path)
-        idx = self.tabs.addTab(tab, name)
-        self.tabs.setTabToolTip(idx, name)
-        self.tabs.setCurrentIndex(idx)
+        if newly_unlocked:
+            tab.save_suggestion = original
+        self._insert_tab(tab, os.path.basename(path))
         AppState.get().open_pdf(path)
         self.focus_page_view()
+        return tab
+
+    def _insert_tab(self, tab, title, index=None):
+        """Put an opened document on the strip and in front."""
+        tab.open_result_tab = self._open_result_tab
+        tab.before_replacing = lambda path: self._keep_sources_for_others(tab, path)
+        index = self.tabs.addTab(tab, title, index=index)
+        self.tabs.setTabToolTip(index, title)
+        self.tabs.setCurrentIndex(index)
         self.tab_opened.emit()
         self.tabs_changed.emit()
-        return tab
+
+    def _keep_sources_for_others(self, saving, path):
+        """`path` is about to be replaced by `saving`: whatever else indexes its
+        pages must go on seeing the pages it was given."""
+        if not os.path.isfile(path):
+            return
+        copies = []
+
+        def keep():
+            if not copies:
+                copies.append(keep_copy(path))
+            return copies[0]
+
+        ManagePanel.keep_clipboard_source(path, keep)
+        for tab in self._pdf_tabs():
+            if tab is not saving and os.path.realpath(path) in tab.source_files():
+                tab.model.keep_source(path, keep())
+
+    def _pdf_tabs(self):
+        return [w for w in map(self.tabs.widget, range(self.tabs.count()))
+                if isinstance(w, PdfTab)]
 
     def focus_page_view(self):
         """Give the page view the keyboard, once it is actually on screen.
@@ -712,20 +721,16 @@ class PageViewerPanel(QWidget):
                 self, tr("Ergebnis konnte nicht geoeffnet werden"),
                 tr('{p0}\n\n{p1}').format(p0=os.path.basename(path), p1=e))
             return
-        tab.open_result_tab = self._open_result_tab
-        idx = self.tabs.addTab(tab, title, index=index)
-        self.tabs.setTabToolTip(idx, title)
-        self.tabs.setCurrentIndex(idx)
-        self.tab_opened.emit()
-        self.tabs_changed.emit()
+        self._insert_tab(tab, title, index)
         return tab
 
-    def can_close_text_edits(self, idx):
+    def can_close(self, idx):
+        """Offer to save what closing this tab would lose; False keeps it open."""
         tab = self.tabs.widget(idx)
         if not isinstance(tab, PdfTab) or not tab.model or not tab.model.order:
             return True
         draft = tab.single.has_unapplied_text()
-        if not draft and not tab.single.has_unsaved_text():
+        if not draft and not tab.model.is_modified():
             return True
         self.tabs.setCurrentIndex(idx)
         if self.switch_to_viewer:
@@ -735,15 +740,15 @@ class PageViewerPanel(QWidget):
         buttons = QMessageBox.StandardButton
         question = tr("Änderungen an „{name}“ vor dem Schließen speichern?").format(
             name=os.path.basename(tab.pdf_path))
-        answer = QMessageBox.question(self, tr("Text bearbeiten"), question,
+        answer = QMessageBox.question(self, tr("Speichern"), question,
                                       buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save)
         if answer == buttons.Save:
             self._save_current()
-            return not tab.single.has_unsaved_text()
+            return not tab.model.is_modified()
         return answer == buttons.Discard
 
     def _close_tab(self, idx):
-        if not self.can_close_text_edits(idx):
+        if not self.can_close(idx):
             return
         w = self.tabs.widget(idx)
         # Whatever this tab (or a dialog it owns) put on the pool stops here.
@@ -756,45 +761,76 @@ class PageViewerPanel(QWidget):
             logging.debug("closing a tab: cancelling its jobs failed", exc_info=True)
         if isinstance(w, PdfTab):
             w.cancel_render_work()
-            _ThumbnailCache.evict_tab(w.pdf_path)
-            _FullPageCache.evict_tab(w.pdf_path)
-            # …and the parsed document behind them. A loaded page of a
-            # large PDF is hundreds of megabytes; holding one for a tab
-            # that is gone is the largest single thing this app can leak.
-            try:
-                if w.pdf_path and os.path.isfile(w.pdf_path):
-                    release(w.pdf_path)
-            except Exception:
-                logging.exception("close: releasing the cached document failed")
-            # And the flattened copy the tools were reading. It is a whole
-            # document in the temp directory; nothing used to remove it, so a
-            # counter that opens a hundred files a day left a hundred copies
-            # of customer work behind it.
-            try:
-                from tools._base import discard_snapshots_for
-                discard_snapshots_for(w.pdf_path)
-            except Exception:
-                logging.debug("close: removing the view snapshot failed",
-                              exc_info=True)
-            # A decrypted copy can be retired here, but a worker or copied
-            # page may still need it after this tab is gone.
-            try:
-                from tools.pdf_access import discard_unlocked_copy
-                if not any(i != idx and isinstance(self.tabs.widget(i), PdfTab)
-                           and self.tabs.widget(i).pdf_path == w.pdf_path
-                           for i in range(self.tabs.count())):
-                    discard_unlocked_copy(w.pdf_path)
-            except Exception:
-                logging.debug("close: removing the decrypted copy failed",
-                              exc_info=True)
+            # Another tab can be showing the same file, and still needs these.
+            if not any(tab is not w and tab.pdf_path == w.pdf_path
+                       for tab in self._pdf_tabs()):
+                self._release_document(w.pdf_path)
         elif isinstance(w, MergeOrderWidget):
             # Closing the preview discards its conversions — unless one is still
-            # running, in which case the worker is still writing in there.
+            # running, in which case the worker is still writing in there and
+            # they go when the application does.
             if w.tmp_dir and not w._busy:
-                try: shutil.rmtree(w.tmp_dir, ignore_errors=True)
-                except Exception: pass   # as above — the directory is temporary either way
-        self.tabs.removeTab(idx)
+                shutil.rmtree(w.tmp_dir, ignore_errors=True)
+        self._remove_tab(w)
         self.tabs_changed.emit()
+
+    def _release_document(self, path):
+        """Drop everything held for a document no tab shows any more."""
+        _ThumbnailCache.evict_tab(path)
+        _FullPageCache.evict_tab(path)
+        # …and the parsed document behind them. A loaded page of a
+        # large PDF is hundreds of megabytes; holding one for a tab
+        # that is gone is the largest single thing this app can leak.
+        try:
+            if path and os.path.isfile(path):
+                release(path)
+        except Exception:
+            logging.exception("close: releasing the cached document failed")
+        # And the flattened copy the tools were reading. It is a whole
+        # document in the temp directory; nothing used to remove it, so a
+        # counter that opens a hundred files a day left a hundred copies
+        # of customer work behind it.
+        try:
+            from tools._base import discard_snapshots_for
+            discard_snapshots_for(path)
+        except Exception:
+            logging.debug("close: removing the view snapshot failed", exc_info=True)
+        # A decrypted copy can be retired here, but a worker or copied
+        # page may still need it after this tab is gone.
+        try:
+            from tools.pdf_access import discard_unlocked_copy
+            discard_unlocked_copy(path)
+        except Exception:
+            logging.debug("close: removing the decrypted copy failed", exc_info=True)
+
+    def _remove_tab(self, widget):
+        """Take a tab off the strip and delete it, with the pages it rendered.
+
+        The strip only lets go of the widget. Left at that, every document
+        opened in a day stayed in memory until the application closed.
+        """
+        index = self.tabs.indexOf(widget)
+        if index < 0:
+            return
+        self.tabs.removeTab(index)
+        widget.hide()
+        self._closed_tabs.append(widget)
+        QTimer.singleShot(0, self._delete_closed_tabs)
+
+    def _delete_closed_tabs(self):
+        if sip.isdeleted(self):
+            return
+        card = self._dropped_card
+        if card is not None and not sip.isdeleted(card) and card.dragging:
+            # QDrag.exec is still running inside that card's mouse handler, and
+            # the card may belong to the tab that its drop just emptied.
+            QTimer.singleShot(50, self._delete_closed_tabs)
+            return
+        self._dropped_card = None
+        closed, self._closed_tabs = self._closed_tabs, []
+        for widget in closed:
+            if not sip.isdeleted(widget):
+                widget.deleteLater()
 
     def get_tab_names(self):
         """Gibt Liste von (idx, name, is_current) für alle PDF-Tabs zurück."""
@@ -848,59 +884,65 @@ class PageViewerPanel(QWidget):
         # One conversion directory per tab. A single panel-wide one was wiped by
         # whichever merge tab was cancelled first, taking the output another tab
         # was still using with it.
-        widget.tmp_dir = tempfile.mkdtemp(prefix="folio_")
+        widget.tmp_dir = delete_at_exit(tempfile.mkdtemp(prefix="folio_"))
         idx = self.tabs.addTab(widget, tr("  📂  Dateien oeffnen  "), index=index)
         self.tabs.setCurrentIndex(idx)
-        self._manage_btn.setEnabled(False)
-        self._print_btn.setEnabled(False)
-        self._viewer_info.setText(tr("Dateien sortieren, zusammenfuehren oder einzeln oeffnen"))
-
-        def _on_confirmed(paths):
-            logging.debug(f"_on_confirmed empfangen: {len(paths)} Dateien")
-            self._do_convert_and_merge(paths, widget)
-
-        def _on_separately(paths):
-            self._do_convert_and_open(paths, widget)
+        self._update_toolbar()
 
         def _on_cancelled():
-            wi = self.tabs.indexOf(widget)
-            if wi >= 0:
-                self.tabs.removeTab(wi)
+            self._remove_tab(widget)
             self._update_toolbar()
-            try: shutil.rmtree(widget.tmp_dir, ignore_errors=True)
-            except Exception: pass   # ignore_errors already handles the file-level failures
+            shutil.rmtree(widget.tmp_dir, ignore_errors=True)
 
-        widget.merge_confirmed.connect(_on_confirmed)
-        widget.open_separately.connect(_on_separately)
+        widget.merge_confirmed.connect(lambda paths: self._do_convert_and_merge(paths, widget))
+        widget.open_separately.connect(lambda paths: self._do_convert_and_open(paths, widget))
         widget.cancelled.connect(_on_cancelled)
         return widget
 
-    def _start_conversion(self, file_paths, merge_widget, on_done):
+    def _start_conversion(self, file_paths, merge_widget, on_done, *, merge_to=None):
         """Convert the picked files to PDF in the merge tab's own temp dir and
         hand the results to `on_done(pdfs, failures)`. Shared by merge and
-        open-separately.
+        open-separately; with `merge_to` the job also joins them, and `pdfs` is
+        that one file.
 
-        The conversion is a plain function on a pool job now. It used to be a
-        QThread whose reference the panel had to keep alive by hand, in a set,
-        until QThread.finished said the thread had really stopped — get that
-        wrong and Qt aborts the process. tools/jobs.py owns the job instead, and
-        it is tied to the merge tab so closing the tab stops it.
+        tools/jobs.py owns the job, and it is tied to the merge tab so closing
+        the tab stops it.
         """
-        from tools.multi_open import convert_files
+        from tools.multi_open import convert_files, merge_documents
         self._viewer_info.setText(tr("Konvertiere Dateien..."))
-        # Tab-Titel via Widget-Referenz setzen (sicher gegen Index-Shifts)
-        wi = self.tabs.indexOf(merge_widget)
-        if wi >= 0:
-            self.tabs.setTabText(wi, tr("  ⏳  Konvertiere...  "))
+        self._set_merge_title(merge_widget, tr("  ⏳  Konvertiere...  "))
 
-        # A file that cannot be converted is dropped from the result, so
-        # convert_files hands back which ones and why — the user is told rather
-        # than left with a document quietly missing pages.
-        return submit(
-            lambda job: convert_files(file_paths, merge_widget.tmp_dir, job),
-            owner=merge_widget, name="convert-files",
-            on_progress=self._viewer_info.setText,
-            on_done=lambda result: on_done(result[0], result[1]))
+        def work(job):
+            # A file that cannot be converted is dropped from the result, so
+            # convert_files hands back which ones and why — the user is told
+            # rather than left with a document quietly missing pages.
+            pdfs, failures = convert_files(file_paths, merge_widget_dir, job)
+            pdfs = [path for path in pdfs if path]
+            if pdfs and merge_to is not None:
+                pdfs = [merge_documents(pdfs, merge_to, job)]
+            return pdfs, failures
+
+        def done(result):
+            pdfs, failures = result
+            if pdfs:
+                on_done(pdfs, failures)
+            else:
+                self._conversion_failed(
+                    merge_widget, tr("Fehler: Keine Dateien konvertiert"), failures)
+
+        def error(exc):
+            logging.error("merge failed", exc_info=exc)
+            self._conversion_failed(merge_widget, tr('Fehler: {p0}').format(p0=exc))
+
+        merge_widget_dir = merge_widget.tmp_dir
+        return submit(work, owner=merge_widget, name="convert-files",
+                      on_progress=self._viewer_info.setText, on_done=done, on_error=error)
+
+    def _set_merge_title(self, merge_widget, title):
+        # Über die Widget-Referenz, sicher gegen Index-Shifts
+        index = self.tabs.indexOf(merge_widget)
+        if index >= 0:
+            self.tabs.setTabText(index, title)
 
     def _report_conversion_failures(self, failures):
         """Never let files vanish from a merge in silence."""
@@ -914,81 +956,39 @@ class PageViewerPanel(QWidget):
             self, tr("Nicht konvertierte Dateien"),
             tr("Diese Dateien fehlen im Ergebnis:\n\n{p0}").format(p0=detail))
 
-    def _conversion_failed(self, merge_widget, failures=()):
-        """No file survived conversion — put the tab back the way it was so the
+    def _conversion_failed(self, merge_widget, message, failures=()):
+        """Nothing came of it — put the tab back the way it was so the
         user can change the list and try again instead of being stuck."""
-        self._viewer_info.setText(tr("Fehler: Keine Dateien konvertiert"))
-        wi = self.tabs.indexOf(merge_widget)
-        if wi >= 0:
-            self.tabs.setTabText(wi, tr("  ✗  Fehler  "))
+        self._viewer_info.setText(message)
+        self._set_merge_title(merge_widget, tr("  ✗  Fehler  "))
         merge_widget.set_busy(False)
         self._report_conversion_failures(failures)
 
     def _do_convert_and_merge(self, file_paths, merge_widget):
         """Konvertiert Dateien und fuegt sie zusammen."""
-        logging.debug(f"_do_convert_and_merge: {len(file_paths)} Dateien")
-
         def _on_done(pdfs, failures):
-            valid = [p for p in pdfs if p]
-            if not valid:
-                self._conversion_failed(merge_widget, failures)
+            tab = self._open_result_tab(pdfs[0], tr("Zusammengefuehrt"))
+            if tab is None:
+                self._conversion_failed(
+                    merge_widget, tr("Ergebnis konnte nicht geoeffnet werden"), failures)
                 return
-            try:
-                from pypdf import PdfReader, PdfWriter
-                from tools.pagebox import check_form_field_collisions
-                with closing(PdfWriter()) as writer:
-                    # Append whole documents, not individual pages: add_page
-                    # drops the catalog's AcroForm and its editable fields.
-                    field_names = set()
-                    field_owners = {}
-                    for path in valid:
-                        with PdfReader(path, strict=False) as reader:
-                            names = set((reader.get_fields() or {}).keys())
-                            duplicates = field_names & names
-                            if duplicates:
-                                # Same-name fields from different documents
-                                # otherwise become ambiguous in the result.
-                                raise ValueError(tr(
-                                    'Formularfeld „{p0}“ kommt in mehreren Dateien vor. '
-                                    'Bitte vor dem Zusammenführen umbenennen oder reduzieren.'
-                                ).format(p0=sorted(duplicates)[0]))
-                            field_names.update(names)
-                            seen_trees = {}
-                            for page in reader.pages:
-                                check_form_field_collisions(page, path, field_owners, seen_trees)
-                            writer.append(reader, import_outline=False)
-                    out = os.path.join(merge_widget.tmp_dir, "zusammengefuehrt.pdf")
-                    with open(out, "wb") as f:
-                        writer.write(f)
-            except Exception as e:
-                logging.exception("merge failed")
-                self._viewer_info.setText(tr('Fehler: {p0}').format(p0=e))
-                merge_widget.set_busy(False)
-                return
-            wi = self.tabs.indexOf(merge_widget)
-            if wi >= 0:
-                self.tabs.removeTab(wi)
-            self._open_result_tab(out, tr("Zusammengefuehrt"))
+            tab.save_suggestion = os.path.join(
+                os.path.dirname(os.path.abspath(file_paths[0])), os.path.basename(pdfs[0]))
+            self._remove_tab(merge_widget)
             self._update_toolbar()
             self._report_conversion_failures(failures)
 
-        self._start_conversion(file_paths, merge_widget, _on_done)
+        self._start_conversion(
+            file_paths, merge_widget, _on_done,
+            merge_to=os.path.join(merge_widget.tmp_dir, "zusammengefuehrt.pdf"))
 
     def _do_convert_and_open(self, file_paths, merge_widget):
         """"Einzeln oeffnen" — same conversion as the merge, but every file
         becomes its own tab instead of one combined document."""
-        logging.debug(f"_do_convert_and_open: {len(file_paths)} Dateien")
-
         def _on_done(pdfs, failures):
-            valid = [p for p in pdfs if p]
-            if not valid:
-                self._conversion_failed(merge_widget, failures)
-                return
-            wi = self.tabs.indexOf(merge_widget)
-            if wi >= 0:
-                self.tabs.removeTab(wi)
+            self._remove_tab(merge_widget)
             failures = list(failures)
-            for path in valid:
+            for path in pdfs:
                 try:
                     self._open(path)
                 except Exception as e:
@@ -1000,15 +1000,13 @@ class PageViewerPanel(QWidget):
         self._start_conversion(file_paths, merge_widget, _on_done)
 
     def _update_toolbar(self):
-        tab = self._current()
-        if tab and isinstance(tab, PdfTab):
-            self._manage_btn.setEnabled(True)
-            self._print_btn.setEnabled(True)
-            self._viewer_info.clear()
-        else:
-            self._manage_btn.setEnabled(False)
-            self._print_btn.setEnabled(False)
-            self._viewer_info.setText("")
+        """What the bar above the page offers for the tab in front."""
+        widget = self.tabs.currentWidget()
+        self._manage_btn.setEnabled(isinstance(widget, PdfTab))
+        self._print_btn.setEnabled(isinstance(widget, PdfTab))
+        self._viewer_info.setText(
+            tr("Dateien sortieren, zusammenfuehren oder einzeln oeffnen")
+            if isinstance(widget, MergeOrderWidget) else "")
 
     def _print_current(self):
         tab = self._current()
@@ -1018,15 +1016,28 @@ class PageViewerPanel(QWidget):
         """Ctrl+S — aktuellen Tab am Originalpfad speichern."""
         tab = self._current()
         if not tab or tab.single.has_unapplied_text(): return
+        if is_temporary_document(tab.pdf_path):
+            # A converted, unlocked or merged document, or a tool's result, is
+            # a file only this application knows, and it is deleted. Saving
+            # there said "saved" and lost the work.
+            self._save_as(tab)
+            return
         try:
             tab.save_to(tab.pdf_path)
-            self._retarget_tab(tab, tab.pdf_path)
-            if not tab.in_manage_mode():
-                tab.single.refresh()
-            AppState.get().status_message.emit(
-                tr('Gespeichert: {p0}').format(p0=os.path.basename(tab.pdf_path)))
         except Exception as e:
-            AppState.get().status_message.emit(f"Speicherfehler: {e}")
+            self._save_failed(e)
+            return
+        self._retarget_tab(tab, tab.pdf_path)
+        if not tab.in_manage_mode():
+            tab.single.refresh()
+        AppState.get().status_message.emit(
+            tr('Gespeichert: {p0}').format(p0=os.path.basename(tab.pdf_path)))
+
+    def _save_failed(self, exc):
+        """The old file is untouched, and the operator has to know the new one
+        does not exist: closing the document now would lose the changes."""
+        logging.error("saving failed", exc_info=exc)
+        QMessageBox.warning(self, tr("Speichern"), tr('Speicherfehler: {p0}').format(p0=exc))
 
     def _save_as_current(self):
         """Ctrl+Shift+S — save under a new name.
@@ -1038,42 +1049,71 @@ class PageViewerPanel(QWidget):
         ordinary Save As."""
         tab = self._current()
         if not tab or tab.single.has_unapplied_text(): return
-        uids     = tab.selected_uids() if tab.in_manage_mode() else []
-        subset   = bool(uids) and len(uids) < len(tab.model.order)
-        stem, ext = os.path.splitext(tab.pdf_path)
-        suggested = f"{stem}_auswahl{ext or '.pdf'}" if subset else tab.pdf_path
+        uids = tab.selected_uids() if tab.in_manage_mode() else []
+        self._save_as(tab, uids if 0 < len(uids) < len(tab.model.order) else None)
+
+    def _save_as(self, tab, uids=None):
+        """Ask where to, then write the document or only the pages `uids`."""
+        original = tab.save_suggestion or tab.pdf_path
+        if tab.save_suggestion is None and is_temporary_document(original):
+            # A tool's result: offer its name, but not the folder it is in.
+            original = os.path.join(os.path.expanduser("~"), os.path.basename(original))
+        stem, ext = os.path.splitext(original)
+        suggested = f"{stem}_auswahl{ext or '.pdf'}" if uids else original
         title = tr('Auswahl speichern als ({p0} Seiten)').format(p0=len(uids)) \
-                if subset else tr("Speichern als")
-        path, selected_filter = QFileDialog.getSaveFileName(
+                if uids else tr("Speichern als")
+        chosen_path, selected_filter = QFileDialog.getSaveFileName(
             self, title, suggested,
             ';;'.join(f.dialog_filter() for f in export_formats()))
-        if not path: return
+        if not chosen_path: return
         try:
-            chosen_path = path
-            path, fmt = resolve_export(path, selected_filter)
+            path, fmt = resolve_export(chosen_path, selected_filter)
         except ValueError as e:
             QMessageBox.warning(self, tr("Speichern als"), str(e))
             return
         if fmt.key != 'pdf':
-            self._export_current(tab, path, fmt, uids if subset else None,
+            self._export_current(tab, path, fmt, uids,
                                  overwrite_confirmed=(path == chosen_path))
             return
+        if uids and os.path.realpath(path) in tab.source_files():
+            # The tab goes on showing the whole document, which would then
+            # consist of these pages only, with no way back to the others.
+            QMessageBox.warning(self, title, tr(
+                "Bitte eine andere Zieldatei als die Quelldatei wählen."))
+            return
+        if not self._may_replace(path, confirmed=(path == chosen_path)):
+            return
         try:
-            tab.save_to(path, uids=uids if subset else None)
-            name = os.path.basename(path)
-            if subset:
-                # An export of part of the document — the tab still shows the
-                # whole thing, so it keeps its own file.
-                AppState.get().status_message.emit(
-                    tr('{p0} Seite(n) gespeichert als: {p1}').format(p0=len(uids), p1=name))
-                return
-            self._retarget_tab(tab, path)
-            AppState.get().open_pdf(path)
-            AppState.get().status_message.emit(tr('Gespeichert als: {p0}').format(p0=name))
+            tab.save_to(path, uids=uids)
         except Exception as e:
             # save_to stages its PDF atomically. Deleting the destination here
             # would delete the user's previous file after a failed save.
-            AppState.get().status_message.emit(f"Speicherfehler: {e}")
+            self._save_failed(e)
+            return
+        name = os.path.basename(path)
+        if uids:
+            # An export of part of the document — the tab still shows the
+            # whole thing, so it keeps its own file.
+            AppState.get().status_message.emit(
+                tr('{p0} Seite(n) gespeichert als: {p1}').format(p0=len(uids), p1=name))
+            return
+        self._retarget_tab(tab, path)
+        AppState.get().status_message.emit(tr('Gespeichert als: {p0}').format(p0=name))
+
+    def _may_replace(self, path, *, confirmed):
+        """Ask before replacing a file the picker has not already asked about.
+
+        The picker may have confirmed a different suffix before we corrected it
+        to the format selected in its dropdown. A dangling symlink can also
+        evade the picker's normal existence check.
+        """
+        if not os.path.lexists(path) or (
+                confirmed and not (os.path.islink(path) and not os.path.exists(path))):
+            return True
+        return QMessageBox.question(
+            self, tr("Speichern als"), tr('Vorhandene Dateien überschreiben?'),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
 
     def export_copy(self, fmt, *, dpi, quality, compression):
         """Pick the destination for the format already chosen in the tool."""
@@ -1119,16 +1159,8 @@ class PageViewerPanel(QWidget):
                                     QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
                                     QMessageBox.StandardButton.Ok) != QMessageBox.StandardButton.Ok:
                 return
-        elif os.path.lexists(path) and (not overwrite_confirmed or
-                                        (os.path.islink(path) and not os.path.exists(path))):
-            # The picker may have confirmed a different suffix before we
-            # corrected it to the format selected in its dropdown. A dangling
-            # symlink can also evade the picker's normal existence check.
-            if QMessageBox.question(self, tr("Speichern als"),
-                                    tr('Vorhandene Dateien überschreiben?'),
-                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
-                return
+        elif not self._may_replace(path, confirmed=overwrite_confirmed):
+            return
         if dpi is None and fmt.backend == 'image':
             dpi, ok = QInputDialog.getInt(self, tr('Bildexport'), tr('Auflösung (DPI):'),
                                          300, 72, 600)
@@ -1179,21 +1211,12 @@ class PageViewerPanel(QWidget):
         progress.canceled.connect(tab._export_job.cancel)
 
     def _retarget_tab(self, tab, path):
-        """Point a tab at the file just written for it.
-
-        The model must be re-based, not just re-pathed. save_to() writes the
-        pages in display order with rotations baked in, so in the new file page
-        i *is* order position i — while src/foreign_src still held indexes into
-        the old sources and rotations still asked for a turn already applied.
-        Re-pathing alone made a reordered or rotated document show the wrong
-        pages after Save As."""
-        model = tab.model
+        """Point a tab at the file just written for it."""
         tab.single.reset_page_edits()
         tab.pdf_path        = path
         tab.single.pdf_path = path
-        model.src         = {uid: i for i, uid in enumerate(model.order)}
-        model.foreign_src = {}
-        model.rotations   = {}
+        tab.save_suggestion = None
+        tab.model.rebase()
         if tab._manage_panel is not None:
             panel = tab._manage_panel
             panel.reset_after_save(path)
@@ -1249,21 +1272,12 @@ class PageViewerPanel(QWidget):
             state.page_model = w.model
             state.open_pdf(w.pdf_path)
             state.current_page = w.single._current
-            self._manage_btn.setEnabled(True)
-            self._print_btn.setEnabled(True)
-            self._viewer_info.clear()
             self.focus_page_view()
         elif isinstance(w, MergeOrderWidget):
             if self.switch_to_viewer:
                 self.switch_to_viewer()
-            self._manage_btn.setEnabled(False)
-            self._print_btn.setEnabled(False)
-            self._viewer_info.setText(tr("Dateien sortieren, zusammenfuehren oder einzeln oeffnen"))
             w.setFocus()
-        else:
-            self._manage_btn.setEnabled(False)
-            self._print_btn.setEnabled(False)
-            self._viewer_info.setText("")
+        self._update_toolbar()
         if not isinstance(w, PdfTab):
             _set_active("", 0)
             state = AppState.get()

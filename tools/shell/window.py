@@ -65,7 +65,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         for index in range(self.viewer.tabs.count()):
-            if not self.viewer.can_close_text_edits(index):
+            if not self.viewer.can_close(index):
                 event.ignore()
                 return
         super().closeEvent(event)

@@ -31,6 +31,8 @@ class PdfTab(PdfTabBase):
         self.pdf_path = pdf_path
         self.model    = None
         self.open_result_tab = lambda path, title: None
+        self.before_replacing = lambda path: None   # the viewer's other tabs
+        self.save_suggestion = None   # where a temporary document came from
         self._setup()
         self._load()
 
@@ -211,6 +213,14 @@ class PdfTab(PdfTabBase):
         if not self.model: return []
         return [uid for uid in self.model.order if uid in self.model.selected]
 
+    def source_files(self):
+        """Real paths of every file this tab's pages, or their history, index."""
+        paths = {self.pdf_path, *self.single.history_source_files()}
+        paths.update(path for path, _ in self.model.foreign_src.values())
+        if self._manage_panel is not None:
+            paths.update(self._manage_panel.history_source_files())
+        return {os.path.realpath(path) for path in paths}
+
     def update_page_history_sources(self, changes):
         if self._manage_panel is not None:
             self._manage_panel.update_page_history_sources(changes)
@@ -243,6 +253,7 @@ class PdfTab(PdfTabBase):
             try:
                 with os.fdopen(tmp_fd, "wb") as f:
                     writer.write(f)
+                self.before_replacing(out_path)
                 publish_staged(tmp_path, out_path)
             except Exception:
                 try: os.unlink(tmp_path)

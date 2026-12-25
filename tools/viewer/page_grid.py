@@ -114,6 +114,7 @@ def paint_card(widget, pixmap, caption, card_w, card_h, selected,
 
 class PageCard(QFrame):
     clicked = pyqtSignal(int)
+    dragging = False          # inside QDrag.exec, so not to be deleted
 
     def __init__(self, display_pos, orig_idx, pixmap, rotation=0, parent=None,
                  card_w=CARD_W, card_h=CARD_H, page_index=None):
@@ -246,9 +247,11 @@ class PageCard(QFrame):
         if grid:
             grid._dragging_card = self
             grid._place_page_actions()
+        self.dragging = True
         try:
             drag.exec(actions)
         finally:
+            self.dragging = False
             if grid is not None and not sip.isdeleted(grid):
                 grid._dragging_card = None
                 if not any(grid._cards[i] is self for i in grid._live_cards):

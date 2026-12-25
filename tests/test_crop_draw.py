@@ -7,7 +7,7 @@ from pypdf import PdfReader
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 
-from tests.support import FX, _TMP, _app, _open_single_view, _settle
+from tests.support import FX, _TMP, _app, _open_single_view, _settle, _wait_for
 
 
 def _point(sheet, fx, fy):
@@ -84,7 +84,7 @@ def test_quick_crop_icon_cuts_the_current_page_and_saves_it():
                            pos=_point(sheet, .8, .8))
         assert asked == [True]
         assert not sv._navigation.crop.isChecked()
-        assert uid in model.foreign_src
+        assert _wait_for(lambda: uid in model.foreign_src)
         temp, orig = model.foreign_src[uid]
         assert orig == 0 and os.path.exists(temp)
         source = PdfReader(FX["normal"]).pages[0].mediabox
@@ -150,7 +150,7 @@ def test_quick_crop_dialog_cancels_and_applies_to_all_pages():
         QTest.mouseMove(sv._view, _point(sheet, .8, .8))
         QTest.mouseRelease(sv._view, Qt.MouseButton.LeftButton,
                            pos=_point(sheet, .8, .8))
-        assert all(uid in model.foreign_src for uid in uids)
+        assert _wait_for(lambda: all(uid in model.foreign_src for uid in uids))
 
         # One undo step reverts every page of the batch.
         sv._view.setFocus()

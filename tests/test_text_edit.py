@@ -392,7 +392,7 @@ def test_preview_preserves_draft_and_applies_the_staged_color_and_size():
         assert single._quick_crop_undo.count() == 1
         assert single.has_unsaved_text()
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel):
-            assert not viewer.can_close_text_edits(0)
+            assert not viewer.can_close(0)
         single._quick_crop_undo.undo()
         assert not single.has_unsaved_text()
         single._quick_crop_undo.redo()
@@ -405,7 +405,7 @@ def test_preview_preserves_draft_and_applies_the_staged_color_and_size():
         assert region["details"] == [[18, 0x009966], [14, 0]], region
         assert all(run[1] == "Times" for run in region["runs"]), region
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Save):
-            assert viewer.can_close_text_edits(0)
+            assert viewer.can_close(0)
         assert not single.has_unsaved_text()
         saved = run_text_edit(Job(lambda _job: None), (source, 0, 0))
         assert saved["regions"][0]["details"] == region["details"]

@@ -31,7 +31,7 @@ from tools.colorspace import (cached_page_colorspaces, describe,
                               scan_document)
 from tools.i18n import tr
 from tools.app_state import AppState
-from tools.jobs import submit
+from tools.jobs import Progress, submit
 from tools.pagebox import crop_page_file, read_display_boxes
 from tools.page_numbering import number_label
 from tools.pdf_access import submit_with_unlocked_sources
@@ -88,6 +88,10 @@ class _PageSourceCommand(QUndoCommand):
         self._after = after
         self._status = status
         self.text_edit = text_edit
+
+    def source_files(self):
+        for mapping in (self._before, self._after):
+            yield from (source[0] for source in mapping.values() if source is not None)
 
     def _apply(self, mapping):
         for uid, value in mapping.items():
@@ -154,6 +158,7 @@ class SinglePageView(GuideHost, QWidget):
         # Background render infrastructure
         self._render_gen     = 0
         self._render_task    = None          # current active _PageRenderTask
+        self._render_zoom    = 1.0           # the zoom that task was started for
         # True while the page on screen is a stand-in scaled from another zoom.
         # Never the resting state: an exact render is in flight whenever it is set.
         self._showing_provisional = False
@@ -187,6 +192,7 @@ class SinglePageView(GuideHost, QWidget):
         # Crop, text edits and ruler guides share it, to undo in actual order.
         self._quick_crop_undo = QUndoStack(self)
         self._quick_crop_undo.indexChanged.connect(AppState.get().history_changed)
+        self._crop_job = None
         self._text_job = None
         self._text_generation = 0
         self._text_preview = None
@@ -781,15 +787,7 @@ class SinglePageView(GuideHost, QWidget):
             if self.has_unapplied_text():
                 self._sync_scrollbars(self._hbar.maximum(), max_sy)
                 return
-            self._current = page
-            self._scroll_x = 0.0
-            self._scroll_y = offset
-            self._want_bottom = False
-            # Stale dimensions here are the previous page's. _render
-            # measures the new one before it lays the scroll out.
-            self._page_w_pt = 0.0
-            self._page_h_pt = 0.0
-            self._render()
+            self._turn_to(page, scroll_y=offset)
             return
         if abs(self._scroll_y - offset) < 0.5:
             return
@@ -1324,6 +1322,7 @@ class SinglePageView(GuideHost, QWidget):
                                        avail_w, avail_h, self._zoom,
                                        self._render_signals, stand_in_shown=True)
                 self._render_task = task
+                self._render_zoom = self._zoom
                 _render_queue.submit(task, 0)   # P0: active page, preempts low-pri
             # Answered either way: with the finished image, or with a stand-in
             # and the exact render already on its way. Returning False here
@@ -1373,6 +1372,7 @@ class SinglePageView(GuideHost, QWidget):
                                avail_w, avail_h, self._zoom,
                                self._render_signals)
         self._render_task = task
+        self._render_zoom = self._zoom
         _render_queue.submit(task, 0)   # P0: active page
 
     def _apply_zoom_labels(self, pm, page_w_pt, page_h_pt):
@@ -1428,6 +1428,19 @@ class SinglePageView(GuideHost, QWidget):
             return   # stale – a newer render is already in flight
 
         pm = QPixmap.fromImage(image)
+        if not provisional:
+            self._render_task = None
+        if self._render_zoom != self._zoom:
+            # The zoom has moved on since this render was asked for, and the
+            # settle timer will ask for the right one. Placed as it is, it would
+            # clamp the scroll to a page of the old size and lose the spot the
+            # wheel is holding. It is still the best picture to stretch.
+            self._last_pm = pm
+            self._last_zoom = self._render_zoom
+            self._last_pm_key = self._current_page_key()
+            self._page_w_pt, self._page_h_pt = page_w_pt, page_h_pt
+            self._render_preview()
+            return
 
         # Compute scroll-adjusted display offsets. Place the scroll first, so
         # a pending "start at the bottom" from prev_page resolves against the
@@ -1448,8 +1461,6 @@ class SinglePageView(GuideHost, QWidget):
         self._page_w_pt = page_w_pt   # needed by _capped_display_size
         self._page_h_pt = page_h_pt
         self._showing_provisional = provisional
-        if not provisional:
-            self._render_task = None
         self._view.set_page(pm, display_chars, off_x, off_y)
         self._apply_zoom_labels(pm, page_w_pt, page_h_pt)
 
@@ -1571,7 +1582,7 @@ class SinglePageView(GuideHost, QWidget):
         # for the turns to come, and nothing on screen is waiting for it.
         job = submit_with_unlocked_sources(
             submit, scan, [src_path], owner=self, name="colorspace-document", priority=-1,
-            on_done=lambda result: self._colour_scan_done(revision, result),
+            on_done=lambda _result: self._colour_scan_done(revision),
             on_finished=lambda: self._colour_scan_finished(job))
         self._cs_scan_job = job
 
@@ -1579,14 +1590,15 @@ class SinglePageView(GuideHost, QWidget):
         if self._cs_scan_job is job:
             self._cs_scan_job = None
 
-    def _colour_scan_done(self, revision, result):
-        _names, complete = result
-        if complete:
-            # A set, not one revision: a merged tab draws its pages from
-            # several files, and remembering only the last would have the two
-            # re-scanning each other away every time the user crossed the join.
-            self._cs_scanned.add(revision)
-
+    def _colour_scan_done(self, revision):
+        # Also when the scan met a page it cannot read: this is asked after
+        # every render, and the same bytes would fail the same way each time.
+        # A cancelled scan never gets here.
+        #
+        # A set, not one revision: a merged tab draws its pages from
+        # several files, and remembering only the last would have the two
+        # re-scanning each other away every time the user crossed the join.
+        self._cs_scanned.add(revision)
 
     def _set_quick_crop_mode(self, checked):
         if checked and self.has_unapplied_text():
@@ -1621,26 +1633,63 @@ class SinglePageView(GuideHost, QWidget):
             return
         uids = (list(self.model.order) if apply_all
                 else [self.model.order[self._current]])
-        before = {uid: self.model.foreign_src.get(uid) for uid in uids}
-        after = {}
-        created = []
-        try:
-            for uid in uids:
-                src_path, orig = self.model.page_source(uid, self.pdf_path)
-                rot = self.model.get_rotation(uid)
-                dest = crop_page_file(src_path, orig, rot, (fx0, fy0, fx1, fy1))
-                created.append(dest)
-                after[uid] = (dest, 0)
-        except Exception as exc:
-            for path in created:
+        model = self.model
+
+        def sources():
+            return {uid: (*model.page_source(uid, self.pdf_path), model.get_rotation(uid))
+                    for uid in uids if uid in model.src}
+
+        asked_for = sources()
+
+        def work(job):
+            report = Progress(job)
+            after = {}
+            try:
+                for uid, (path, index, rotation) in asked_for.items():
+                    report.check()
+                    after[uid] = (crop_page_file(path, index, rotation,
+                                                 (fx0, fy0, fx1, fy1)), 0)
+            except BaseException:
+                discard(after)
+                raise
+            return after
+
+        def discard(after):
+            for path, _index in after.values():
                 try: os.unlink(path)
                 except OSError: pass
+
+        def done(after):
+            if sip.isdeleted(self):
+                return discard(after)
+            if sources() != asked_for:
+                # Edited, saved or deleted while the crops were being written.
+                discard(after)
+                AppState.get().status_message.emit(
+                    tr("Die Seiten wurden inzwischen geändert. Bitte erneut zuschneiden."))
+                return
+            before = {uid: model.foreign_src.get(uid) for uid in uids}
+            self._quick_crop_undo.push(_PageSourceCommand(
+                self, model, before, after, tr("Grob zuschneiden"),
+                tr("Seite grob zugeschnitten.")))
+
+        def failed(exc):
             AppState.get().status_message.emit(
                 tr("Zuschneiden fehlgeschlagen: {p0}").format(p0=exc))
-            return
-        self._quick_crop_undo.push(_PageSourceCommand(
-            self, self.model, before, after, tr("Grob zuschneiden"),
-            tr("Seite grob zugeschnitten.")))
+
+        def finished():
+            if not sip.isdeleted(self):
+                self._crop_job = None
+                self._crop_btn.setEnabled(True)
+
+        # One file per page, so a long document takes seconds.
+        self._crop_btn.setEnabled(False)
+        if len(uids) > 1:
+            AppState.get().status_message.emit(tr("Seiten werden zugeschnitten …"))
+        self._crop_job = submit_with_unlocked_sources(
+            submit, work, [path for path, _, _ in asked_for.values()],
+            owner=owning_tab(self) or self, name="quick-crop",
+            on_done=done, on_error=failed, on_finished=finished)
 
     def _set_text_edit_mode(self, checked):
         if not checked and self.has_unapplied_text():
@@ -1691,6 +1740,13 @@ class SinglePageView(GuideHost, QWidget):
             self._text_editor.message(tr("Textänderung übernehmen oder abbrechen."))
             return True
         return False
+
+    def history_source_files(self):
+        """What Undo and Redo here can put back on a page."""
+        stack = self._quick_crop_undo
+        for command in map(stack.command, range(stack.count())):
+            if isinstance(command, _PageSourceCommand):
+                yield from command.source_files()
 
     def has_unsaved_text(self):
         stack = self._quick_crop_undo
@@ -1860,45 +1916,41 @@ class SinglePageView(GuideHost, QWidget):
             submit, work, [source[0]], owner=owning_tab(self) or self, name="edit-pdf-text",
             on_done=done, on_error=failed, on_finished=finish)
 
+    def _turn_to(self, page, *, scroll_y=0.0, at_bottom=False):
+        """Show another page, whichever control asked for it."""
+        self._cancel_quick_crop()
+        self._current = page
+        self._scroll_x = 0.0
+        self._scroll_y = scroll_y
+        # Recorded as intent, not as a coordinate: _place_scroll puts the
+        # view at the bottom once something knows how tall the page is.
+        self._want_bottom = at_bottom
+        # These are the previous page's. _render measures the new one before
+        # it lays the scroll out, and the wheel only uses fresh ones.
+        self._page_w_pt = 0.0
+        self._page_h_pt = 0.0
+        self._render()
+
     def next_page(self):
         if self.has_unapplied_text():
             return
-        self._cancel_quick_crop()
         if self.model and self._current < len(self.model.order) - 1:
-            self._current += 1
-            self._scroll_x  = 0.0
-            self._scroll_y  = 0.0
-            self._want_bottom = False
-            self._page_w_pt = 0.0   # clear stale dims so wheel uses only fresh renders
-            self._page_h_pt = 0.0
-            self._render()
+            self._turn_to(self._current + 1)
+        else:
+            self._cancel_quick_crop()
 
     def prev_page(self, start_at_bottom=False):
         if self.has_unapplied_text():
             return
-        self._cancel_quick_crop()
         if self._current > 0:
-            self._current -= 1
-            self._scroll_x  = 0.0
-            self._page_w_pt = 0.0
-            self._page_h_pt = 0.0
-            # Recorded as intent, not as a coordinate: _place_scroll puts the
-            # view at the bottom once something knows how tall the page is.
-            self._scroll_y = 0.0
-            self._want_bottom = bool(start_at_bottom)
-            self._render()
+            self._turn_to(self._current - 1, at_bottom=bool(start_at_bottom))
+        else:
+            self._cancel_quick_crop()
 
     def go_to(self, page_1based):
         if self.has_unapplied_text():
             return
-        self._cancel_quick_crop()
-        self._current = max(0, min(self._page_count() - 1, page_1based - 1))
-        self._scroll_x  = 0.0
-        self._scroll_y  = 0.0
-        self._want_bottom = False
-        self._page_w_pt = 0.0
-        self._page_h_pt = 0.0
-        self._render()
+        self._turn_to(max(0, min(self._page_count() - 1, page_1based - 1)))
 
     def eventFilter(self, obj, event):
         if (obj is self._view and event.type() == QEvent.Type.KeyPress

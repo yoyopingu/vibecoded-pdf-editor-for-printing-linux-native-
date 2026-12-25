@@ -9,6 +9,7 @@ live here — an ordering dialog and a modal open/merge chooser in front of it.
 Both are gone: the chooser could be clicked faster than it could hand over, and
 every extra click became another merge tab.
 """
+import contextlib
 import os, shutil, subprocess
 import tempfile
 import img2pdf
@@ -224,7 +225,6 @@ def _decoded_image_pdf(path):
 def _concat_pdf_bytes(blobs):
     """Page-wise concatenation. Sources stay open until the result is saved:
     pikepdf copies a page lazily, and closing the source first drops it."""
-    import contextlib
     import io
     import pikepdf
     with contextlib.ExitStack() as stack:
@@ -266,3 +266,35 @@ def convert_files(paths, out_dir, job=None):
     if job is not None and job.cancelled:
         raise Cancelled()
     return pdfs, failures
+
+
+def merge_documents(paths, out_path, job=None):
+    """Join whole PDFs, forms included, into `out_path`. Runs on a pool job."""
+    from pypdf import PdfReader, PdfWriter
+    from tools.pagebox import check_form_field_collisions
+    with contextlib.closing(PdfWriter()) as writer:
+        # Append whole documents, not individual pages: add_page
+        # drops the catalog's AcroForm and its editable fields.
+        field_names = set()
+        field_owners = {}
+        for path in paths:
+            if job is not None and job.cancelled:
+                raise Cancelled()
+            with PdfReader(path, strict=False) as reader:
+                names = set((reader.get_fields() or {}).keys())
+                duplicates = field_names & names
+                if duplicates:
+                    # Same-name fields from different documents
+                    # otherwise become ambiguous in the result.
+                    raise ValueError(tr(
+                        'Formularfeld „{p0}“ kommt in mehreren Dateien vor. '
+                        'Bitte vor dem Zusammenführen umbenennen oder reduzieren.'
+                    ).format(p0=sorted(duplicates)[0]))
+                field_names.update(names)
+                seen_trees = {}
+                for page in reader.pages:
+                    check_form_field_collisions(page, path, field_owners, seen_trees)
+                writer.append(reader, import_outline=False)
+        with open(out_path, "wb") as f:
+            writer.write(f)
+    return out_path

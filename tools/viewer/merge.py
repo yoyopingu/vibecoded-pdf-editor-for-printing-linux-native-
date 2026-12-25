@@ -36,6 +36,7 @@ class FileCard(QFrame):
     (page_grid.paint_card), and only what goes on the card differs — a file
     name and an icon rather than a page number."""
     clicked = pyqtSignal(int)
+    dragging = False          # inside QDrag.exec, so not to be deleted
 
     FILE_ICONS = {
         ".pdf":"📄",".jpg":"🖼",".jpeg":"🖼",".png":"🖼",
@@ -176,7 +177,11 @@ class FileCard(QFrame):
         else:
             pm = QPixmap(self.size()); self.render(pm)
         drag.setPixmap(pm); drag.setHotSpot(e.position().toPoint())
-        drag.exec(Qt.DropAction.MoveAction)
+        self.dragging = True
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self.dragging = False
 
 
 class FileGrid(QWidget):
