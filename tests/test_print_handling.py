@@ -233,24 +233,6 @@ def test_poster_cut_marks_and_labels_land_on_the_tile():
     return "cut marks at the corner; label job.pdf A1"
 
 
-def test_poster_print_path_fits_physical_tiles_and_keeps_pdf_fixed():
-    """Physical Poster gets one printable-area fit; PDF needs no hardware fit."""
-    import inspect
-    from tools.printing.dialog import PrintDialog
-    src = inspect.getsource(PrintDialog._do_print)
-    assert "build_poster_pdf" in src
-    assert 'handling == "poster"' in src
-    assert 'handling == "poster" and not save_pdf' in src
-    assert "print_scale = (0 if" in src
-    assert "print_pct = 100" in src
-    assert "not as_bitmap" in src
-    assert "build_nup_pdf" in src
-    assert "build_booklet_pdf" in src
-    assert 'handling in ("poster", "nup", "booklet")' in src
-    assert "duplex_check.setChecked" not in src
-    return "physical poster tiles fit once; PDF and other imposed jobs stay fixed"
-
-
 def test_poster_preview_navigates_pdf_pages_and_counts_the_current_grid():
     from tools.viewer.tab import PdfTab
     from tools.printing.dialog import PDF_PRINTER, PrintDialog

@@ -60,3 +60,49 @@ def test_qt_physical_auto_rotation_is_encoded_and_first_page_uses_right_axes():
                     assert all(abs(a-b) < 1 for a, b in zip(actual, wanted)), (sizes, expected)
     finally:
         dialog.close(); tab.deleteLater(); _app.processEvents()
+
+
+def test_qt_fits_to_the_device_when_the_paper_is_left_to_it():
+    """The default dialog settings with "Als Bitmap": the page was drawn at its
+    own size on whatever the device had, so A3 on an A4 queue printed its
+    middle. The vector path has always asked CUPS to fit the same job."""
+    from PIL import Image
+    from tests.printing_support import _print_dialog
+    from tests.support import PDFIUM_LOCK, pdfium
+
+    tab, dialog = _print_dialog(1, "qt_device_fit.pdf")
+    errors = []
+    dialog._on_print_failed = errors.append
+    dialog._finish = lambda *a: None
+    real_printer = QPrinter
+    out = os.path.join(_TMP, "qt_device_fit_out.pdf")
+
+    def to_file(*args, **kwargs):
+        printer = real_printer(*args, **kwargs)
+        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+        printer.setOutputFileName(out)
+        printer.setPageSize(QPageSize(QSizeF(300, 450), QPageSize.Unit.Point))
+        printer.setFullPage(True)
+        return printer
+    for enum in ('PrinterMode', 'DuplexMode', 'ColorMode'):
+        setattr(to_file, enum, getattr(real_printer, enum))
+
+    try:
+        for size, scaling, width in (((600, 900), FIT, 300), ((600, 900), SHRINK, 300),
+                                     ((100, 150), FIT, 300), ((100, 150), SHRINK, 100),
+                                     ((100, 150), FIXED, 100)):
+            page = (Image.new("RGB", size, "black"),
+                    QPageLayout.Orientation.Portrait, *size)
+            with patch.object(QtPS, 'QPrinter', to_file):
+                dialog._qt_send_to_printer([page], [], [0], 1, 'auto', True, False,
+                                           'long', 'none', '', 0, 72, scale_idx=scaling)
+            assert not errors, errors
+            with PDFIUM_LOCK, pdfium.PdfDocument(out) as doc:
+                printed = doc[0]
+                image = printed.render(scale=1).to_pil().convert("L")
+                printed.close()
+            box = image.point(lambda v: 255 if v < 128 else 0).getbbox()
+            assert abs(box[2] - box[0] - width) <= 2, (size, scaling, box)
+            assert abs(box[0] - (300 - width) / 2) <= 2, "not centred"
+    finally:
+        dialog.close(); dialog.deleteLater(); tab.deleteLater(); _app.processEvents()

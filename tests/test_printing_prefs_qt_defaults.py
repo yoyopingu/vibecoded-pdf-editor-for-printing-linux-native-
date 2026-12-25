@@ -1,7 +1,7 @@
 """Printing: prefs behavior."""
 from unittest.mock import patch
-from tests.support import _app, _spin, _wait_for
-from tests.printing_support import _print_dialog, _stub_queue, _fake_qt_printer
+from tests.support import _app, _wait_for
+from tests.printing_support import _print_dialog, _settle_queries, _stub_queue, _fake_qt_printer
 
 
 def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
@@ -33,7 +33,7 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
             for attempt in range(3):
                 tab, dlg = _print_dialog(3, f"qt_vs_cups_{attempt}.pdf")
                 opened.append((tab, dlg))
-                _spin(60, 0.0)
+                _settle_queries(dlg)
                 dlg.printer_combo.blockSignals(True)
                 dlg.printer_combo.clear()
                 dlg.printer_combo.addItem("office", "office")
@@ -42,7 +42,7 @@ def test_the_queue_wins_over_qt_on_every_open_not_just_the_first():
                 dlg.printer_combo.blockSignals(False)
                 dlg._on_printer_changed()
                 assert not dlg.duplex_check.isChecked(), "Qt briefly enabled two-sided"
-                _spin(40, 0.0)
+                _settle_queries(dlg)
                 # What this has always guarded is that Qt's guess does not
                 # win. It cannot now: no paper is chosen at all, so nothing
                 # is sent and the queue's own A4 stands. Letter appearing
@@ -168,7 +168,7 @@ def test_a_switch_back_resets_the_printer_to_its_system_default():
                 return queued[-1]
 
             dlg._on_printer_changed()          # opens on office, one-sided
-            _spin(40, 0.0)
+            _settle_queries(dlg)
             assert not dlg.duplex_check.isChecked()
 
             switch("press")                    # a duplex-default queue

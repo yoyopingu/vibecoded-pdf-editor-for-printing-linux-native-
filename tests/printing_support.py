@@ -4,7 +4,7 @@ from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 from tools.jobs import null_progress
-from tests.support import FX, _TMP, _open
+from tests.support import FX, _TMP, _app, _open, _wait_for
 
 
 def _print_tab(n_pages=10, name="print_src.pdf"):
@@ -21,6 +21,19 @@ def _print_dialog(n_pages=10, name="print_src.pdf"):
     from tools.printing.dialog import PrintDialog
     tab = _print_tab(n_pages, name)
     return tab, PrintDialog(tab.pdf_path, tab.model, tab)
+
+
+def _settle_queries(dlg):
+    """Wait until the dialog's printer list and queue answer have been applied.
+
+    Spinning the event loop a fixed number of times raced the real lpstat: its
+    late answer replaced a test's stand-in printers, or arrived after the test
+    had already looked for the trays."""
+    from tools.jobs import active_jobs
+    assert _wait_for(lambda: not any(
+        job.owner is dlg and job.name in ("printer-list", "queue-info")
+        for job in active_jobs())), "the printer queries never finished"
+    _app.processEvents()
 
 
 def _form_pdf(name, value="Firma Muster GmbH", regenerate=True):

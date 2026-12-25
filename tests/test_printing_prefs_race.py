@@ -1,6 +1,6 @@
 """Printing: prefs behavior."""
-from tests.support import _app, _spin
-from tests.printing_support import _print_dialog, _stub_queue
+from tests.support import _app
+from tests.printing_support import _print_dialog, _settle_queries, _stub_queue
 
 
 def test_the_queue_answer_does_not_overwrite_a_deliberate_choice():
@@ -16,7 +16,7 @@ def test_the_queue_answer_does_not_overwrite_a_deliberate_choice():
     prefs.forget()
     tab, dlg = _print_dialog(3, "race_tab.pdf")
     try:
-        _spin(60, 0.0)                       # the real printer list, out of the way
+        _settle_queries(dlg)                       # the real printer list, out of the way
         with _stub_queue(queue):
             dialog_mod._QUEUE_INFO_CACHE.clear()
             dlg.printer_combo.blockSignals(True)
@@ -30,7 +30,7 @@ def test_the_queue_answer_does_not_overwrite_a_deliberate_choice():
             dlg.duplex_check.setChecked(True)
             assert dlg._settings_touched, "the change was not noticed"
 
-            _spin(40, 0.0)                   # now the answer lands
+            _settle_queries(dlg)                   # now the answer lands
             assert dlg.paper_combo.currentData() == "A3", \
                 "the queue default overwrote the operator's paper"
             assert dlg.duplex_check.isChecked() is True, \
@@ -48,7 +48,7 @@ def test_queue_answer_does_not_restore_over_handling_edits():
     prefs.forget()
     tab, dlg = _print_dialog(3, "race_handling.pdf")
     try:
-        _spin(60, 0.0)
+        _settle_queries(dlg)
         prefs.remember("office", {
             "handling": "nup", "nup_count": 16, "nup_order": "h",
             "tile_pct": 200, "paper": "A4",
@@ -67,7 +67,7 @@ def test_queue_answer_does_not_restore_over_handling_edits():
             dlg.nup_order.setCurrentIndex(dlg.nup_order.findData("vr"))
             assert dlg._settings_touched
 
-            _spin(40, 0.0)
+            _settle_queries(dlg)
             assert dlg.handling == "poster"
             assert dlg.poster_pct.value() == 175
             assert dlg.nup_count.currentData() == 4

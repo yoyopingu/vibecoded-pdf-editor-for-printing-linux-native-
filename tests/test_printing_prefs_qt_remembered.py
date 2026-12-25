@@ -1,6 +1,6 @@
 """Printing: prefs behavior."""
-from tests.support import _app, _spin, _wait_for
-from tests.printing_support import _print_dialog, _stub_queue, _fake_qt_printer
+from tests.support import _app, _wait_for
+from tests.printing_support import _print_dialog, _settle_queries, _stub_queue, _fake_qt_printer
 
 
 def test_a_remembered_setting_survives_qt_disagreeing_with_it():
@@ -25,7 +25,7 @@ def test_a_remembered_setting_survives_qt_disagreeing_with_it():
                               QPrinter.DuplexMode.DuplexNone), _stub_queue(queue):
             dialog_mod._QUEUE_INFO_CACHE.clear()
             tab, dlg = _print_dialog(3, "remembered_tab.pdf")
-            _spin(60, 0.0)
+            _settle_queries(dlg)
             dlg.printer_combo.blockSignals(True)
             dlg.printer_combo.clear()
             dlg.printer_combo.addItem("office", "office")

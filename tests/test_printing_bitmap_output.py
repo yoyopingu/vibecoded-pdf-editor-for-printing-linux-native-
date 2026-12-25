@@ -83,7 +83,7 @@ def test_the_qt_print_path_actually_runs():
 
 def test_bitmap_mono_uses_bounded_file_handoff_and_writes_gray_pdf():
     from PIL import Image
-    from tools.printing.dialog import _stage_raster_item
+    from tools.printing.job import stage_raster_page
     from tools.printing.spool import prerender_for_qt, write_raster_pdf, FIXED
     from tools.viewer.model import PageModel
     from tools.ghostscript import unlink
@@ -102,7 +102,7 @@ def test_bitmap_mono_uses_bounded_file_handoff_and_writes_gray_pdf():
         rendered, skipped = prerender_for_qt(
             src, PageModel(2), [0, 1], "mono", FIXED, 1, "A4", 72, 0,
             null_progress(), on_page=lambda item: files.append(
-                _stage_raster_item(item, work)))
+                stage_raster_page(item, work)))
         assert not skipped
         assert rendered == [], "renderer retained the whole job instead of streaming"
         assert len(files) == 2
@@ -161,7 +161,7 @@ def test_bitmap_print_sends_the_selected_cups_tray_at_fixed_size():
     from subprocess import CompletedProcess
     from unittest.mock import patch
     from tests.support import _wait_for
-    from tools.printing import dialog, spool
+    from tools.printing import dialog, job, spool
 
     tab, dlg = _print_dialog(1, "bitmap_cups_tray.pdf")
     sent = []
@@ -201,7 +201,7 @@ def test_bitmap_print_sends_the_selected_cups_tray_at_fixed_size():
         dlg._print_finished.connect(lambda *args: finished.append(args))
         with patch("shutil.which", return_value="/usr/bin/lp"), \
                 patch.object(spool, "_run_capturing", side_effect=accept), \
-                patch.object(dialog, "print_via_gs") as vector:
+                patch.object(job, "print_via_gs") as vector:
             dlg._do_print()
             assert _wait_for(lambda: finished or failures), "printer handoff never finished"
             vector.assert_not_called()

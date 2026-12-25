@@ -46,8 +46,10 @@ Imports only point downwards.
    `panel`, `rulers`, `shortcuts`.
 3. **`tools/printing/`** — `dialog` (what / on what / how), `preview` (draws
    the sheet), `handling` (poster, n-up, booklet PDFs; no Qt), `content`
-   (Comments & Forms), `spool` (Ghostscript + `lp`, or Qt; no widgets — this
-   is what gets tested when the shop is billed for the output), `prefs`.
+   (Comments & Forms), `job` (a `PrintRequest` captured from the dialog, and
+   the worker that carries it out; no widgets), `spool` (Ghostscript + `lp`,
+   or Qt; no widgets — this is what gets tested when the shop is billed for
+   the output), `prefs`.
 4. **`tools/panels/`** — one module per sidebar tool, over `_shared.py`,
    `_verify.py`, `_colour.py`, `_cropmarks.py`, `_icc.py`, `_prepress.py`,
    `_imposition.py`.
@@ -159,6 +161,9 @@ Imports only point downwards.
   exporter cannot handle PDF-imported drawing objects. Never infer PDF export
   support from the list of Office files the app can open. Missing binaries get
   a named error.
+- A file staged with `mkstemp` is published with `tools.publish.publish_staged`,
+  never a bare `os.replace`: the staging mode is 0600, and a document saved
+  that way locks colleagues out of the shared folder.
 - Stage all outputs before publishing, preserve existing files on failure, and
   confirm replacement of numbered page files. Multipage TIFF is a single file;
   SVG/EPS and other images use one numbered file per page.
@@ -393,7 +398,8 @@ The live dialog has moved on purpose. Do not revert these to match the HTML:
   `landscape=false`.
   Apply all fixed percentages before Ghostscript so it cannot clip first.
   Unknown paper keeps displayed page axes and sends no guessed media or
-  orientation to CUPS. The Qt fallback leaves the device's paper size alone
+  orientation to CUPS. Fit and Shrink still apply there: CUPS does them, or
+  the Qt path once the device's own sheet is known. The Qt fallback leaves the device's paper size alone
   and sets the first page orientation before `QPainter.begin`.
 - Custom stock dimensions may be entered landscape-first. Normalize their
   axes before applying Automatic/Portrait/Landscape in vector and Qt paths.

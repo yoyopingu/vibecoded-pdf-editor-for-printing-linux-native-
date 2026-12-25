@@ -1,8 +1,8 @@
 """Printing: paper behavior."""
 from pypdf import PdfReader
 from tools.jobs import null_progress
-from tests.support import FX, _app, _open, _spin, _wait_for
-from tests.printing_support import _print_dialog, _lp_options, _stub_queue
+from tests.support import FX, _app, _open, _wait_for
+from tests.printing_support import _print_dialog, _settle_queries, _lp_options, _stub_queue
 
 
 def _paper_dialog(queue="PageSize/Media Size: *A4 Letter A3\n"):
@@ -17,7 +17,7 @@ def _paper_dialog(queue="PageSize/Media Size: *A4 Letter A3\n"):
         dlg.printer_combo.addItem("office", "office")
         dlg.printer_combo.blockSignals(False)
         dlg._on_printer_changed()
-        _spin(40, 0.0)
+        _settle_queries(dlg)
     return tab, dlg
 
 
@@ -300,6 +300,6 @@ def test_imposed_modes_require_explicit_resolvable_paper():
             assert dlg._print_job is None
 
             dlg.paper_combo.setCurrentIndex(dlg.paper_combo.findData("A4"))
-            assert dlg._validate_imposition_paper()
+            assert dlg._imposition_paper() == "A4"
     finally:
         dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()

@@ -1,6 +1,6 @@
 """Printing: prefs behavior."""
-from tests.support import _app, _spin
-from tests.printing_support import _print_dialog, _stub_queue
+from tests.support import _app
+from tests.printing_support import _print_dialog, _settle_queries, _stub_queue
 
 
 def test_legacy_paper_override_restores_the_effective_choice():
@@ -38,14 +38,14 @@ def test_the_dialog_reopens_on_what_was_used_last():
         # Let the real printer-list fetch land first: it re-runs
         # _on_printer_changed when it does, which would undo the stand-in queue
         # set up below.
-        _spin(60, 0.0)
+        _settle_queries(dlg)
         dialog_mod._QUEUE_INFO_CACHE.clear()
         dlg.printer_combo.blockSignals(True)
         dlg.printer_combo.clear()
         dlg.printer_combo.addItem("office", "office")
         dlg.printer_combo.blockSignals(False)
         dlg._on_printer_changed()
-        _spin(40, 0.0)
+        _settle_queries(dlg)
         return tab, dlg
 
     prefs.forget()

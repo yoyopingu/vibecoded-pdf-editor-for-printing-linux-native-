@@ -178,7 +178,7 @@ def test_the_popup_escape_cancels_like_the_button():
 
 def test_handoff_and_cancellation_are_atomic():
     from tools.jobs import Cancelled
-    from tools.printing.dialog import _JobReporter
+    from tools.printing.job import JobReporter
 
     class Job:
         def __init__(self):
@@ -188,7 +188,7 @@ def test_handoff_and_cancellation_are_atomic():
             self.cancelled = True
 
     job = Job()
-    reporter = _JobReporter(job, lambda _msg: None)
+    reporter = JobReporter(job, lambda _msg: None)
     assert reporter.cancel()
     assert job.cancelled
     try:
@@ -199,7 +199,7 @@ def test_handoff_and_cancellation_are_atomic():
         raise AssertionError("handoff started after cancellation")
 
     job = Job()
-    reporter = _JobReporter(job, lambda _msg: None)
+    reporter = JobReporter(job, lambda _msg: None)
     reporter.begin_handoff()
     assert reporter.handoff_started
     assert not reporter.cancel()
@@ -248,8 +248,8 @@ def test_cancel_before_handoff_preserves_destination_and_never_calls_lp():
 
 def test_unconfirmed_lp_handoff_never_retries_through_qt():
     import shutil
-    import tools.printing.dialog as dialog_mod
-    from tools.printing.dialog import _JobReporter
+    import tools.printing.job as job_mod
+    from tools.printing.job import JobReporter
 
     tab, dlg = _print_dialog(1, "ambiguous_handoff.pdf")
     failed = []
@@ -271,12 +271,12 @@ def test_unconfirmed_lp_handoff_never_retries_through_qt():
         dlg._print_finished.connect(lambda *args: finished.append(args))
 
         def lose_response(*args, **kwargs):
-            reporter = next(arg for arg in args if isinstance(arg, _JobReporter))
+            reporter = next(arg for arg in args if isinstance(arg, JobReporter))
             reporter.begin_handoff()
             raise RuntimeError("response lost")
 
-        with mock.patch.object(dialog_mod, "print_via_gs", side_effect=lose_response), \
-                mock.patch.object(dialog_mod, "prerender_for_qt") as fallback, \
+        with mock.patch.object(job_mod, "print_via_gs", side_effect=lose_response), \
+                mock.patch.object(job_mod, "prerender_for_qt") as fallback, \
                 mock.patch.object(shutil, "which", return_value="/usr/bin/lp"):
             dlg._do_print()
             assert _wait_for(lambda: bool(failed), timeout=20)

@@ -18,6 +18,7 @@ from tools.ghostscript import (failed, ghostscript_binary, page_range_flags,
                                run_chunked, unlink)
 from tools.i18n import tr
 from tools.jobs import Cancelled
+from tools.publish import publish_staged
 from tools.panels._colour import _colour_histogram, _hist_stats
 from tools.leased_render import LeasedThumbTask as _LeasedThumbTask
 from tools.panels._shared import compact_number
@@ -387,7 +388,7 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
                 report.check()
                 if _stat_key(src) != revision:
                     raise ValueError(tr("Eine Quelldatei wurde während der Vorbereitung geändert."))
-                os.replace(out_tmp, out)
+                publish_staged(out_tmp, out)
             except Exception:
                 with contextlib.suppress(OSError): os.remove(out_tmp)
                 raise

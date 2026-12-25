@@ -164,3 +164,56 @@ def test_corrupt_saved_settings_do_not_guess_custom_stock_or_break_restore():
     assert dlg.source_combo.currentData() == ''
     assert dlg.nup_count.currentData() == 4
     assert dlg.duplex_check.isChecked()
+
+
+def test_switching_and_saving_keep_the_dialog_honest():
+    """One dialog for the small state rules around choosing a target."""
+    import os
+    from tests.printing_support import _print_dialog, _settle_queries
+    from tests.support import _TMP, _app
+    from tools.i18n import tr
+    from tools.printing import dialog
+
+    tab, dlg = _print_dialog(1, "target_rules.pdf")
+    try:
+        _settle_queries(dlg)
+        with patch.object(dialog, "_QUEUE_INFO_CACHE", {}), \
+                patch.object(dialog, "submit") as submit:
+            dlg._apply_printer_list(["office", "press"], "office", keep="office")
+            dlg.paper_combo.setCurrentIndex(dlg.paper_combo.findData(dlg.PAPER_CUSTOM))
+            assert dlg.paper_w_mm.isVisibleTo(dlg)
+            dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData("press"))
+            assert dlg.selected_paper() == ""
+            assert not dlg.paper_w_mm.isVisibleTo(dlg), "a size the job will not use"
+
+            # lpoptions timed out: that is not an answer to remember.
+            submit.call_args.kwargs["on_error"](TimeoutError())
+            assert "press" not in dialog._QUEUE_INFO_CACHE
+
+            # Both old queues are gone from the refreshed list. Moving between
+            # them must not lose the list that names the new one.
+            dlg._pending_printer_list = (["new"], "new")
+            dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData("office"))
+            assert dlg._pending_printer_list is not None
+            dlg.printer_combo.setCurrentIndex(dlg.printer_combo.findData(dialog.PDF_PRINTER))
+            assert dlg.printer_combo.findData("new") >= 0
+
+        before = open(tab.pdf_path, "rb").read()
+        taken = os.path.join(_TMP, "target_taken")
+        open(taken + ".pdf", "w").close()
+        ask = dialog.QMessageBox
+        with patch("PyQt6.QtWidgets.QFileDialog.getSaveFileName") as picker, \
+                patch.object(ask, "question",
+                             return_value=ask.StandardButton.No) as question:
+            picker.return_value = (tab.pdf_path, "")
+            assert dlg._ask_print_pdf_path() is None
+            assert dlg.status_lbl.text() == tr(
+                "Bitte eine andere Zieldatei als die Quelldatei wählen.")
+            assert not question.called
+            picker.return_value = (taken, "")
+            assert dlg._ask_print_pdf_path() is None and question.called
+            picker.return_value = (os.path.join(_TMP, "target_free"), "")
+            assert dlg._ask_print_pdf_path() == os.path.join(_TMP, "target_free.pdf")
+        assert open(tab.pdf_path, "rb").read() == before
+    finally:
+        dlg.close(); dlg.deleteLater(); tab.deleteLater(); _app.processEvents()

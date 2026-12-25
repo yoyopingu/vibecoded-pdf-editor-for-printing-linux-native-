@@ -11,6 +11,7 @@ from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 from tools.app_state import AppState
 from tools.i18n import tr
 from tools.pagebox import write_view_pages
+from tools.publish import publish_staged
 from tools.render.caches import _set_active
 from tools.viewer.model import PageModel
 from tools.printing.dialog import PrintDialog
@@ -242,7 +243,7 @@ class PdfTab(PdfTabBase):
             try:
                 with os.fdopen(tmp_fd, "wb") as f:
                     writer.write(f)
-                os.replace(tmp_path, out_path)
+                publish_staged(tmp_path, out_path)
             except Exception:
                 try: os.unlink(tmp_path)
                 except OSError: pass   # nothing written, or already removed

@@ -8,7 +8,13 @@ print shop is billing for the output.
 """
 import logging
 import math
+import os
+import tempfile
+from contextlib import contextmanager
+from typing import NamedTuple
+
 from PIL import Image
+from PIL.PngImagePlugin import PngImageFile
 from PyQt6.QtGui import QPageLayout
 from tools.ghostscript import ghostscript_binary, unlink
 from tools.i18n import tr
@@ -17,6 +23,7 @@ from tools.render.document_cache import open_document as _open_pdf
 from tools.printing.content import DOCUMENT, prepare_print_pdf
 from tools.printing.handling import FIT, FIXED, SHRINK, size_orientation, size_scale
 from tools.printing.progress import page_update
+from tools.publish import publish_staged
 
 # The printer's own reader, not CUPS, draws the job: these queues pass the PDF
 # through untouched, so the rewrite Ghostscript produces below is the only file
@@ -24,6 +31,27 @@ from tools.printing.progress import page_update
 # that rewrite's PDF 1.5 output as blank pages while the same rewrite at 1.7
 # prints in full, and the source document (1.7) prints as is.
 _GS_COMPAT = "1.7"
+
+
+@contextmanager
+def _temp_files():
+    """Hand out temporary paths, and remove all of them on the way out.
+
+    Each is registered as soon as it exists, so running out of space on the
+    second one still removes the first.
+    """
+    paths = []
+
+    def new(suffix):
+        fd, path = tempfile.mkstemp(suffix=suffix)
+        paths.append(path)
+        os.close(fd)
+        return path
+
+    try:
+        yield new
+    finally:
+        unlink(*paths)
 
 
 def _check_progress(report):
@@ -100,7 +128,6 @@ def _normalize_pdf(cmd, pages, page_progress, progress=None):
 
     import re
     import subprocess
-    import tempfile
     import time
 
     cmd = [arg for arg in cmd if arg != "-dQUIET"]
@@ -149,6 +176,38 @@ def _normalize_pdf(cmd, pages, page_progress, progress=None):
                 proc.kill()
                 proc.communicate()
                 raise
+
+
+def _pdfwrite_command(gs_bin, src, dest, *, gray=False):
+    """The rewrite every vector job goes through, and the font check compares.
+
+    One definition: a flag added for the job and not for the check would make
+    the check approve a file the printer never receives.
+
+    Colour is left alone unless the file itself is the output. A paper job
+    never converts here, even for "Graustufen": that destroyed the colour in
+    the spooled file, so a queue that was later re-routed could never bring it
+    back. submit_pdf_to_cups() asks the printer for mono instead, exactly as
+    Evince, Chrome and Acrobat do it.
+    """
+    colour = (["-sColorConversionStrategy=Gray", "-sProcessColorModel=DeviceGray"]
+              if gray else ["-sColorConversionStrategy=LeaveColorUnchanged"])
+    return [gs_bin, "-dBATCH", "-dNOPAUSE", "-dQUIET", "-sDEVICE=pdfwrite",
+            "-dAutoRotatePages=/None", f"-dCompatibilityLevel={_GS_COMPAT}",
+            "-dPDFSETTINGS=/printer", "-dEmbedAllFonts=true", "-dSubsetFonts=true",
+            "-dCompressFonts=true", "-dDetectDuplicateImages=true",
+            *colour, f"-sOutputFile={dest}", src]
+
+
+def _rewrite(gs_bin, src, dest, pages, page_progress, report, *, gray=False):
+    """Rewrite src into dest. False when Ghostscript could not, with a log line."""
+    result = _normalize_pdf(_pdfwrite_command(gs_bin, src, dest, gray=gray),
+                            pages, page_progress, progress=report)
+    if result.returncode == 0 and os.path.getsize(dest) > 100:
+        return True
+    logging.warning("Ghostscript rewrite failed (rc=%s): %s",
+                    result.returncode, (result.stderr or "")[:300])
+    return False
 
 
 # "Whatever the queue is already set to." Not a size: the option is left off
@@ -234,8 +293,6 @@ def print_path_redraws_the_page(pdf_path, page_index=0, timeout=30, *, progress=
     True only when they visibly differ. None when it could not be checked at
     all, so a machine without Ghostscript stays quiet rather than crying wolf.
     """
-    import os
-    import tempfile
     from tools.jobs import Cancelled
     from tools.printing.content import prepare_print_page
 
@@ -252,11 +309,7 @@ def print_path_redraws_the_page(pdf_path, page_index=0, timeout=30, *, progress=
         fd, through = tempfile.mkstemp(suffix="_gs.pdf")
         os.close(fd)
         prepare_print_page(pdf_path, page_index, one, DOCUMENT, progress=progress)
-        cmd = [
-            gs_bin, "-dBATCH", "-dNOPAUSE", "-dQUIET", "-sDEVICE=pdfwrite",
-            "-dAutoRotatePages=/None", f"-dCompatibilityLevel={_GS_COMPAT}",
-            "-dPDFSETTINGS=/printer", "-dEmbedAllFonts=true", "-dSubsetFonts=true",
-            f"-sOutputFile={through}", one]
+        cmd = _pdfwrite_command(gs_bin, one, through)
         if progress is None:
             r = _run_capturing(cmd, timeout=timeout)
         else:
@@ -361,9 +414,7 @@ PAPER_SOURCE_KEYWORDS = ("InputSlot", "media-source")
 
 def _ipp_queue_attributes(printer_name, attribute, timeout):
     """Ask the local CUPS queue, which may report more than its driver options."""
-    import os
     import shutil
-    import tempfile
     from urllib.parse import quote
 
     if not printer_name or printer_name in ("lp", "none") or not shutil.which("ipptool"):
@@ -413,6 +464,14 @@ def _ipp_sides_default(printer_name):
     return next(iter(sides), None)
 
 
+# What a queue calls black and white: the IPP print-color-mode values, and the
+# ColorModel spellings drivers use.
+_MONO_DEFAULTS = frozenset({
+    "monochrome", "auto-monochrome", "process-monochrome", "bi-level",
+    "process-bi-level", "gray", "grayscale", "kgray", "devicegray", "mono",
+    "black", "k"})
+
+
 def queue_defaults(printer_name, *, options=None):
     """What the queue itself is set to: duplex and colour.
 
@@ -457,13 +516,10 @@ def queue_defaults(printer_name, *, options=None):
     # queues here. The bitmap path uses QPrinter, so resolve its "printer
     # default" from the queue instead of inheriting that unreliable guess.
     for keyword in ("print-color-mode", "ColorModel"):
-        if keyword in options:
-            default = (options[keyword][2] or "").lower()
-            if default:
-                found["color_mode"] = (
-                    "mono" if default in ("monochrome", "gray", "grayscale", "k")
-                    else "color")
-                break
+        default = listed_default(keyword)
+        if default:
+            found["color_mode"] = "mono" if default in _MONO_DEFAULTS else "color"
+            break
     logging.info("queue_defaults: %s -> %s", printer_name, found or "nothing")
     return found
 
@@ -491,8 +547,10 @@ def ready_media(printer_name, timeout=15):
     # Dimensions are hundredths of a millimetre, per PWG 5101.1.
     for block in re.findall(r"\{[^{}]*\{[^{}]*\}[^{}]*\}", out):
         src = re.search(r"media-source=([\w-]+)", block)
-        x   = re.search(r"x-dimension=(\d+)", block)
-        y   = re.search(r"y-dimension=(\d+)", block)
+        # A roll or bypass can report a range (1000-32000) for what it accepts.
+        # That is no loaded size, and its lower bound is not one either.
+        x   = re.search(r"x-dimension=(\d+)(?![\d-])", block)
+        y   = re.search(r"y-dimension=(\d+)(?![\d-])", block)
         if src and x and y:
             ready[src.group(1)] = (int(x.group(1)) / 100.0,
                                    int(y.group(1)) / 100.0)
@@ -517,7 +575,8 @@ def media_for_tray(printer_name, source):
         w_pt, h_pt = sorted(size)
         if (abs(w_pt * 25.4 / 72.0 - w_mm) < 1.5
                 and abs(h_pt * 25.4 / 72.0 - h_mm) < 1.5):
-            return name
+            # A shop's own label is not a media name the queue knows.
+            return _feed_media_name(name)
     return custom_paper_key(round(w_mm, 1), round(h_mm, 1))
 
 
@@ -591,6 +650,92 @@ def write_subset_pdf(pdf_path, model, pages, dest_path, *, page_progress=None,
     return skipped
 
 
+def _prepared_subset(temp, pdf_path, model, pages, comments_forms, *,
+                     page_progress=None, progress=None):
+    """The chosen pages as every print path sends them.
+
+    Subset first, then form values baked in and comments filtered. Shared
+    because rendering the original for the bitmap path showed filled fields
+    (pdfium draws them) while the Ghostscript job printed them empty.
+
+    Returns (path, positions kept, 1-based page numbers skipped).
+    """
+    subset, prepared = temp("_print_sub.pdf"), temp("_print_prep.pdf")
+    skipped = write_subset_pdf(pdf_path, model, pages, subset,
+                               page_progress=page_progress, progress=progress)
+    prepare_print_pdf(subset, prepared, comments_forms, progress=progress)
+    return prepared, [p for p in pages if p + 1 not in skipped], skipped
+
+
+class RasterPage(NamedTuple):
+    """One rasterised page: its pixels (or the file they were staged in), the
+    device orientation, and the area it is centred in, in device pixels."""
+    image: object
+    orientation: QPageLayout.Orientation
+    width: int
+    height: int
+
+
+@contextmanager
+def raster_image(source):
+    """The pixels of a RasterPage, read back when they were staged in a file.
+
+    Not through Image.open: its decompression-bomb guard rejects anything over
+    179 megapixels, which an A3 page at 1200 dpi is. The guard is for files
+    from outside; this one was written by us a moment ago.
+    """
+    if isinstance(source, (str, os.PathLike)):
+        with PngImageFile(source) as image:
+            image.load()
+            yield image
+    else:
+        yield source
+
+
+def _raster_page(page, sheet, orient_idx, scale_idx, scale_pct, dpi, margin_px,
+                 *, gray, physical, on_rendered):
+    """Draw one open pdfium page for a device of `dpi`. Call under the lock."""
+    w_pt, h_pt = page.get_width(), page.get_height()
+    axes, _ = size_orientation(sheet, orient_idx, (w_pt, h_pt))
+    if physical and orient_idx == 0 and sheet:
+        landscape = False          # the turn is already in the page content
+    elif axes:
+        landscape = axes[0] > axes[1]
+    else:
+        landscape = orient_idx == 2 or (orient_idx == 0 and w_pt > h_pt)
+
+    if sheet:
+        short, long = sorted(sheet)
+        area = (long, short) if landscape else (short, long)
+        margin = margin_px
+    else:
+        # No sheet was chosen, so the page is its own target: it goes out at
+        # the size it is, onto whatever the printer has loaded. A percentage
+        # is part of that size. Leaving it out printed 50 % onto a full-size
+        # page and clipped 200 % to it, where the vector path scales the page.
+        factor = scale_pct / 100.0 if scale_idx == FIXED else 1.0
+        area, margin = (w_pt * factor, h_pt * factor), 0
+    width, height = (max(1, int(side * dpi / 72) - 2 * margin) for side in area)
+
+    scale = size_scale((w_pt, h_pt), (width, height) if sheet else None,
+                       scale_idx, scale_pct, units_per_pt=dpi / 72.0)
+    bitmap = page.render(scale=scale, optimize_mode="print")
+    try:
+        on_rendered()
+        image = bitmap.to_pil().convert("L" if gray else "RGB")
+    finally:
+        bitmap.close()
+
+    if physical and sheet and landscape:
+        # Send the selected landscape layout in portrait device coordinates,
+        # just like the vector spool path. The whole sheet turns, including
+        # any margins and clipping.
+        image = image.transpose(Image.Transpose.ROTATE_270)
+        landscape, width, height = False, height, width
+    return RasterPage(image, QPageLayout.Orientation.Landscape if landscape
+                      else QPageLayout.Orientation.Portrait, width, height)
+
+
 def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
                      paper_key, qt_dpi, hw_margin_mm, report, scale_pct=100,
                      comments_forms=DOCUMENT, physical=False, *, page_progress=None,
@@ -600,139 +745,71 @@ def prerender_for_qt(pdf_path, model, pages, color_mode, scale_idx, orient_idx,
     No QPrinter usage here — Qt objects must stay on the GUI thread.
     Dimensions are computed directly from paper points × DPI / 72.
 
-    Returns (rendered_list, skipped_list).
-    rendered_list items: (pil_image, page_orient, target_w_px, target_h_px)
+    Returns (RasterPage list, skipped page numbers). With `on_page` each page
+    is handed over as it is drawn and the list stays empty.
     """
-
     # With the paper left to the printer there is no sheet to rasterise onto,
     # so each page is drawn at its own size and the printer places it. Falling
     # back to A4 here is what made an SRA3 job come out A4-sized.
     sheet = paper_size_pt(paper_key)
-    # Custom stock can be entered landscape-first. Orientation selects axes,
-    # independently of the order in which its dimensions were entered.
-    pw_pt, ph_pt = sorted(sheet) if sheet else (0.0, 0.0)
-    full_bleed   = hw_margin_mm < 0.5
-    margin_px    = 0 if full_bleed else max(0, int(hw_margin_mm / 25.4 * qt_dpi))
+    margin_px = 0 if hw_margin_mm < 0.5 else int(hw_margin_mm / 25.4 * qt_dpi)
+    rendered = []
+    produced = 0
+    pdfium_doc = None
 
-    def _target_dims(landscape, page_w_pt, page_h_pt):
-        if sheet:
-            w_pt, h_pt = (ph_pt, pw_pt) if landscape else (pw_pt, ph_pt)
-        else:
-            # No sheet was chosen, so the page is its own target: it goes out
-            # at the size it is, onto whatever the printer has loaded.
-            w_pt, h_pt = page_w_pt, page_h_pt
-        margin = margin_px if sheet else 0
-        w_px = max(1, int(w_pt * qt_dpi / 72) - 2 * margin)
-        h_px = max(1, int(h_pt * qt_dpi / 72) - 2 * margin)
-        return w_px, h_px
-
-    rendered    = []
-    skipped     = []
-    produced    = 0
-    pdfium_doc  = None
-    sub_tmp = prep_tmp = oriented_tmp = None
-
-    try:
+    with _temp_files() as temp:
         _check_progress(report)
-        # Same file the Ghostscript path sends: subset, then form values
-        # baked in and comments filtered. Rendering the original here
-        # showed filled fields (pdfium draws them) while the GS job
-        # printed them empty.
-        import tempfile, os
-        fd, sub_tmp = tempfile.mkstemp(suffix="_qt_sub.pdf"); os.close(fd)
-        fd, prep_tmp = tempfile.mkstemp(suffix="_qt_prep.pdf"); os.close(fd)
-        subset_skipped = write_subset_pdf(
-            pdf_path, model, pages, sub_tmp, page_progress=page_progress,
-            progress=report)
-        kept = [p for p in pages if (p + 1) not in subset_skipped]
-        skipped = list(subset_skipped)
-        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms, progress=report)
-        render_src = prep_tmp
-
+        source, kept, skipped = _prepared_subset(
+            temp, pdf_path, model, pages, comments_forms,
+            page_progress=page_progress, progress=report)
+        skipped = list(skipped)
         if physical and orient_idx == 0:
-            fd, oriented_tmp = tempfile.mkstemp(suffix="_qt_oriented.pdf")
-            os.close(fd)
-            _scale_pages(render_src, oriented_tmp, 1.0,
-                         orient_to=(pw_pt, ph_pt) if sheet else None,
-                         pages=kept, page_progress=page_progress, progress=report)
-            render_src = oriented_tmp
-
-        with _pdfium_lock:
-            pdfium_doc = _open_pdf(render_src)
-            n = len(pdfium_doc)
-        for i in range(n):
-            _check_progress(report)
-            orig_pos = kept[i] if i < len(kept) else i
-            stage = "Seite wird gerendert…"
-            if page_progress is None:
-                report(tr("Rendere Seite {i} / {total}…").format(i=i + 1, total=n))
-            page_update(page_progress, "render", kept, i, stage, steps=0)
-            try:
-                with _pdfium_lock:
-                    pdfpage = pdfium_doc[i]
-                    try:
-                        pdfw    = pdfpage.get_width()
-                        pdfh    = pdfpage.get_height()
-
-                        if physical and orient_idx == 0 and sheet:
-                            page_is_ls = False  # rotation is already in the pixels
-                        else:
-                            axes, _ = size_orientation(sheet, orient_idx, (pdfw, pdfh))
-                            if axes:
-                                page_is_ls = axes[0] > axes[1]
-                            else:
-                                page_is_ls = orient_idx == 2 or (orient_idx == 0 and pdfw > pdfh)
-                        page_orient = (QPageLayout.Orientation.Landscape
-                                       if page_is_ls
-                                       else QPageLayout.Orientation.Portrait)
-
-                        target_w, target_h = _target_dims(page_is_ls, pdfw, pdfh)
-
-                        scale = size_scale(
-                            (pdfw, pdfh), (target_w, target_h) if sheet else None,
-                            scale_idx, scale_pct, units_per_pt=qt_dpi / 72.0)
-
-                        bm  = pdfpage.render(scale=scale,
-                                            optimize_mode="print")
-                        try:
-                            stage = "Seitenbild wird für die Ausgabe vorbereitet…"
-                            page_update(page_progress, "render", kept, i, stage, 1, 2)
-                            pil = (bm.to_pil().convert("L") if color_mode == "mono"
-                                   else bm.to_pil().convert("RGB"))
-                        finally:
-                            bm.close()
-                    finally:
-                        pdfpage.close()
-
-                if physical and sheet and page_is_ls:
-                    # Send the selected landscape layout in portrait device
-                    # coordinates, just like the vector spool path. The whole
-                    # sheet turns, including any margins and clipping.
-                    pil = pil.transpose(Image.Transpose.ROTATE_270)
-                    page_orient = QPageLayout.Orientation.Portrait
-                    target_w, target_h = target_h, target_w
-            except Exception:
+            # Known stock: turn the content into portrait stock axes.
+            oriented = temp("_qt_oriented.pdf")
+            _scale_pages(source, oriented, 1.0, orient_to=sheet, pages=kept,
+                         page_progress=page_progress, progress=report)
+            source = oriented
+        try:
+            with _pdfium_lock:
+                pdfium_doc = _open_pdf(source)
+                total = len(pdfium_doc)
+            for i in range(total):
                 _check_progress(report)
-                logging.exception("Qt render: page %d", orig_pos + 1)
-                skipped.append(orig_pos + 1)
-                continue
+                position = kept[i] if i < len(kept) else i
+                if page_progress is None:
+                    report(tr("Rendere Seite {i} / {total}…").format(i=i + 1, total=total))
+                page_update(page_progress, "render", kept, i,
+                            "Seite wird gerendert…", steps=0)
+                preparing = "Seitenbild wird für die Ausgabe vorbereitet…"
+                try:
+                    with _pdfium_lock:
+                        page = pdfium_doc[i]
+                        try:
+                            item = _raster_page(
+                                page, sheet, orient_idx, scale_idx, scale_pct,
+                                qt_dpi, margin_px, gray=color_mode == "mono",
+                                physical=physical,
+                                on_rendered=lambda: page_update(
+                                    page_progress, "render", kept, i, preparing, 1, 2))
+                        finally:
+                            page.close()
+                except Exception:
+                    _check_progress(report)
+                    logging.exception("Qt render: page %d", position + 1)
+                    skipped.append(position + 1)
+                    continue
 
-            # Staging is part of output, so a failed write must fail the
-            # job instead of silently publishing fewer pages.
-            _check_progress(report)
-            item = (pil, page_orient, target_w, target_h)
-            if on_page is None:
-                rendered.append(item)
-            else:
-                on_page(item)
-            produced += 1
-            page_update(page_progress, "render", kept, i, stage, 2, 2)
-    finally:
-        with _pdfium_lock:
+                # Staging is part of output, so a failed write must fail the
+                # job instead of silently publishing fewer pages.
+                _check_progress(report)
+                (on_page or rendered.append)(item)
+                produced += 1
+                page_update(page_progress, "render", kept, i, preparing, 2, 2)
+        finally:
             if pdfium_doc is not None:
-                try: pdfium_doc.close()
-                except Exception: pass
-        unlink(sub_tmp, prep_tmp, oriented_tmp)
+                with _pdfium_lock:
+                    try: pdfium_doc.close()
+                    except Exception: pass
 
     if not produced:
         raise RuntimeError(tr("Keine Seiten konnten gerendert werden."))
@@ -767,6 +844,35 @@ def _scaling_options(scale_idx):
     return ["print-scaling=none"]
 
 
+def _transform_pages(src_path, dest_path, place, *, pages, page_progress, progress):
+    """Bake a placement into the content of every page.
+
+    `place(width, height)` gets the displayed size and answers
+    (matrix, sheet_width, sheet_height), the matrix mapping the displayed page
+    onto the sheet. The displayed size is the one that counts: the MediaBox is
+    the sheet a crop hid, and fitting that brought the hidden drawing back.
+    The matrix goes into the content, so filters need no /Rotate support.
+    """
+    import pikepdf
+    from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_mul,
+                               _visible_box, _visible_size, apply_visible_transform)
+    with pikepdf.open(src_path) as pdf:
+        if not pdf.pages:
+            raise RuntimeError(tr("Re-centre: keine Seiten."))
+        stage = "Seitenlayout wird angewendet…"
+        for i, page in enumerate(pdf.pages):
+            _check_progress(progress)
+            page_update(page_progress, "layout", pages, i, stage)
+            box = _visible_box(page)
+            matrix, sheet_w, sheet_h = place(*_visible_size(page))
+            display = _display_matrix(box, _inherited_rotate(page))
+            apply_visible_transform(page, pdf, _mat_mul(display, matrix), box,
+                                    sheet_w, sheet_h)
+            page_update(page_progress, "layout", pages, i, stage, 1)
+        _check_progress(progress)
+        pdf.save(dest_path)
+
+
 def _place_on_sheet(src_path, dest_path, paper_w_pt, paper_h_pt,
                     scale_idx, scale_pct, auto_orient=False, *,
                     physical=False, margin_pt=0.0, pages=(), page_progress=None,
@@ -780,50 +886,33 @@ def _place_on_sheet(src_path, dest_path, paper_w_pt, paper_h_pt,
     chooses sheet axes per displayed page. Physical output uses portrait
     feed coordinates and composes any turn before the document leaves us.
     """
-    import pikepdf
-    from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_mul,
-                               _visible_box, _visible_size, apply_visible_transform)
-    with pikepdf.open(src_path) as pdf:
-        if not pdf.pages:
-            raise RuntimeError(tr("Re-centre: keine Seiten."))
+    from tools.pagebox import _mat_mul
+
+    def place(width, height):
         # One factor per page: mixed sizes must not share the first page's.
-        # Fitted from the displayed size. The MediaBox is the sheet a crop
-        # hid, and fitting that brought the hidden drawing back.
-        for i, page in enumerate(pdf.pages):
-            _check_progress(progress)
-            stage = "Seitenlayout wird angewendet…"
-            page_update(page_progress, "layout", pages, i, stage)
-            box = _visible_box(page)
-            dw, dh = _visible_size(page)
-            display = _display_matrix(box, _inherited_rotate(page))
-            sheet_w, sheet_h = paper_w_pt, paper_h_pt
-            if physical and auto_orient:
-                sheet, turn = size_orientation((paper_w_pt, paper_h_pt),
-                                               0, (dw, dh), physical=True)
-                sheet_w, sheet_h = sheet
-                if turn:
-                    display = _mat_mul(display, _clockwise_turn(dw))
-                    dw, dh = dh, dw
-            elif auto_orient:
-                (sheet_w, sheet_h), _ = size_orientation(
-                    (paper_w_pt, paper_h_pt), 0, (dw, dh))
-            printable = (max(1.0, sheet_w - 2 * margin_pt),
-                         max(1.0, sheet_h - 2 * margin_pt))
-            factor = size_scale((dw, dh), printable, scale_idx, scale_pct)
-            w1, h1 = dw * factor, dh * factor
-            tx = (sheet_w - w1) / 2.0
-            ty = (sheet_h - h1) / 2.0
-            placed = _mat_mul(
-                display,
-                _mat_mul((factor, 0.0, 0.0, factor, 0.0, 0.0),
-                         (1.0, 0.0, 0.0, 1.0, tx, ty)))
-            if physical and sheet_w > sheet_h:
-                placed = _mat_mul(placed, _clockwise_turn(sheet_w))
-                sheet_w, sheet_h = sheet_h, sheet_w
-            apply_visible_transform(page, pdf, placed, box, sheet_w, sheet_h)
-            page_update(page_progress, "layout", pages, i, stage, 1)
-        _check_progress(progress)
-        pdf.save(dest_path)
+        matrix, sheet = _IDENTITY, (paper_w_pt, paper_h_pt)
+        if auto_orient:
+            sheet, turn = size_orientation(sheet, 0, (width, height), physical=physical)
+            if turn:
+                matrix = _clockwise_turn(width)
+                width, height = height, width
+        sheet_w, sheet_h = sheet
+        printable = (max(1.0, sheet_w - 2 * margin_pt),
+                     max(1.0, sheet_h - 2 * margin_pt))
+        factor = size_scale((width, height), printable, scale_idx, scale_pct)
+        matrix = _mat_mul(matrix, (factor, 0.0, 0.0, factor,
+                                   (sheet_w - width * factor) / 2.0,
+                                   (sheet_h - height * factor) / 2.0))
+        if physical and sheet_w > sheet_h:
+            matrix = _mat_mul(matrix, _clockwise_turn(sheet_w))
+            sheet_w, sheet_h = sheet_h, sheet_w
+        return matrix, sheet_w, sheet_h
+
+    _transform_pages(src_path, dest_path, place, pages=pages,
+                     page_progress=page_progress, progress=progress)
+
+
+_IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
 
 def _clockwise_turn(width):
@@ -838,30 +927,28 @@ def _scale_pages(src_path, dest_path, factor, orient_to=None, *, pages=(),
     CUPS can fit/shrink to the driver's actual imageable area. A missing stock
     size preserves the displayed axes, rather than guessing a target sheet.
     """
-    import pikepdf
-    from tools.pagebox import (_display_matrix, _inherited_rotate, _mat_mul,
-                               _visible_box, _visible_size, apply_visible_transform)
-    with pikepdf.open(src_path) as pdf:
-        if not pdf.pages:
-            raise RuntimeError(tr("Re-centre: keine Seiten."))
-        for i, page in enumerate(pdf.pages):
-            _check_progress(progress)
-            stage = "Seitenlayout wird angewendet…"
-            page_update(page_progress, "layout", pages, i, stage)
-            box = _visible_box(page)
-            dw, dh = _visible_size(page)
-            display = _display_matrix(box, _inherited_rotate(page))
-            _, turn = size_orientation(orient_to, 0, (dw, dh), physical=True)
-            if turn:
-                # Clockwise quarter turn in displayed PDF coordinates. Bake
-                # it into content; downstream filters need no /Rotate support.
-                display = _mat_mul(display, _clockwise_turn(dw))
-                dw, dh = dh, dw
-            placed = _mat_mul(display, (factor, 0.0, 0.0, factor, 0.0, 0.0))
-            apply_visible_transform(page, pdf, placed, box, dw * factor, dh * factor)
-            page_update(page_progress, "layout", pages, i, stage, 1)
-        _check_progress(progress)
-        pdf.save(dest_path)
+    from tools.pagebox import _mat_mul
+
+    def place(width, height):
+        matrix = _IDENTITY
+        _, turn = size_orientation(orient_to, 0, (width, height), physical=True)
+        if turn:
+            matrix = _clockwise_turn(width)
+            width, height = height, width
+        return (_mat_mul(matrix, (factor, 0.0, 0.0, factor, 0.0, 0.0)),
+                width * factor, height * factor)
+
+    _transform_pages(src_path, dest_path, place, pages=pages,
+                     page_progress=page_progress, progress=progress)
+
+
+def _staging_path(dest_path):
+    """An empty file beside the destination, to be renamed over it."""
+    fd, path = tempfile.mkstemp(
+        prefix=".folio-print-", suffix=".pdf",
+        dir=os.path.dirname(os.path.abspath(dest_path)))
+    os.close(fd)
+    return path
 
 
 def build_print_pdf(pdf_path, model, pages, dest_path, *,
@@ -877,86 +964,52 @@ def build_print_pdf(pdf_path, model, pages, dest_path, *,
     off for this target. Returns the 1-based page numbers that could not
     be read, the same list print_via_gs returns.
     """
-    import os
     import shutil
-    import tempfile
     report = report or (lambda *_a: None)
-    sub_tmp = prep_tmp = norm_tmp = placed_tmp = staged_tmp = None
+    gray = color_mode == "mono"
+    staged = None
     try:
-        sub_fd, sub_tmp = tempfile.mkstemp(suffix="_pdfsub.pdf")
-        os.close(sub_fd)
-        prep_fd, prep_tmp = tempfile.mkstemp(suffix="_pdfprep.pdf")
-        os.close(prep_fd)
-        report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
-        skipped = write_subset_pdf(
-            pdf_path, model, pages, sub_tmp, page_progress=page_progress,
-            progress=report)
-        kept = [p for p in pages if p + 1 not in skipped]
-        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms, progress=report)
-        src = prep_tmp
+        with _temp_files() as temp:
+            report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
+            src, kept, skipped = _prepared_subset(
+                temp, pdf_path, model, pages, comments_forms,
+                page_progress=page_progress, progress=report)
 
-        gs_bin = ghostscript_binary()
-        if color_mode == "mono" and not gs_bin:
-            raise RuntimeError(tr("Graustufen-PDF benötigt Ghostscript (gs)."))
-        if gs_bin:
-            norm_fd, norm_tmp = tempfile.mkstemp(suffix="_pdfnorm.pdf")
-            os.close(norm_fd)
-            report(tr("PDF wird geschrieben…"))
-            gs_cmd = [
-                gs_bin, "-dBATCH", "-dNOPAUSE", "-dQUIET",
-                "-sDEVICE=pdfwrite",
-                "-dAutoRotatePages=/None",
-                f"-dCompatibilityLevel={_GS_COMPAT}",
-                "-dPDFSETTINGS=/printer",
-                "-dEmbedAllFonts=true",
-                "-dSubsetFonts=true",
-            ]
-            if color_mode == "mono":
-                # The file is the output, so grayscale has to be in it.
-                # A paper job leaves the colour and asks the queue instead.
-                gs_cmd += ["-sColorConversionStrategy=Gray",
-                           "-sProcessColorModel=DeviceGray"]
-            else:
-                gs_cmd += ["-sColorConversionStrategy=LeaveColorUnchanged"]
-            gs_cmd += [f"-sOutputFile={norm_tmp}", src]
-            r = _normalize_pdf(gs_cmd, kept, page_progress, progress=report)
-            if r.returncode == 0 and os.path.getsize(norm_tmp) > 100:
-                src = norm_tmp
-            else:
-                if color_mode == "mono":
+            gs_bin = ghostscript_binary()
+            if gray and not gs_bin:
+                raise RuntimeError(tr("Graustufen-PDF benötigt Ghostscript (gs)."))
+            if gs_bin:
+                report(tr("PDF wird geschrieben…"))
+                normalized = temp("_pdfnorm.pdf")
+                if _rewrite(gs_bin, src, normalized, kept, page_progress, report,
+                            gray=gray):
+                    src = normalized
+                elif gray:
                     raise RuntimeError(tr(
                         "Ghostscript (gs) konnte das Graustufen-PDF nicht erstellen."))
-                logging.warning("print to pdf: ghostscript failed (rc=%s): %s",
-                                r.returncode, (r.stderr or "")[:300])
 
-        sheet = paper_size_pt(paper_key)
-        if sheet:
-            axes, _ = size_orientation(sheet, orient_idx, (0, 0))
-            placed_fd, placed_tmp = tempfile.mkstemp(suffix="_pdfplace.pdf")
-            os.close(placed_fd)
-            _place_on_sheet(src, placed_tmp, *axes,
-                            scale_idx, scale_pct, auto_orient=(orient_idx == 0),
-                            pages=kept, page_progress=page_progress, progress=report)
-            src = placed_tmp
-        elif scale_idx == FIXED and scale_pct and scale_pct != 100:
-            placed_fd, placed_tmp = tempfile.mkstemp(suffix="_pdfpct.pdf")
-            os.close(placed_fd)
-            _scale_pages(src, placed_tmp, scale_pct / 100.0,
-                         pages=kept, page_progress=page_progress, progress=report)
-            src = placed_tmp
+            sheet = paper_size_pt(paper_key)
+            if sheet:
+                axes, _ = size_orientation(sheet, orient_idx, (0, 0))
+                placed = temp("_pdfplace.pdf")
+                _place_on_sheet(src, placed, *axes,
+                                scale_idx, scale_pct, auto_orient=(orient_idx == 0),
+                                pages=kept, page_progress=page_progress, progress=report)
+                src = placed
+            elif scale_idx == FIXED and scale_pct and scale_pct != 100:
+                placed = temp("_pdfpct.pdf")
+                _scale_pages(src, placed, scale_pct / 100.0,
+                             pages=kept, page_progress=page_progress, progress=report)
+                src = placed
 
-        fd, staged_tmp = tempfile.mkstemp(
-            prefix=".folio-print-", suffix=".pdf",
-            dir=os.path.dirname(os.path.abspath(dest_path)))
-        os.close(fd)
-        shutil.copyfile(src, staged_tmp)
-        _check_progress(report)
-        _begin_handoff(report)
-        os.replace(staged_tmp, dest_path)
-        staged_tmp = None
-        return skipped
+            staged = _staging_path(dest_path)
+            shutil.copyfile(src, staged)
+            _begin_handoff(report)
+            publish_staged(staged, dest_path)
+            staged = None
+            return skipped
     finally:
-        unlink(sub_tmp, prep_tmp, norm_tmp, placed_tmp, staged_tmp)
+        unlink(staged)
 
 
 def write_raster_pdf(rendered, dest_path, dpi, *, pages=(), page_progress=None,
@@ -971,54 +1024,35 @@ def write_raster_pdf(rendered, dest_path, dpi, *, pages=(), page_progress=None,
     """
     if not rendered:
         raise RuntimeError(tr("Keine Seiten konnten gerendert werden."))
-    import os
-    import tempfile
     from reportlab.pdfgen import canvas
     from reportlab.lib.utils import ImageReader
     points_per_pixel = 72.0 / float(dpi or 72)
-    fd, staged = tempfile.mkstemp(
-        prefix=".folio-print-", suffix=".pdf",
-        dir=os.path.dirname(os.path.abspath(dest_path)))
-    os.close(fd)
-    published = False
+    staged = _staging_path(dest_path)
     try:
         pdf = canvas.Canvas(staged)
-        written = 0
+        stage = "Seite wird in die PDF-Datei geschrieben…"
         for i, (image, _orient, width, height) in enumerate(rendered):
             _check_progress(report)
-            stage = "Seite wird in die PDF-Datei geschrieben…"
             page_update(page_progress, "output", pages, i, stage, steps=0)
-            loaded = isinstance(image, (str, os.PathLike))
-            if loaded:
-                with Image.open(image) as src:
-                    image = src.copy()
-            try:
+            with raster_image(image) as pixels:
                 # A CUPS bitmap is already scaled to the printable area.
                 # It still needs the full stock around it for fixed-size feed.
                 sheet_w, sheet_h = sheet_pt or (
                     width * points_per_pixel, height * points_per_pixel)
-                image_w = image.width * points_per_pixel
-                image_h = image.height * points_per_pixel
+                image_w = pixels.width * points_per_pixel
+                image_h = pixels.height * points_per_pixel
                 pdf.setPageSize((sheet_w, sheet_h))
-                pdf.drawImage(ImageReader(image),
+                pdf.drawImage(ImageReader(pixels),
                               (sheet_w - image_w) / 2, (sheet_h - image_h) / 2,
                               width=image_w, height=image_h)
                 pdf.showPage()
-                written += 1
-                page_update(page_progress, "output", pages, i, stage, 1)
-            finally:
-                if loaded:
-                    image.close()
-        if not written:
-            raise RuntimeError(tr("Keine Seiten konnten gerendert werden."))
+            page_update(page_progress, "output", pages, i, stage, 1)
         pdf.save()
-        _check_progress(report)
         _begin_handoff(report)
-        os.replace(staged, dest_path)
-        published = True
+        publish_staged(staged, dest_path)
+        staged = None
     finally:
-        if not published:
-            unlink(staged)
+        unlink(staged)
 
 
 def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
@@ -1028,7 +1062,7 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
                   hw_margin_mm=0.0, *, page_progress=None):
     """Full-quality print via Ghostscript + CUPS/lp.
 
-    Ghostscript normalises, embeds fonts and applies the colour conversion.
+    Ghostscript normalises and embeds fonts. Colour is left to the printer.
     Who resizes the page depends on the mode, and only ever one of them does:
 
     * Automatic Fit/Shrink leave scaling to CUPS for the actual imageable area.
@@ -1042,100 +1076,69 @@ def print_via_gs(pdf_path, model, pages, copies, color_mode, collate, duplex,
     * "Feste Groesse" places each page at the requested percentage before
       normalisation. Ghostscript must not clip the unscaled page first.
     """
-    import tempfile, os
-
     # None = the operator left the paper to the printer. There is then no
     # sheet for this side to reason about, and nothing about it is sent: the
     # queue's own default applies, which is the only thing that can be right
     # for a size this application does not know.
-    oriented, _ = size_orientation(paper_size_pt(paper_key), orient_idx, (0, 0))
-    sheet = oriented is not None
-    pw_pt, ph_pt = oriented if sheet else (0.0, 0.0)
-
-    sub_tmp = prep_tmp = norm_tmp = None
-    scaled_tmps = []
-    try:
-        sub_fd, sub_tmp = tempfile.mkstemp(suffix="_sub.pdf")
-        os.close(sub_fd)
-        prep_fd, prep_tmp = tempfile.mkstemp(suffix="_prep.pdf")
-        os.close(prep_fd)
+    sheet, _ = size_orientation(paper_size_pt(paper_key), orient_idx, (0, 0))
+    with _temp_files() as temp:
         _check_progress(report)
         report(tr("Seiten zusammenstellen… ({count})").format(count=len(pages)))
-        skipped = write_subset_pdf(
-            pdf_path, model, pages, sub_tmp, page_progress=page_progress,
-            progress=report)
-        kept = [p for p in pages if (p + 1) not in skipped]
-        prepare_print_pdf(sub_tmp, prep_tmp, comments_forms, progress=report)
-        print_src = prep_tmp
+        print_src, kept, skipped = _prepared_subset(
+            temp, pdf_path, model, pages, comments_forms,
+            page_progress=page_progress, progress=report)
 
-        fixed_sheet = sheet and (scale_idx == FIXED or orient_idx != 0)
-        if fixed_sheet:
-            placed_fd, placed_tmp = tempfile.mkstemp(suffix="_oriented.pdf")
-            os.close(placed_fd)
-            scaled_tmps.append(placed_tmp)
+        placed_here = sheet is not None and (scale_idx == FIXED or orient_idx != 0)
+        if placed_here:
+            placed = temp("_oriented.pdf")
             margin_pt = hw_margin_mm * 72 / 25.4 if hw_margin_mm >= 0.5 else 0.0
-            _place_on_sheet(print_src, placed_tmp, pw_pt, ph_pt,
+            _place_on_sheet(print_src, placed, *sheet,
                             scale_idx, scale_pct, auto_orient=(orient_idx == 0),
                             physical=True, margin_pt=margin_pt,
                             pages=kept, page_progress=page_progress, progress=report)
-            print_src = placed_tmp
+            print_src = placed
         elif orient_idx == 0 or (scale_idx == FIXED and scale_pct != 100):
-            fd, orientation_tmp = tempfile.mkstemp(suffix="_print_orientation.pdf")
-            os.close(fd)
-            scaled_tmps.append(orientation_tmp)
-            factor = scale_pct / 100.0 if scale_idx == FIXED and not sheet else 1.0
-            _scale_pages(print_src, orientation_tmp, factor,
-                         orient_to=oriented if orient_idx == 0 else None,
+            # A percentage only arrives here without a known sheet.
+            oriented = temp("_print_orientation.pdf")
+            _scale_pages(print_src, oriented,
+                         scale_pct / 100.0 if scale_idx == FIXED else 1.0,
+                         orient_to=sheet if orient_idx == 0 else None,
                          pages=kept, page_progress=page_progress, progress=report)
-            print_src = orientation_tmp
+            print_src = oriented
 
         gs_bin = ghostscript_binary()
         if gs_bin:
-            norm_fd, norm_tmp = tempfile.mkstemp(suffix="_norm.pdf")
-            os.close(norm_fd)
             report(tr("Ghostscript: Normalisierung und Skalierung…"))
-
-            gs_cmd = [
-                gs_bin, "-dBATCH", "-dNOPAUSE", "-dQUIET",
-                "-sDEVICE=pdfwrite",
-                "-dAutoRotatePages=/None",
-                f"-dCompatibilityLevel={_GS_COMPAT}",
-                "-dPDFSETTINGS=/printer",
-                "-dEmbedAllFonts=true",
-                "-dSubsetFonts=true",
-                "-dCompressFonts=true",
-                "-dDetectDuplicateImages=true",
-            ]
-            # Colour handling. Colour conversion used to be offered here
-            # (CMYK / sRGB re-computation via pdfwrite) and was removed with
-            # the Farbraum dropdown; the data always leaves this path as it
-            # is. "Graustufen" deliberately does NOT convert the PDF here
-            # either — it used to, and that destroyed the colour in the
-            # spooled file: the job was monochrome for good, so a queue that
-            # was later re-routed, or settings picked on another machine,
-            # could never bring the colour back. Mono is requested as a CUPS
-            # job option instead (see print-color-mode below) and the printer
-            # does the conversion, exactly as Evince, Chrome and Acrobat do
-            # it.
-            gs_cmd += ["-sColorConversionStrategy=LeaveColorUnchanged"]
-
-            gs_cmd += [f"-sOutputFile={norm_tmp}", print_src]
-            # 240s: a whole-document colour re-conversion, not a query — the
-            # slowest thing this file waits on.
-            r = _normalize_pdf(gs_cmd, kept, page_progress, progress=report)
-            if r.returncode == 0 and os.path.getsize(norm_tmp) > 100:
-                print_src = norm_tmp
-            else:
-                logging.warning("GS normalization failed (rc=%d): %s",
-                                r.returncode, r.stderr[:300])
+            normalized = temp("_norm.pdf")
+            if _rewrite(gs_bin, print_src, normalized, kept, page_progress, report):
+                print_src = normalized
 
         submit_pdf_to_cups(print_src, copies, color_mode, collate, duplex,
-                           duplex_edge, printer_name, FIXED if fixed_sheet else scale_idx,
+                           duplex_edge, printer_name, FIXED if placed_here else scale_idx,
                            paper_key, report, paper_source=paper_source)
         return skipped
 
-    finally:
-        unlink(sub_tmp, prep_tmp, norm_tmp, *scaled_tmps)
+
+def _sides_options(duplex, duplex_edge):
+    """The lp options for one- or two-sided output, always said out loud.
+
+    Emit BOTH the IPP attribute AND the PPD driver keyword. Driverless/IPP
+    queues (e.g. the Xerox) honour `sides`; the EPSON/Brother-style PPD filters
+    read the `Duplex` keyword and otherwise fall back to the queue's stored
+    default — which is what made portrait backs come out tumbled (short edge)
+    even though we asked for long edge. CUPS ignores whichever the driver does
+    not understand.
+
+    One-sided is said as well, rather than nothing. Sending nothing leaves the
+    queue's own default in force, and a queue defaulted to duplex — the usual
+    office setting — then printed both sides however the box was left. GTK's
+    print dialog and Qt's CUPS plugin both send one-sided explicitly.
+    """
+    if not duplex:
+        return ["sides=one-sided", "Duplex=None"]
+    if duplex_edge == "short":
+        return ["sides=two-sided-short-edge", "Duplex=DuplexTumble"]
+    return ["sides=two-sided-long-edge", "Duplex=DuplexNoTumble"]
 
 
 def submit_pdf_to_cups(print_src, copies, color_mode, collate, duplex, duplex_edge,
@@ -1156,31 +1159,9 @@ def submit_pdf_to_cups(print_src, copies, color_mode, collate, duplex, duplex_ed
         # apply orientation-requested as another rotation (e.g. the C70).
         cmd += ["-o", "pdfAutoRotate=false", "-o", "landscape=false"]
 
-    if duplex:
-        # Emit BOTH the IPP attribute AND the PPD driver keyword.
-        # Driverless/IPP queues (e.g. the Xerox) honour `sides`; the
-        # EPSON/Brother-style PPD filters read the `Duplex` keyword and
-        # otherwise fall back to the queue's stored default — which is
-        # what made portrait backs come out tumbled (short edge) even
-        # though we asked for long edge. Both values are synonyms, and
-        # CUPS ignores whichever the driver doesn't understand, so
-        # sending both is safe and forces the correct binding edge.
-        if duplex_edge == "short":
-            cmd += ["-o", "sides=two-sided-short-edge",
-                    "-o", "Duplex=DuplexTumble"]
-        else:
-            cmd += ["-o", "sides=two-sided-long-edge",
-                    "-o", "Duplex=DuplexNoTumble"]
-    else:
-        # Say one-sided, rather than saying nothing. Sending nothing leaves
-        # the queue's own default in force, and a queue defaulted to duplex
-        # — which is the usual office setting, and what `lpoptions -d
-        # printer -o sides=two-sided-long-edge` leaves behind — then printed
-        # both sides however the box was left. Unticking it did nothing.
-        #
-        # Both spellings again, for the same reason as above. GTK's print
-        # dialog and Qt's CUPS plugin both send one-sided explicitly.
-        cmd += ["-o", "sides=one-sided", "-o", "Duplex=None"]
+    for opt in _sides_options(duplex, duplex_edge):
+        cmd += ["-o", opt]
+
     # Force the colour mode explicitly so this job overrides the
     # printer's system-wide default (e.g. a queue whose default is
     # monochrome must still print in colour when the user picks "Farbe").

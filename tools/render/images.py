@@ -12,7 +12,6 @@ decides when an image already in hand can be scaled instead of re-rendered —
 shrinking a finer render is supersampling and looks the same, enlarging a
 coarser one does not.
 """
-import io
 from PyQt6.QtGui import QPixmap, QImage, QColor, QPainter
 from tools.theme import _TV
 from tools.render.placeholder import paint_page_number
@@ -57,13 +56,30 @@ def _good_enough(cached_scale, wanted_scale):
     return cached_scale >= wanted_scale * (1.0 - _SCALE_EPS)
 
 
+def pil_to_qimage(pil) -> QImage:
+    """Convert a PIL image to a QImage that owns its pixels. Any thread.
+
+    Straight from the pixels, not through an encoded copy: Qt's image reader
+    refuses anything over 256 MB and answers with a null image, so an A3 page
+    at 600 dpi was drawn as nothing and printed as a blank sheet.
+    """
+    if pil.mode == "L":
+        fmt, channels = QImage.Format.Format_Grayscale8, 1
+    elif pil.mode == "RGB":
+        fmt, channels = QImage.Format.Format_RGB888, 3
+    else:
+        pil, fmt, channels = pil.convert("RGBA"), QImage.Format.Format_RGBA8888, 4
+    data = pil.tobytes()
+    image = QImage(data, pil.width, pil.height, pil.width * channels, fmt).copy()
+    if image.isNull():
+        raise MemoryError(f"no memory for a {pil.width} × {pil.height} image")
+    return image
+
+
 def pil_to_qpixmap(pil) -> QPixmap:
-    """Convert a PIL image to a QPixmap via an in-memory PNG. GUI thread only
-    (QPixmap must not be created off the main thread)."""
-    buf = io.BytesIO()
-    pil.save(buf, "PNG")
-    buf.seek(0)
-    return QPixmap.fromImage(QImage.fromData(buf.read()))
+    """Convert a PIL image to a QPixmap. GUI thread only (QPixmap must not be
+    created off the main thread)."""
+    return QPixmap.fromImage(pil_to_qimage(pil))
 
 
 def _error_placeholder(page_index, width):
