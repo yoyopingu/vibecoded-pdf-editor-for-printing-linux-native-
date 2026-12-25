@@ -12,11 +12,15 @@ from tests.support import FX, _TMP, _app, _open, _page_labels, _settle, _spin, _
 
 
 def _pdfium_dims(path, index=0):
-    doc = pdfium.PdfDocument(path)
-    try:
-        return doc[index].get_width(), doc[index].get_height()
-    finally:
-        doc.close()
+    from tools.render.document_cache import PDFIUM_LOCK
+
+    # Earlier manager tests can still have thumbnail renders in flight.
+    with PDFIUM_LOCK, pdfium.PdfDocument(path) as doc:
+        page = doc[index]
+        try:
+            return page.get_width(), page.get_height()
+        finally:
+            page.close()
 
 
 def test_rotation_reaches_the_tools():
