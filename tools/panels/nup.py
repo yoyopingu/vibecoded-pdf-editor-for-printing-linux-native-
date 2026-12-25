@@ -14,6 +14,7 @@ from tools.panels._imposition import (_slot_placement, _flatten_annots,
                                       form_factory, full_scale_problem,
                                       require_source_page)
 from tools.panels._press_boxes import PagePreparation, _intersection, declared_piece_boxes
+from tools.render.document_cache import _stat_key
 
 
 def _nup_sheet_count(n_pages, n_slot, mode):
@@ -243,6 +244,9 @@ class NUpSettings:
 def write_nup(src, out, pages, representative, settings, report):
     """Measure and validate the captured view before replacing any output."""
     report.check()
+    revision = _stat_key(src)
+    if revision is None:
+        raise ValueError(tr("Eine Quelldatei wurde während der Vorbereitung geändert."))
     with pikepdf.open(src) as pdf:
         pages = list(pages)
         if not pages:
@@ -273,6 +277,10 @@ def write_nup(src, out, pages, representative, settings, report):
         _, summary = _build_nup(src, staged, positions, layout.params, cells, report,
                                 layout=layout, sources=sources)
         report.check()
+        # Measurement and imposition open the file separately. A replacement
+        # between them could apply one document's boxes to another's artwork.
+        if _stat_key(src) != revision:
+            raise ValueError(tr("Eine Quelldatei wurde während der Vorbereitung geändert."))
         os.replace(staged, out)
     return out, summary
 

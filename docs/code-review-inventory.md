@@ -81,9 +81,9 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/panels/crop_resize.py`
 - [x] `tools/panels/export_file.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [x] `tools/panels/forms.py` — 2026-12-25; see forms, booklet and window controls pass in progress record.
-- [ ] `tools/panels/grayscale.py`
+- [x] `tools/panels/grayscale.py` — 2026-12-25; see grayscale, N-up and canvas pass in progress record.
 - [x] `tools/panels/impose.py` — 2026-12-25; see forms, booklet and window controls pass in progress record.
-- [ ] `tools/panels/nup.py`
+- [x] `tools/panels/nup.py` — 2026-12-25; see grayscale, N-up and canvas pass in progress record.
 - [x] `tools/panels/ocr.py` — 2026-12-25; see print content, OCR and prepress verification pass in progress record.
 - [x] `tools/panels/page_numbers.py` — 2026-12-25; see page preparation and sidebar output pass in progress record.
 - [x] `tools/panels/pdfx.py` — 2026-12-25; see PDF/X and merge view pass in progress record.
@@ -127,7 +127,7 @@ No past work has been promoted to a complete review without evidence.
 
 - [ ] `tools/viewer/__init__.py`
 - [x] `tools/viewer/box_overlay.py` — 2026-12-25; see viewer controls pass in progress record.
-- [ ] `tools/viewer/canvas.py`
+- [x] `tools/viewer/canvas.py` — 2026-12-25; see grayscale, N-up and canvas pass in progress record.
 - [x] `tools/viewer/dimensions.py` — 2026-12-25; see viewer controls pass in progress record.
 - [x] `tools/viewer/document_tabs.py` — 2026-12-25; see forms, booklet and window controls pass in progress record.
 - [ ] `tools/viewer/manage.py`

@@ -20,6 +20,49 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Grayscale, N-up and canvas pass — 2026-12-25
+
+Read `tools/panels/grayscale.py` through classification, thumbnail and scan
+ownership, scan-to-conversion handoff, Ghostscript retries, visual checks and
+staged publication. A stale scan page count previously truncated a longer
+source during assembly. Source, converted subset and retry counts are now
+checked; a source revision change prevents publication, and a delayed
+conversion rechecks the current page-manager snapshot and source revision.
+Page-by-page assembly drops the form catalog, so documents with form fields or
+widgets now fail rather than lose them; selected pages with annotations also
+fail conservatively because Ghostscript may discard or bake them. Existing
+destinations remain intact. This may block documents whose annotations could
+otherwise be safely handled. Unselected non-widget annotations, links and
+document-level metadata have not been comprehensively verified through page
+assembly. Colour detection and visual damage checks are heuristics, not proof
+of unchanged appearance; the process-wide GC and PDFium lock concern below
+remains, and retry subprocesses can hold that lock for a long time. A source
+could still change after the final revision check and before publication.
+
+Read `tools/panels/nup.py` through sheet ordering, preparation geometry,
+marks, Form XObjects, validation and staged writing, with its crop/printing
+callers and N-up tests. The writer now refuses publication if its source was
+replaced between measurement and building. A final stat comparison is not an
+immutable source snapshot and cannot rule out every concurrent modification.
+**Remaining geometry issue:** source `/UserUnit` is not incorporated into
+N-up's physical size calculations; automatic stock and 100% placement can
+therefore be wrong. Coordinate a fix with crop/scale and print preview/output
+before claiming physical-size correctness. Annotation flattening is shared
+with booklet and still depends on the underlying appearance renderer.
+
+Read `tools/viewer/canvas.py` through painting, selection, crop, text-edit
+and guide interactions. Double-click word selection now uses glyph-item
+indices when an item contains multiple characters and does not select text
+in crop or text-edit mode. More complex shaped and bidirectional text remains
+dependent on the renderer's item order and bounding boxes.
+
+The grayscale, N-up, N-up marks, miscellaneous-tool and hygiene modules
+passed 134 tests; canvas selection, crop, text editing and hygiene passed 22.
+The inventory was reconciled with the application Python tree and now records
+68 reviewed of 94 files; that count is not risk or project coverage. Printing,
+crop/scale, shared panel infrastructure and most large viewer/manager modules
+remain unchecked as whole files.
+
 ### Print content, OCR and prepress verification pass — 2026-12-25
 
 Read `tools/printing/content.py` through annotation selection, printable marks,

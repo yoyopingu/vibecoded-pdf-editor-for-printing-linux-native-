@@ -1032,7 +1032,7 @@ def test_partial_temp_allocation_is_cleaned_up():
             page = document.add_blank_page()
             page.obj[Name('/Annots')] = Array()
             verify(lambda: _imposition._flatten_annots(document))
-        verify(lambda: grayscale._grey_vector('gs', 'source.pdf', 'out.pdf',
+        verify(lambda: grayscale._grey_vector('gs', FX['single'], 'out.pdf',
                                                {0}, 1, null_progress()))
         with patch.object(pdfx, 'require_ghostscript', return_value='gs'), \
              patch.object(pdfx, '_conversion_reason', return_value='conversion required'):

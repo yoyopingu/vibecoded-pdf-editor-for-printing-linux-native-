@@ -23,7 +23,7 @@ from tools.leased_render import LeasedThumbTask as _LeasedThumbTask
 from tools.panels._shared import compact_number
 from tools.pageverify import BLACKOUT_LIMIT, conversion_damage
 from tools.panels._verify import _page_luma, _verify_pages_intact
-from tools.render.document_cache import open_document as _open_pdf
+from tools.render.document_cache import open_document as _open_pdf, _stat_key
 from tools.thumbnail_size import default_card_width, card_height
 from tools.preview_status import PreviewStatusBar
 from tools.scrollbar import use_slim_scrollbars
@@ -138,6 +138,9 @@ def _grey_retry_page(gs_bin, src, index, report):
                        text=True, errors="replace", timeout=300)
         if r.returncode != 0 or not os.path.getsize(grey):
             return None
+        with pikepdf.open(grey) as result:
+            if len(result.pages) != 1:
+                return None
         blacked, vanished = conversion_damage(
             _page_luma(src, index), _page_luma(grey, 0))
         if blacked > BLACKOUT_LIMIT or vanished > BLACKOUT_LIMIT:
@@ -176,6 +179,9 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
     repaired = {}
     grey_tmp = sub_tmp = batch_tmp = batch_grey = None
     try:
+        revision = _stat_key(src)
+        if revision is None:
+            raise ValueError(tr("Eine Quelldatei wurde während der Vorbereitung geändert."))
         fd, grey_tmp = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
         fd, sub_tmp = tempfile.mkstemp(suffix=".pdf"); os.close(fd)
         sel = sorted(selected)
@@ -184,7 +190,31 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
         # alone cuts the Ghostscript run from 15 s to 3 s — and the colour
         # pages never risk being altered by the colour conversion either.
         with pikepdf.open(src) as pdf, pikepdf.Pdf.new() as sub:
+            if len(pdf.pages) != n_pages:
+                raise ValueError(tr(
+                    'Seitenzahl stimmt nicht: {p0} statt {p1} — die Datei wurde nicht gespeichert.'
+                ).format(p0=len(pdf.pages), p1=n_pages))
+            # Page-by-page assembly cannot preserve the document form tree,
+            # and Ghostscript may discard or bake selected annotations.
+            # Refuse these inputs until their interactive content can be
+            # preserved reliably, including widgets on unselected pages.
+            acro = pdf.Root.get('/AcroForm')
+            if acro is not None and (acro.get('/Fields') or '/XFA' in acro):
+                raise ValueError(tr("Graustufen kann interaktive Formularfelder nicht erhalten. Bitte diese vor der Konvertierung einbetten oder entfernen."))
+            for index, page in enumerate(pdf.pages):
+                annots = page.obj.get('/Annots')
+                if annots is None:
+                    continue
+                if (not isinstance(annots, pikepdf.Array) or
+                        any(not isinstance(annot, pikepdf.Dictionary) for annot in annots)):
+                    raise ValueError(tr("Anmerkungen auf Seite {p0} konnten nicht geprüft werden.").format(p0=index + 1))
+                if any(str(annot.get('/Subtype', '')) == '/Widget' for annot in annots):
+                    raise ValueError(tr("Graustufen kann interaktive Formularfelder nicht erhalten. Bitte diese vor der Konvertierung einbetten oder entfernen."))
+                if index in selected and annots:
+                    raise ValueError(tr("Seite {p0} enthält Anmerkungen, die bei der Graustufen-Konvertierung verloren gehen könnten. Bitte diese vorher einbetten oder entfernen.").format(p0=index + 1))
             for i in sel:
+                if i < 0 or i >= n_pages:
+                    raise ValueError(tr("Eine Quelldatei wurde während der Vorbereitung geändert."))
                 sub.pages.append(pdf.pages[i])
             sub.save(sub_tmp)
 
@@ -222,11 +252,18 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
         # converted page is compared against a greyscale render of the original
         # and no page that failed that comparison is ever written out.
         with pikepdf.open(src) as _s:
-            n = min(n_pages, len(_s.pages))
+            n = len(_s.pages)
+            if n != n_pages:
+                raise ValueError(tr(
+                    'Seitenzahl stimmt nicht: {p0} statt {p1} — die Datei wurde nicht gespeichert.'
+                ).format(p0=n, p1=n_pages))
         with pikepdf.open(grey_tmp) as _g:
             n_grey = len(_g.pages)
-        convertible = {orig for orig, pos in orig_to_sub.items()
-                       if orig < n and pos < n_grey}
+        if n_grey != len(sel):
+            raise ValueError(tr(
+                'Seitenzahl stimmt nicht: {p0} statt {p1} — die Datei wurde nicht gespeichert.'
+            ).format(p0=n_grey, p1=len(sel)))
+        convertible = set(sel)
         report(tr("Konvertierte Seiten prüfen …"))
         damaged = {}
         batch_repaired = {}   # orig_idx -> position in batch_grey
@@ -273,6 +310,9 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
                         r = report.run(_grey_cmd(gs_bin, batch_tmp, batch_grey),
                                        text=True, errors="replace", timeout=900)
                         if r.returncode == 0 and os.path.exists(batch_grey) and os.path.getsize(batch_grey) > 0:
+                            with pikepdf.open(batch_grey) as batch_result:
+                                if len(batch_result.pages) != len(damaged_sorted):
+                                    raise ValueError("unexpected batch retry page count")
                             # batch_tmp positions align 1:1 with batch_grey
                             # positions (both built from damaged_sorted order) —
                             # see the sub_tmp comment above for why we can't
@@ -315,9 +355,13 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
             out_pdf  = stack.enter_context(pikepdf.Pdf.new())
             fixed_pdfs = {i: stack.enter_context(pikepdf.open(p))
                           for i, p in repaired.items()}
-            # Never index past either document: the scan's page count can be
-            # stale, and Ghostscript can return fewer pages than it was given.
-            n_conv = missing = 0
+            # Validate again before assembly in case the source changed while
+            # Ghostscript or the visual checks were running.
+            if len(src_pdf.pages) != n:
+                raise ValueError(tr(
+                    'Seitenzahl stimmt nicht: {p0} statt {p1} — die Datei wurde nicht gespeichert.'
+                ).format(p0=len(src_pdf.pages), p1=n))
+            n_conv = 0
             for i in range(n):
                 report.check()
                 if i in selected:
@@ -330,9 +374,7 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
                     if i in convertible and i not in damaged:
                         out_pdf.pages.append(grey_pdf.pages[orig_to_sub[i]]); n_conv += 1
                         continue
-                    if i not in damaged:
-                        missing += 1    # Ghostscript returned fewer pages
-                # Anything damaged, missing or unselected keeps the original
+                # Anything damaged or unselected keeps the original
                 # exactly — a colour page is a nuisance, a black one is a reprint.
                 out_pdf.pages.append(src_pdf.pages[i])
             # Save beside the target and rename over it, so a failure part way
@@ -343,18 +385,14 @@ def _grey_vector(gs_bin, src, out, selected, n_pages, report):
             try:
                 out_pdf.save(out_tmp)
                 report.check()
+                if _stat_key(src) != revision:
+                    raise ValueError(tr("Eine Quelldatei wurde während der Vorbereitung geändert."))
                 os.replace(out_tmp, out)
             except Exception:
                 with contextlib.suppress(OSError): os.remove(out_tmp)
                 raise
         msg = (f"{n_conv} {tr('Seite(n) konvertiert (vektorbasiert)')}, "
                f"{n - n_conv} {tr('unveraendert')}")
-        if missing:
-            msg += "  — " + tr(
-                '{p0} Seite(n) konnte Ghostscript nicht umwandeln und blieben farbig.'
-            ).format(p0=missing)
-        if n < n_pages:
-            msg += "  — " + tr('Dokument hat nur {p0} Seiten.').format(p0=n)
         if batch_repaired or repaired:
             total_retry = len(batch_repaired) + len(repaired)
             msg += "  — " + tr(
@@ -595,6 +633,7 @@ class GrayscalePanel(BasePanel):
         self._last_click   = None
         self._already_grey = set()
         self._scanned_path = ""
+        self._scanned_revision = None
         self._scanning     = False
         # Shared thumbnail pipeline — same cache as PageGrid, same render queue
         self._grey_thumb_gen  = 0
@@ -763,6 +802,7 @@ class GrayscalePanel(BasePanel):
             self._rescan_timer.stop()
             self._page_data.clear()
             self._scanned_path = ""
+            self._scanned_revision = None
             self._grey_thumb_gen += 1
             for task in self._grey_thumb_tasks:
                 task.cancel()
@@ -1101,10 +1141,11 @@ class GrayscalePanel(BasePanel):
         self._scanning = True
         thr = self.thr.value()
         document = (state.current_pdf, model)
+        revision = _stat_key(src)
         try:
             self.run_async(
                 lambda report: _scan_pages(src, thr, report),
-                on_done=lambda result: self._scan_done(src, document, result, then),
+                on_done=lambda result: self._scan_done(src, document, result, then, revision),
                 on_error=self._scan_failed,
                 busy_label="Seiten analysieren …",
                 source_paths=(src,),
@@ -1119,12 +1160,17 @@ class GrayscalePanel(BasePanel):
         if not busy:
             self._scanning = False
 
-    def _scan_done(self, src, document, result, then=None):
+    def _scan_done(self, src, document, result, then=None, revision=None):
         self._scanning = False
         # Document tabs stay usable during a scan. Discard a result for a
         # different tab, especially a scan requested as part of conversion.
         state = AppState.get()
         if document != (state.current_pdf, state.page_model):
+            return
+        if revision is None or _stat_key(src) != revision:
+            self.log.log(tr("Eine Quelldatei wurde während der Vorbereitung geändert."),
+                         error=True)
+            self._rescan_timer.start(300)
             return
         hists, already_grey = result
         self._page_data[:] = hists
@@ -1132,6 +1178,7 @@ class GrayscalePanel(BasePanel):
         self._set_card_cursors()        # now that it is known which are fixed
         self._reclassify()              # which paints the borders itself
         self._scanned_path = src
+        self._scanned_revision = revision
         if then is not None:
             # Next event-loop turn, not straight away: the job's `finished`
             # signal is already queued behind us, and it re-enables the run
@@ -1152,7 +1199,8 @@ class GrayscalePanel(BasePanel):
 
     def _run_action(self):
         src = self.require_pdf()
-        if self._scanned_path != src or not self._page_data:
+        if (self._scanned_path != src or not self._page_data
+                or self._scanned_revision != _stat_key(src)):
             # Nothing analysed yet. Scan first and convert when it comes back —
             # the conversion needs the classification the scan produces.
             self._scan(then=self._convert_after_scan)
@@ -1161,7 +1209,9 @@ class GrayscalePanel(BasePanel):
 
     def _convert_after_scan(self):
         try:
-            self._convert()
+            # Recheck the snapshot: page-manager edits can occur while the
+            # scan runs, without changing the document tab or model object.
+            self._run_action()
         except (ValueError, RuntimeError) as e:
             # Raised from a timer callback rather than from _run_action, so
             # _safe_run is not there to turn it into a log line.

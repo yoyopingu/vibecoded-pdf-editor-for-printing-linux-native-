@@ -588,6 +588,40 @@ def test_imposition_refuses_missing_source_pages_instead_of_blank_slots():
                 assert stream.read() == b"existing output"
 
 
+def test_nup_does_not_publish_when_source_changes_after_measurement():
+    import shutil
+    import tempfile
+    from unittest.mock import patch
+    from tools.panels import nup
+
+    settings = nup.NUpSettings(2, 1, 0, (0, 0, 0, 0), (0, 0),
+                                (600, 300), "fit", False, False)
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        src = os.path.join(folder, 'source.pdf')
+        out = os.path.join(folder, 'output.pdf')
+        shutil.copyfile(FX['normal'], src)
+        with open(out, 'wb') as stream:
+            stream.write(b'existing output')
+        real_build = nup._build_nup
+
+        def replace_source(*args, **kwargs):
+            result = real_build(*args, **kwargs)
+            replacement = os.path.join(folder, 'replacement.pdf')
+            shutil.copyfile(FX['normal'], replacement)
+            os.replace(replacement, src)
+            return result
+
+        with patch.object(nup, '_build_nup', side_effect=replace_source):
+            try:
+                nup.write_nup(src, out, [0], 0, settings, null_progress())
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('changed source was accepted')
+        with open(out, 'rb') as stream:
+            assert stream.read() == b'existing output'
+
+
 def test_tools_see_the_page_manager():
     """Tools must process the document "Seiten verwalten" is showing. The page
     order, rotations and inserted pages live in an in-memory PageModel until the

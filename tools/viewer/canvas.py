@@ -450,16 +450,18 @@ class PdfPageCanvas(GuideSurface, QWidget):
 
     def mouseDoubleClickEvent(self, e):
         """Doppelklick: ganzes Wort auswählen."""
+        if self._crop_mode or self._text_edit_mode or e.button() != Qt.MouseButton.LeftButton:
+            return
         idx = self._char_at(e.position().toPoint())
         if idx < 0 or not self._chars:
             return
-        text = "".join(c for c, *_ in self._chars)
-        # Wort-Grenzen suchen
+        # A text item can contain more than one Unicode character (for
+        # example a ligature). Keep selection indices in item coordinates.
         start = idx
-        while start > 0 and text[start-1] not in " \t\r\n":
+        while start > 0 and not self._chars[start - 1][0].isspace():
             start -= 1
         end = idx
-        while end < len(text)-1 and text[end+1] not in " \t\r\n":
+        while end < len(self._chars) - 1 and not self._chars[end + 1][0].isspace():
             end += 1
         self._sel_start = start
         self._sel_end   = end

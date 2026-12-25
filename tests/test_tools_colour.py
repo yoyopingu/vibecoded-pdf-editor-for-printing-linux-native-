@@ -138,6 +138,32 @@ def test_stopped_greyscale_scan_can_be_started_again():
         _dispose(panel)
 
 
+def test_greyscale_rechecks_snapshot_after_scan_before_conversion():
+    from tools.app_state import AppState
+    from tools.panels.grayscale import _NEUTRAL_HIST
+    from tools.render.document_cache import _stat_key
+
+    source = _grey_fixture()
+    _open(source)
+    panel = GrayscalePanel()
+    panel._build_preview(1)
+    snapshot = [source]
+    calls = []
+    panel.require_pdf = lambda: snapshot[0]
+    panel._scan = lambda then=None: calls.append(('rescan', then))
+    panel._convert = lambda: calls.append(('convert', None))
+    state = AppState.get()
+    try:
+        panel._scan_done(snapshot[0], (state.current_pdf, state.page_model),
+                         ([_NEUTRAL_HIST], set()), panel._convert_after_scan,
+                         _stat_key(source))
+        snapshot[0] = 'after.pdf'
+        _spin(20)
+        assert len(calls) == 1 and calls[0][0] == 'rescan'
+    finally:
+        _dispose(panel)
+
+
 def test_colour_inspection_and_greyscale_scan_report_snapshot_failure():
     for cls, action in ((ColourProfilePanel, "_inspect"), (GrayscalePanel, "_scan")):
         panel = cls()
@@ -278,6 +304,103 @@ def test_greyscale_cancelled_retry_cleans_temporary_files():
             else:
                 raise AssertionError('cancelled retry did not stop')
         assert os.listdir(folder) == []
+
+
+def test_greyscale_rejects_stale_or_truncated_page_counts():
+    import tempfile
+    from unittest.mock import patch
+    from pypdf import PdfWriter
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        src = os.path.join(folder, 'source.pdf')
+        out = os.path.join(folder, 'existing.pdf')
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        writer.add_blank_page(width=100, height=100)
+        with open(src, 'wb') as stream:
+            writer.write(stream)
+        writer.close()
+        with open(out, 'wb') as stream:
+            stream.write(b'existing output')
+
+        def truncated(report, command, destination, pages, **kwargs):
+            result = PdfWriter()
+            result.add_blank_page(width=100, height=100)
+            with open(destination, 'wb') as stream:
+                result.write(stream)
+            result.close()
+            return []
+
+        with patch('tools.panels.grayscale.run_chunked', side_effect=truncated):
+            for selection, scanned_count in (({0}, 1), ({0, 1}, 2)):
+                try:
+                    _grey_vector('gs', src, out, selection, scanned_count, null_progress())
+                except ValueError as exc:
+                    assert 'Seitenzahl' in str(exc) or 'Page count' in str(exc)
+                else:
+                    raise AssertionError('page count mismatch was accepted')
+                with open(out, 'rb') as stream:
+                    assert stream.read() == b'existing output'
+
+
+def test_greyscale_refuses_interactive_content_it_cannot_preserve():
+    import tempfile
+    import pikepdf
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        src = os.path.join(folder, 'source.pdf')
+        out = os.path.join(folder, 'output.pdf')
+        for subtype, annotated_page in (('/Widget', 1), ('/Link', 0)):
+            with pikepdf.new() as pdf:
+                pdf.add_blank_page()
+                page = pdf.add_blank_page() if annotated_page else pdf.pages[0]
+                if not annotated_page:
+                    pdf.add_blank_page()
+                annot = pdf.make_indirect(pikepdf.Dictionary(
+                    Type=pikepdf.Name.Annot, Subtype=pikepdf.Name(subtype),
+                    Rect=pikepdf.Array([0, 0, 10, 10])))
+                page.obj['/Annots'] = pikepdf.Array([annot])
+                pdf.save(src)
+            with open(out, 'wb') as stream:
+                stream.write(b'existing output')
+            try:
+                _grey_vector('nonexistent-gs', src, out, {0}, 2, null_progress())
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f'{subtype} was accepted')
+            with open(out, 'rb') as stream:
+                assert stream.read() == b'existing output'
+
+
+def test_greyscale_rejects_source_replaced_during_conversion():
+    import tempfile
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory(dir=_TMP) as folder:
+        src = os.path.join(folder, 'source.pdf')
+        out = os.path.join(folder, 'output.pdf')
+        shutil.copyfile(FX['single'], src)
+        with open(out, 'wb') as stream:
+            stream.write(b'existing output')
+
+        def replace_during_conversion(report, command, destination, pages, **kwargs):
+            shutil.copyfile(command(destination, 1, pages)[-1], destination)
+            replacement = os.path.join(folder, 'replacement.pdf')
+            shutil.copyfile(src, replacement)
+            os.replace(replacement, src)
+            return []
+
+        with patch('tools.panels.grayscale.run_chunked', side_effect=replace_during_conversion), \
+             patch('tools.panels.grayscale._verify_pages_intact', return_value={}):
+            try:
+                _grey_vector('gs', src, out, {0}, 1, null_progress())
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('changed source was accepted')
+        with open(out, 'rb') as stream:
+            assert stream.read() == b'existing output'
 
 
 def test_greyscale_cancellation_during_retry_or_before_publish_preserves_output():
@@ -574,12 +697,14 @@ def test_cmyk_check_scans_nested_vectors_and_reports_unknown_spaces():
 
 
 def test_greyscale_vector():
+    from tools.render.document_cache import _stat_key
     if not (shutil.which("gs") or shutil.which("gswin64c")):
         return "SKIP (no ghostscript)"
     _open(FX["color"])
     def convert(sel):
         p = GrayscalePanel()
         p._scanned_path = FX["color"]   # bypass the (cached) auto-scan
+        p._scanned_revision = _stat_key(p._scanned_path)
         p._page_data = [(0.0, 0.0)]*3; p._manual_sel = set(sel)
         p._grey_pages = set(); p._manual_skip = set(); p._already_grey = set()
         out = os.path.join(_TMP, "grey.pdf"); p.save_pdf = lambda *a, **k: out

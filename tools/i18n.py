@@ -1358,6 +1358,8 @@ _EN: dict[str, str] = {
     "Ghostscript fehlt — sudo pacman -S ghostscript": "Ghostscript is missing — sudo pacman -S ghostscript",
     "Komprimiert": "Compressed",
     "Anmerkungen auf Seite {p0} konnten nicht geprüft werden.": "Annotations on page {p0} could not be checked.",
+    "Graustufen kann interaktive Formularfelder nicht erhalten. Bitte diese vor der Konvertierung einbetten oder entfernen.": "Grayscale conversion cannot preserve interactive form fields. Please flatten or remove them before conversion.",
+    "Seite {p0} enthält Anmerkungen, die bei der Graustufen-Konvertierung verloren gehen könnten. Bitte diese vorher einbetten oder entfernen.": "Page {p0} contains annotations that grayscale conversion could lose. Please flatten or remove them first.",
     "Seite {p0} enthält Anmerkungen oder Formularfelder. Die Tesseract-Ersatzmethode würde diese entfernen; bitte ocrmypdf verwenden oder sie vorher reduzieren oder entfernen.": "Page {p0} contains annotations or form fields. The Tesseract fallback would remove them; use ocrmypdf or flatten or remove them first.",
     "Eine zugeschnittene Seite enthält Anmerkungen oder Formularfelder. Bitte diese vor der OCR reduzieren oder entfernen.": "A cropped page contains annotations or form fields. Flatten or remove them before OCR.",
     "Die Standardsichtbarkeit der Ebenen ist nicht eindeutig.": "The default layer visibility is ambiguous.",

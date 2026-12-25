@@ -70,3 +70,25 @@ def test_selection_paints_continuous_stripes_without_filling_between_lines():
         canvas.close()
         canvas.deleteLater()
         _app.processEvents()
+
+
+def test_double_click_uses_glyph_indices_and_respects_crop_mode():
+    canvas = PdfPageCanvas()
+    canvas.resize(180, 100)
+    canvas.show()
+    try:
+        page = QPixmap(180, 100)
+        page.fill(Qt.GlobalColor.white)
+        canvas.set_page(page, [
+            ('fi', 10, 20, 25, 40), ('x', 30, 20, 40, 40),
+            (' ', 0, 0, 0, 0), ('y', 60, 20, 70, 40),
+        ], 0, 0)
+        QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, pos=QPoint(65, 30))
+        assert canvas._selected_text() == 'y'
+        canvas.set_crop_mode(True)
+        QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, pos=QPoint(15, 30))
+        assert canvas._selected_text() == 'y'
+    finally:
+        canvas.close()
+        canvas.deleteLater()
+        _app.processEvents()
