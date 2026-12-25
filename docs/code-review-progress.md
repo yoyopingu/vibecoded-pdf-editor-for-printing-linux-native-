@@ -56,7 +56,10 @@ the same mapping. A regression covers a 50,000-page synthetic track, its end,
 and return to an unscaled document. At extreme sizes the bar's granularity is
 necessarily coarser; exact pixel scrolling remains unchanged for normal-sized
 tracks. Scrollbar, navigation, zoom, rulers, crop, N-Up and hygiene tests passed
-115. Monitor changes, native window styles, full guide/history behavior and
+115. A follow-up test exposed rounding down to the previous page when a slot
+is not divisible by the track scale; the correction and 32 scrollbar,
+navigation, zoom and hygiene checks passed. Monitor changes, native window
+styles, full guide/history behavior and
 the views using these helpers still need their own platform and integration
 review; no complete `single_page.py`, `_shared.py` or `rulers.py` pass is
 claimed here.

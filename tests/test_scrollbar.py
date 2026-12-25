@@ -24,6 +24,10 @@ def test_document_track_scales_when_pixel_range_exceeds_qt_integer_limit():
         page, offset = document_track_position(bar, bar.maximum(), slot, pages, view_h)
         assert page == pages - 1 and offset == max_scroll
 
+        slot = sync_document_track(bar, 1, pages, view_h, 50001, 0)
+        page, offset = document_track_position(bar, bar.value(), slot, pages, view_h)
+        assert page == 1 and offset < bar._document_track_factor
+
         # Returning to a small document must restore exact pixel coordinates.
         slot = sync_document_track(bar, 1, 3, view_h, 100, 25)
         assert bar._document_track_factor == 1

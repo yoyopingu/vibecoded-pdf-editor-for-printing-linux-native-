@@ -71,7 +71,9 @@ def sync_document_track(bar, page, pages, view_h, max_sy, scroll_y):
         bar.setSingleStep(max(1, max(16, int(view_h * 0.08)) // factor))
         bar.setPageStep(max(1, int(view_h * 0.9) // factor))
     if not bar.isSliderDown() and not matches:
-        bar.setValue(max(0, min(round(value / factor), bar_maximum)))
+        # Round up: rounding down at the top of a page could map the thumb
+        # back onto the previous page when a slot is not divisible by factor.
+        bar.setValue(max(0, min((value + factor - 1) // factor, bar_maximum)))
     bar.blockSignals(blocked)
     return slot
 
