@@ -286,6 +286,19 @@ def _bake_print_appearances(pdf, selected):
     for page, _ in untouched:
         del page.obj["/Annots"]
     pdf.flatten_annotations("print")
+    # QPDF can leave a printable annotation behind when it has no usable
+    # appearance. Its coordinates would not follow the artwork transform,
+    # so publishing the page would silently move or lose the printed mark.
+    for index, page in enumerate(pdf.pages):
+        if selected is not None and index not in selected:
+            continue
+        for annot in page.obj.get("/Annots", []):
+            flags = int(annot.get("/F", 0))
+            if (flags & 4 and not flags & (1 | 2)
+                    and annot.get("/Subtype") != pikepdf.Name.Popup):
+                raise RuntimeError(tr(
+                    "Ausgewählte Stempel oder Markierungen konnten nicht "
+                    "für den Druck übernommen werden."))
     for page, annots in untouched:
         page.obj["/Annots"] = annots
     if untouched and acroform is not None:

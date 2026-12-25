@@ -340,6 +340,33 @@ def test_press_layout_moves_printed_form_values_without_flattening_other_pages()
         _dispose(panel)
 
 
+def test_press_layout_refuses_unflattened_printable_annotation():
+    import pikepdf
+    from tools.jobs import null_progress
+    from tools.panels._press_boxes import PressBoxes, write_press_boxes
+
+    source = os.path.join(_TMP, "press_unflattenable_mark.pdf")
+    out = os.path.join(_TMP, "press_unflattenable_output.pdf")
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(200, 300))
+        page.obj["/Annots"] = pikepdf.Array([pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Stamp,
+            Rect=pikepdf.Array([20, 20, 80, 80]), F=4))])
+        pdf.save(source)
+    with open(out, "wb") as stream:
+        stream.write(b"previous result")
+    boxes = PressBoxes((0, 0, 0, 0), (0, 0, 0, 0), "actual", (0, 0), None)
+    try:
+        write_press_boxes(source, out, {0}, (0, 0, -10, -10), None, None,
+                          boxes, null_progress())
+    except RuntimeError as exc:
+        assert "Stempel" in str(exc)
+    else:
+        raise AssertionError("a printable annotation without an appearance was accepted")
+    with open(out, "rb") as stream:
+        assert stream.read() == b"previous result"
+
+
 def test_page_box_setting_refreshes_the_open_document_preview():
     from tools.app_state import AppState
     from tools.shell.settings import AppearanceDialog
