@@ -2,11 +2,10 @@
 Farbprofil / CMYK — report which colour spaces a file uses, and convert
 it to CMYK or sRGB through Ghostscript, checking the result before it ships.
 """
-import logging
 import os, shutil
 from PyQt6.QtWidgets import QVBoxLayout, QPushButton, QComboBox, QGroupBox, QTextEdit
 from tools._base import BasePanel, make_label
-from tools.colorspace import document_colorspaces, has_cmyk, has_rgb
+from tools.colorspace import has_cmyk, has_rgb, scan_document
 from tools.ghostscript import (failed, ghostscript_binary, page_range_flags,
                                require_ghostscript, run_chunked, unlink)
 from tools.i18n import tr
@@ -58,7 +57,7 @@ class ColourProfilePanel(BasePanel):
                 "/CalRGB":"Kal. RGB", "/CalGray":"Kal. Grau", "/ICCBased":"ICC",
                 "/Lab":"CIE Lab", "/Separation":tr("Sonderfarbe"), "/DeviceN":"DeviceN",
             }
-            found = set(document_colorspaces(src))
+            found, complete = scan_document(src)
             with pikepdf.open(src) as pdf:
                 n_pages = len(pdf.pages)
 
@@ -72,8 +71,11 @@ class ColourProfilePanel(BasePanel):
                 tr("Farbraum: {p0}").format(p0=', '.join(sorted(readable)) if readable else tr('nicht erkennbar')),
                 "",
             ]
+            if not complete or found - {"/DeviceCMYK", "/DeviceGray", "/CalGray",
+                                         "/DeviceRGB", "/CalRGB"}:
+                lines.append(tr("ℹ  Nicht alle Farbräume lassen sich eindeutig beurteilen."))
             if is_cmyk and not is_rgb:
-                lines.append(tr("✓  CMYK — druckfertig."))
+                lines.append(tr("ℹ  CMYK erkannt; weitere Druckprüfungen bleiben nötig."))
             elif is_rgb and is_cmyk:
                 lines.append(tr("⚠  Gemischt (RGB + CMYK) — vor Profidruck vollständig in CMYK umwandeln."))
             elif is_rgb:
@@ -117,12 +119,12 @@ class ColourProfilePanel(BasePanel):
 
     def _cmyk_done(self, result, prof_note):
         out, damaged, found_rgb, verified = result
-        if not verified:
-            verify = tr("(Verifikation nicht möglich)")
+        if found_rgb:
+            verify = tr("⚠  RGB-Farbräume sind in der Ausgabe noch vorhanden.")
+        elif not verified:
+            verify = tr("⚠  Farbräume konnten nicht vollständig geprüft werden.")
         else:
-            verify = (tr("⚠  Einige RGB-Bilder noch vorhanden (eingebettete Profile).")
-                      if found_rgb else
-                      tr("✓  Farbraum erfolgreich in CMYK konvertiert."))
+            verify = tr("✓  Bei der Farbraumprüfung wurde kein RGB gefunden.")
         if damaged:
             verify += "\n⚠  " + tr(
                 'ACHTUNG: {p0} Seite(n) wurden bei der Konvertierung beschädigt '
@@ -219,32 +221,14 @@ def _to_cmyk_staged(src, out, icc, report):
     finally:
         unlink(cmyk_tmp)
 
-    # Ergebnis verifizieren. `with`, not open/close: anything raising inside
-    # the walk used to skip the close() below it and leave the output file's
-    # handle open for the life of the app — the except right here made that
-    # invisible.
-    found_rgb = False
-    try:
-        with pikepdf.open(out) as pdf_out:
-            for page in pdf_out.pages:
-                res = page.get("/Resources")
-                if not res: continue
-                xobj = res.get("/XObject")
-                if xobj and isinstance(xobj, pikepdf.Dictionary):
-                    for v in xobj.values():
-                        try:
-                            if v.get("/Subtype") == pikepdf.Name("/Image"):
-                                cs = v.get("/ColorSpace")
-                                if cs:
-                                    name = str(cs[0]) if isinstance(cs, pikepdf.Array) else str(cs)
-                                    if name in ("/DeviceRGB", "/CalRGB"):
-                                        found_rgb = True
-                        except Exception:
-                            logging.debug("colour profile: could not read an image's "
-                                          "colour space", exc_info=True)
-        verified = True
-    except (OSError, pikepdf.PdfError) as e:
-        logging.warning("colour profile: verification failed: %s", e)
-        raise RuntimeError(tr("Verifikation fehlgeschlagen: {p0}").format(p0=e))
+    # The shared scan follows nested forms and vector operators as well as
+    # images. Its unknown and ICC-based cases cannot prove an output is CMYK.
+    report.check()
+    spaces, complete = scan_document(out, should_stop=lambda: report.cancelled)
+    report.check()
+    if not complete:
+        raise RuntimeError(tr("Farbraumprüfung der Ausgabe fehlgeschlagen."))
+    found_rgb = bool(spaces & {"/DeviceRGB", "/CalRGB"})
+    verified = spaces <= {"/DeviceCMYK", "/DeviceGray", "/CalGray"}
 
     return out, damaged, found_rgb, verified

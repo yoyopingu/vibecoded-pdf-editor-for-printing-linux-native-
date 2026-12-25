@@ -524,6 +524,55 @@ def test_cmyk_does_not_publish_unverified_or_cancelled_output():
             assert file.read() == b"existing output"
 
 
+def test_cmyk_check_scans_nested_vectors_and_reports_unknown_spaces():
+    import pikepdf
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from tools.panels import colour_profile
+
+    def conversion(_report, build, dest, _count, **_kwargs):
+        shutil.copyfile(build(dest, 1, 1)[-1], dest)
+        return [SimpleNamespace(returncode=0)]
+
+    for mode in ("rgb", "unknown", "cmyk"):
+        src = os.path.join(_TMP, f"cmyk_check_{mode}.pdf")
+        out = os.path.join(_TMP, f"cmyk_checked_{mode}.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            content = {"rgb": b"1 0 0 rg 0 0 20 20 re f",
+                       "unknown": b"BI /W 1 /H 1 /BPC 8 /CS /RGB ID abc EI",
+                       "cmyk": b"0 1 1 0 k 0 0 20 20 re f"}[mode]
+            form = pikepdf.Stream(pdf, content)
+            form["/Subtype"] = pikepdf.Name.Form
+            form["/BBox"] = pikepdf.Array([0, 0, 100, 100])
+            form["/Resources"] = pikepdf.Dictionary()
+            page.obj["/Resources"] = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Fm=form))
+            page.contents_add(pikepdf.Stream(pdf, b"/Fm Do"))
+            pdf.save(src)
+        with patch.object(colour_profile, "require_ghostscript", return_value="gs"), \
+             patch.object(colour_profile, "run_chunked", side_effect=conversion), \
+             patch.object(colour_profile, "_verify_pages_intact", return_value={}):
+            _, _, found_rgb, verified = colour_profile._to_cmyk(src, out, None, null_progress())
+        assert (found_rgb, verified) == {"rgb": (True, False),
+                                         "unknown": (False, False),
+                                         "cmyk": (False, True)}[mode]
+
+    with open(out, "wb") as stream:
+        stream.write(b"previous result")
+    with patch.object(colour_profile, "require_ghostscript", return_value="gs"), \
+         patch.object(colour_profile, "run_chunked", side_effect=conversion), \
+         patch.object(colour_profile, "_verify_pages_intact", return_value={}), \
+         patch.object(colour_profile, "scan_document", return_value=(frozenset(), False)):
+        try:
+            colour_profile._to_cmyk(src, out, None, null_progress())
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("an incomplete scan was accepted")
+    with open(out, "rb") as stream:
+        assert stream.read() == b"previous result"
+
+
 def test_greyscale_vector():
     if not (shutil.which("gs") or shutil.which("gswin64c")):
         return "SKIP (no ghostscript)"
@@ -683,6 +732,23 @@ def test_farbprofil_report_names_every_colour_space_present():
     report = p.report.toPlainText()
     assert "CMYK" in report and "RGB" in report, f"report missed a colour space:\n{report}"
     assert "Gemischt" in report, f"mixed file not flagged as mixed:\n{report}"
+
+
+def test_colour_inspection_does_not_claim_cmyk_is_press_ready():
+    from unittest.mock import patch
+
+    panel = ColourProfilePanel()
+    panel.require_pdf = lambda: FX["normal"]
+    panel.log.log = lambda *args, **kwargs: None
+    try:
+        with patch("tools.panels.colour_profile.scan_document",
+                   return_value=(frozenset({"/DeviceCMYK", "/Unknown"}), True)):
+            panel._inspect()
+        report = panel.report.toPlainText()
+        assert "nicht alle farbräume" in report.lower()
+        assert "druckfertig" not in report.lower()
+    finally:
+        _dispose(panel)
 
 
 def test_colour_scan_does_not_degrade_on_a_large_content_stream():
