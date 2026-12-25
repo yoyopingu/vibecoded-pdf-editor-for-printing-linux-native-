@@ -125,6 +125,19 @@ class PageModel:
             self.foreign_src.pop(u, None)
         self.selected.clear()
 
+    def insert_pages(self, index, sources, default_path):
+        """Insert (path, zero-based source page, rotation) in display order."""
+        inserted = []
+        for path, page, rotation in sources:
+            uid = self._new_uid()
+            self.src[uid] = page
+            if path != default_path:
+                self.foreign_src[uid] = (path, page)
+            if rotation:
+                self.rotations[uid] = rotation
+            inserted.append(uid)
+        self.order[index:index] = inserted
+
     def copy_selected(self):
         """Gibt Liste von (neue_uid, orig_src) zurück für alle selektierten UIDs."""
         copies = []

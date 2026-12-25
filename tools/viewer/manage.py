@@ -3,6 +3,7 @@ import logging
 import os
 import shutil
 import tempfile
+from typing import NamedTuple
 from contextlib import ExitStack, closing
 
 from PyQt6 import sip
@@ -17,8 +18,7 @@ from tools.export import export_pdf_parts
 from tools.i18n import tr
 from tools.jobs import Cancelled, Progress, submit
 from tools.pagebox import displayed_size, write_view_pages
-from tools.pdf_access import (lease_unlocked_copies, release_unlocked_copies,
-                              retain_unlocked_copy)
+from tools.pdf_access import retain_unlocked_copy, submit_with_unlocked_sources
 from tools.scrollbar import use_slim_scrollbars
 from tools.theme import _TV, _register_themed
 from tools.viewer.model import _parse_positions, _positions_to_str
@@ -30,6 +30,15 @@ _blank_sources = None
 # Inserted pages can outlive their originating tab through clipboard copies or
 # undo history, so their immutable source copies live until application exit.
 _inserted_sources = None
+
+
+class _PageSnapshot(NamedTuple):
+    order: list
+    rotations: dict
+    src: dict
+    next_uid: int
+    foreign_src: dict
+    pdf_path: str
 
 
 class ManagePanel(QWidget):
@@ -350,20 +359,17 @@ class ManagePanel(QWidget):
             self._orientation_job = None
             self.status.setText(tr('Fehler: {p0}').format(p0=exc))
 
-        leases = ()
         try:
-            leases = lease_unlocked_copies(path for _, path, _, _ in sources)
-            job = submit(lambda task: _pages_with_orientation(task, sources, portrait),
-                         owner=self, name="select-page-orientation", on_done=done, on_error=error,
-                         on_cleanup=lambda: release_unlocked_copies(leases))
+            self._orientation_job = job = submit_with_unlocked_sources(
+                submit, lambda task: _pages_with_orientation(task, sources, portrait),
+                (path for _, path, _, _ in sources), owner=self,
+                name="select-page-orientation", on_done=done, on_error=error)
         except Exception:
-            release_unlocked_copies(leases)
             self.status.clear()
             raise
-        self._orientation_job = job
 
     def _snapshot(self):
-        return (
+        return _PageSnapshot(
             list(self.model.order),
             dict(self.model.rotations),
             dict(self.model.src),
@@ -373,17 +379,16 @@ class ManagePanel(QWidget):
         )
 
     def _restore_snapshot(self, snap):
-        order, rotations, model_src, next_uid, foreign_src, pdf_path = snap
-        self.model.order       = order
-        self.model.rotations   = rotations
-        self.model.src         = model_src
+        self.model.order = snap.order
+        self.model.rotations = snap.rotations
+        self.model.src = snap.src
         # Single-page crop/text undo commands also address UIDs. Reusing an ID
         # after undoing an insertion could apply an old edit to a different page.
-        self.model._next_uid   = max(self.model._next_uid, next_uid)
-        self.model.foreign_src = foreign_src
+        self.model._next_uid   = max(self.model._next_uid, snap.next_uid)
+        self.model.foreign_src = snap.foreign_src
         self.model.selected.clear()
-        if pdf_path and pdf_path != self.pdf_path:
-            self._swap_source(pdf_path)
+        if snap.pdf_path and snap.pdf_path != self.pdf_path:
+            self._swap_source(snap.pdf_path)
 
     def update_page_history_sources(self, changes):
         """Keep manager history in step with single-page source undo/redo.
@@ -393,14 +398,13 @@ class ManagePanel(QWidget):
         resurrect an already-undone crop when that deletion is undone.
         """
         for snapshot in (*self._history, *self._redo_stack):
-            model_src, foreign_src = snapshot[2], snapshot[4]
             for uid, source in changes.items():
-                if uid not in model_src:
+                if uid not in snapshot.src:
                     continue
                 if source is None:
-                    foreign_src.pop(uid, None)
+                    snapshot.foreign_src.pop(uid, None)
                 else:
-                    foreign_src[uid] = source
+                    snapshot.foreign_src[uid] = source
 
     def reset_after_save(self, path):
         # A save can replace the file those snapshots index. Old positions
@@ -413,14 +417,15 @@ class ManagePanel(QWidget):
         self.grid._rebuild()
         self.update_info()
 
-    def _save_history(self):
-        self._history.append(self._snapshot())
-        self._redo_stack.clear()   # new action clears redo branch
-        if len(self._history) > 50: self._history.pop(0)
-        AppState.get().history_changed.emit()
+    def _record_current(self, stack):
+        stack.append(self._snapshot())
+        if len(stack) > 50:
+            stack.pop(0)
 
-    def _cap_redo(self):
-        if len(self._redo_stack) > 50: self._redo_stack.pop(0)
+    def _save_history(self):
+        self._record_current(self._history)
+        self._redo_stack.clear()
+        AppState.get().history_changed.emit()
 
     def _delete(self):
         if not self.model.selected:
@@ -458,51 +463,30 @@ class ManagePanel(QWidget):
     def _paste(self):
         if not ManagePanel._shared_clipboard:
             self.status.setText(tr("Nichts zum Einfuegen.  Zuerst Strg+C.")); return
-        self._save_history()
-        if self.model.selected:
-            positions = [i for i, u in enumerate(self.model.order)
-                         if u in self.model.selected]
-            insert_at = max(positions) + 1
-        else:
-            insert_at = len(self.model.order)
-        # Paste from shared clipboard — source may be a different pdf_path
-        for i, (src_path, orig_idx, rot) in enumerate(ManagePanel._shared_clipboard):
-            new_uid = self.model._new_uid()
-            if src_path == self.pdf_path:
-                self.model.src[new_uid] = orig_idx
-            else:
-                # Foreign page: store dummy in src, real source in foreign_src
-                self.model.src[new_uid] = orig_idx
-                self.model.foreign_src[new_uid] = (src_path, orig_idx)
-            if rot:
-                self.model.rotations[new_uid] = rot
-            self.model.order.insert(insert_at + i, new_uid)
-        self.grid._rebuild(); self.grid.order_changed.emit()
+        self._insert_pages(ManagePanel._shared_clipboard)
         n = len(ManagePanel._shared_clipboard)
         self.status.setText(tr('{p0} Seite(n) eingefuegt.').format(p0=n))
 
     def _undo(self):
-        if not self._history:
-            self.status.setText(tr("Nichts zum Rueckgaengig.")); return
-        self._redo_stack.append(self._snapshot())
-        self._cap_redo()
-        self._restore_snapshot(self._history.pop())
-        self.grid._rebuild(); self.grid.order_changed.emit()
-        self.status.setText(tr("Rueckgaengig.  Strg+Y = Wiederholen."))
-        AppState.get().history_changed.emit()
+        self.history()
 
     def _redo(self):
-        if not self._redo_stack:
-            self.status.setText(tr("Nichts zum Wiederholen.")); return
-        self._history.append(self._snapshot())
-        if len(self._history) > 50: self._history.pop(0)
-        self._restore_snapshot(self._redo_stack.pop())
-        self.grid._rebuild(); self.grid.order_changed.emit()
-        self.status.setText(tr("Wiederholt."))
-        AppState.get().history_changed.emit()
+        self.history(redo=True)
 
     def history(self, redo=False):
-        (self._redo if redo else self._undo)()
+        source, destination = ((self._redo_stack, self._history) if redo
+                               else (self._history, self._redo_stack))
+        if not source:
+            self.status.setText(tr("Nichts zum Wiederholen.") if redo else
+                                tr("Nichts zum Rueckgaengig."))
+            return
+        self._record_current(destination)
+        self._restore_snapshot(source.pop())
+        self.grid._rebuild()
+        self.grid.order_changed.emit()
+        self.status.setText(tr("Wiederholt.") if redo else
+                            tr("Rueckgaengig.  Strg+Y = Wiederholen."))
+        AppState.get().history_changed.emit()
 
     def history_state(self):
         return bool(self._history), bool(self._redo_stack)
@@ -614,16 +598,26 @@ class ManagePanel(QWidget):
         if AppState.get().page_model is self.model:
             AppState.get().current_pdf = new_path
 
+    def _insertion_index(self):
+        for index in reversed(range(len(self.model.order))):
+            if self.model.order[index] in self.model.selected:
+                return index + 1
+        return len(self.model.order)
+
+    def _insert_pages(self, sources):
+        """Apply a batch in one history step and shift the order suffix once."""
+        index = self._insertion_index()
+        self._save_history()
+        self.model.insert_pages(index, sources, self.pdf_path)
+        self.grid._rebuild()
+        self.grid.order_changed.emit()
+
     def _insert_blank(self):
         global _blank_sources
         try:
             from pypdf import PdfReader, PdfWriter
 
-            if self.model.selected:
-                insert_at = 1 + max(i for i, uid in enumerate(self.model.order)
-                                    if uid in self.model.selected)
-            else:
-                insert_at = len(self.model.order)
+            insert_at = self._insertion_index()
             if insert_at:
                 uid = self.model.order[insert_at - 1]
                 ref_path, ref_orig = self.model.page_source(uid, self.pdf_path)
@@ -644,13 +638,7 @@ class ManagePanel(QWidget):
                     writer.write(out)
                     path = out.name
 
-            self._save_history()
-            new_uid = self.model._new_uid()
-            self.model.src[new_uid] = 0
-            self.model.foreign_src[new_uid] = (path, 0)
-            self.model.order.insert(insert_at, new_uid)
-            self.grid._rebuild()
-            self.grid.order_changed.emit()
+            self._insert_pages([(path, 0, 0)])
             self.status.setText(tr("Leere Seite eingefuegt."))
         except Exception as e:
             logging.exception("manage: _insert_blank failed")
@@ -689,22 +677,8 @@ class ManagePanel(QWidget):
             if not n_ins:
                 shutil.rmtree(folder)
                 return
-            if self.model.selected:
-                positions = [i for i, u in enumerate(self.model.order)
-                             if u in self.model.selected]
-                insert_at = max(positions) + 1
-            else:
-                insert_at = len(self.model.order)
-            self._save_history()
-            new_uids = []
-            for source, page in ins_sources:
-                uid = self.model._new_uid()
-                self.model.src[uid] = page
-                self.model.foreign_src[uid] = (source, page)
-                new_uids.append(uid)
-            self.model.order[insert_at:insert_at] = new_uids
             folder = None  # retained while pasted pages or history can use it
-            self.grid._rebuild(); self.grid.order_changed.emit()
+            self._insert_pages((path, index, 0) for path, index in ins_sources)
             self.status.setText(tr('{p0} Seite(n) eingefuegt.').format(p0=n_ins))
         except Exception as e:
             if folder is not None:
@@ -713,6 +687,15 @@ class ManagePanel(QWidget):
             self.status.setText(tr('Fehler: {p0}').format(p0=e))
 
     # ── Trennen ──────────────────────────────────────────────────────────────
+    def _protected_paths(self):
+        # A deleted page may still be restored by Undo, or reinserted by Redo.
+        paths = {self.pdf_path}
+        paths.update(path for path, _ in self.model.foreign_src.values())
+        for snapshot in (*self._history, *self._redo_stack):
+            paths.add(snapshot.pdf_path)
+            paths.update(path for path, _ in snapshot.foreign_src.values())
+        return {os.path.realpath(path) for path in paths}
+
     def _split_selection(self, title=None):
         """Save the selection without creating a tab; that has its own action."""
         if not self.model.selected:
@@ -723,9 +706,7 @@ class ManagePanel(QWidget):
         try:
             # Replacing a source with a subset invalidates the indexes held by
             # the rest of the model, including unselected foreign pages.
-            target = os.path.realpath(path)
-            if any(os.path.realpath(self.model.page_source(uid, self.pdf_path)[0]) == target
-                   for uid in self.model.order):
+            if os.path.realpath(path) in self._protected_paths():
                 raise ValueError(tr("Bitte eine andere Zieldatei als die Quelldatei wählen."))
             self.tab.save_to(path, self.model.selected)
             n = len(self.model.selected)
@@ -764,11 +745,8 @@ class ManagePanel(QWidget):
         stem = os.path.splitext(os.path.basename(self.pdf_path))[0]
         targets = tuple(os.path.join(out_dir, f"{stem}_{suffix}{i + 1:03d}.pdf")
                         for i in range(len(parts)))
-        # Include unselected pages: replacing any live source breaks its indexes.
-        protected = tuple(self.model.page_source(uid, self.pdf_path)[0]
-                          for uid in self.model.order)
-        protected_paths = {os.path.realpath(path) for path in protected}
-        if any(os.path.realpath(path) in protected_paths for path in targets):
+        protected = self._protected_paths()
+        if any(os.path.realpath(path) in protected for path in targets):
             self.status.setText(tr('Wählen Sie für den Export einen anderen Dateinamen.'))
             return
         if any(os.path.lexists(path) for path in targets):
@@ -800,15 +778,12 @@ class ManagePanel(QWidget):
                 progress.close()
                 progress.deleteLater()
 
-        leases = ()
         try:
-            leases = lease_unlocked_copies(source for source, _, _ in sources)
-            job = submit(lambda task: export_pdf_parts(parts, targets, protected, Progress(task)),
-                         owner=self.tab, name='split-pdf', on_done=done, on_error=error,
-                         on_finished=finished,
-                         on_cleanup=lambda: release_unlocked_copies(leases))
+            job = submit_with_unlocked_sources(
+                submit, lambda task: export_pdf_parts(parts, targets, protected, Progress(task)),
+                (source for source, _, _ in sources), owner=self.tab, name="split-pdf",
+                on_done=done, on_error=error, on_finished=finished)
         except Exception:
-            release_unlocked_copies(leases)
             finished()
             raise
         self.tab._export_job = job

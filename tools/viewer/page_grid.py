@@ -5,6 +5,7 @@ Visible page cards in a grid, with drag and drop to reorder them and a marker
 showing where a dragged page will land. Both cards and thumbnails are loaded
 near the viewport — a 500-page document needs only a few to show its first row.
 """
+from PyQt6 import sip
 from PyQt6.QtWidgets import (QWidget, QFrame, QApplication, QScrollArea,
                              QSizePolicy)
 from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal, QMimeData, QTimer
@@ -208,13 +209,9 @@ class PageCard(QFrame):
 
         drag = QDrag(self)
         mime = QMimeData()
-        # Ctrl+drag = copy; plain drag = move
-        # Format: "copy_multi:<pos>", "copy:<pos>", "multi:<pos>", "<pos>"
-        if ctrl:
-            prefix = "copy_multi" if is_multi else "copy"
-        else:
-            prefix = "multi" if is_multi else ""
-        mime.setText(f"{prefix}:{self.display_pos}" if prefix else str(self.display_pos))
+        # The card owns the page identity. The operator can change Ctrl
+        # while dragging, so decide between moving and copying at drop time.
+        mime.setData("application/x-folio-page", b"1")
         drag.setMimeData(mime)
 
         if is_multi and grid:
@@ -252,7 +249,7 @@ class PageCard(QFrame):
         try:
             drag.exec(actions)
         finally:
-            if grid:
+            if grid is not None and not sip.isdeleted(grid):
                 grid._dragging_card = None
                 if not any(grid._cards[i] is self for i in grid._live_cards):
                     self.deleteLater()
@@ -272,7 +269,7 @@ class PageGrid(QWidget):
         self._live_cards = set()
         self._dragging_card = None
         self._drop_indicator = -1
-        self._last_click_pos   = None  # für Shift+Click Bereichsauswahl
+        self._anchor_uid = None
         self._active_uid = None
         self._page_actions = None
         self._card_w  = default_card_width(self)   # zoombarer Thumbnail-Breite
@@ -642,16 +639,14 @@ class PageGrid(QWidget):
         shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
         ctrl  = bool(mods & Qt.KeyboardModifier.ControlModifier)
 
-        if shift and self._last_click_pos is not None:
-            # Bereichsauswahl: alle Seiten zwischen letztem Klick und jetzt
-            lo = min(self._last_click_pos, pos)
-            hi = min(len(self.model.order) - 1, max(self._last_click_pos, pos))
-            for i in range(lo, hi + 1):
-                uid = self.model.order[i]
-                self.model.selected.add(uid)
+        # A reorder can move the anchor and a deletion can remove it.
+        if shift and self._anchor_uid in self.model.order:
+            anchor = self.model.order.index(self._anchor_uid)
+            lo, hi = sorted((anchor, pos))
+            self.model.selected.update(self.model.order[lo:hi + 1])
         else:
             self.model.select(pos, multi=ctrl)
-            self._last_click_pos = pos
+            self._anchor_uid = self.model.order[pos]
 
         self._active_uid = self.model.order[pos]
         self._update_selection()
@@ -663,74 +658,74 @@ class PageGrid(QWidget):
         self._place_page_actions()
 
     def handle_drop(self, from_pos, to_pos, multi=False, copy=False):
-        self._drop_indicator = -1; self.update()
-        if not 0 <= from_pos < len(self.model.order):
+        self._drop_indicator = -1
+        self.update()
+        order = self.model.order
+        if not 0 <= from_pos < len(order) or not 0 <= to_pos <= len(order):
             return
-        if not copy and not multi and to_pos in (from_pos, from_pos + 1):
-            return
+        if multi:
+            if order[from_pos] not in self.model.selected:
+                return
+            pages = [uid for uid in order if uid in self.model.selected]
+        else:
+            pages = [order[from_pos]]
+        if not copy:
+            # Dropping anywhere within a contiguous block leaves it in place.
+            # Saving history here would discard a valid redo branch.
+            start = order.index(pages[0])
+            if start <= to_pos <= start + len(pages) and order[start:start + len(pages)] == pages:
+                return
         self.order_about_to_change.emit()
         if copy:
-            # Ctrl+drag: duplicate pages at destination, leave originals in place
-            if multi:
-                sel_uids = [u for u in self.model.order if u in self.model.selected]
-            else:
-                if 0 <= from_pos < len(self.model.order):
-                    sel_uids = [self.model.order[from_pos]]
-                else:
-                    sel_uids = []
-            insert_at = min(to_pos, len(self.model.order))
-            for i, uid in enumerate(sel_uids):
-                new_uid = self.model._new_uid()
-                src_path, orig = self.model.page_source(uid, self.pdf_path)
-                if src_path == self.pdf_path:
-                    self.model.src[new_uid] = orig
-                else:
-                    self.model.src[new_uid] = orig
-                    self.model.foreign_src[new_uid] = (src_path, orig)
-                rot = self.model.rotations.get(uid, 0)
-                if rot:
-                    self.model.rotations[new_uid] = rot
-                self.model.order.insert(insert_at + i, new_uid)
+            sources = [(*self.model.page_source(uid, self.pdf_path),
+                        self.model.get_rotation(uid)) for uid in pages]
+            self.model.insert_pages(to_pos, sources, self.pdf_path)
         elif multi:
             self.model.move_selection(to_pos)
         else:
             self.model.move(from_pos, to_pos)
         self._rebuild(); self.order_changed.emit()
 
+    def _local_card(self, event):
+        # A position from another grid addresses an unrelated document.
+        card = event.source()
+        if not isinstance(card, PageCard) or card is not self._dragging_card:
+            return None
+        pos = card.display_pos
+        if not 0 <= pos < len(self._cards) or self._cards[pos] is not card:
+            return None
+        return card
+
     def dragEnterEvent(self, e):
-        if e.mimeData().hasText(): e.acceptProposedAction()
+        if self._local_card(e) is None:
+            e.ignore()
+            return
+        e.acceptProposedAction()
 
     def dragMoveEvent(self, e):
-        if not e.mimeData().hasText(): return
+        if self._local_card(e) is None:
+            e.ignore()
+            return
         e.acceptProposedAction()
         self._drop_indicator = self._pos_from_point(e.position().toPoint())
         self.update()
 
     def dragLeaveEvent(self, e):
-        self._drop_indicator = -1; self.update()
+        self._drop_indicator = -1
+        self.update()
 
     def dropEvent(self, e):
-        if not e.mimeData().hasText(): return
-        to_pos = self._drop_indicator
-        if to_pos < 0:
-            to_pos = self._pos_from_point(e.position().toPoint())
-        self._drop_indicator = -1; self.update()
-        text = e.mimeData().text()
-        e.acceptProposedAction()
-
-        if text.startswith("copy_multi:"):
-            try: self.handle_drop(int(text.split(":")[1]), to_pos, multi=True, copy=True)
-            except (ValueError, IndexError): return
-        elif text.startswith("copy:"):
-            try: self.handle_drop(int(text.split(":")[1]), to_pos, copy=True)
-            except (ValueError, IndexError): return
-        elif text.startswith("multi:"):
-            try: self.handle_drop(int(text.split(":")[1]), to_pos, multi=True)
-            except (ValueError, IndexError): return
-        else:
-            try: from_pos = int(text)
-            except Exception: return
-            self.handle_drop(from_pos, to_pos)
+        card = self._local_card(e)
+        self._drop_indicator = -1
+        self.update()
+        if card is None:
+            e.ignore()
+            return
+        copy = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        e.setDropAction(Qt.DropAction.CopyAction if copy else Qt.DropAction.MoveAction)
+        e.accept()
+        self.handle_drop(card.display_pos, self._pos_from_point(e.position().toPoint()),
+                         multi=card._selected and len(self.model.selected) > 1, copy=copy)
 
     # Public
     def rotate_selected(self, deg):

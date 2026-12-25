@@ -96,7 +96,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/printing/dialog.py`
 - [x] `tools/printing/handling.py` — 2026-12-25; see imposition and document ownership pass in progress record.
 - [x] `tools/printing/prefs.py` — 2026-12-25; see printer preferences pass in progress record.
-- [ ] `tools/printing/preview.py`
+- [x] `tools/printing/preview.py` — 2026-12-25, print preview, window and manager pass.
 - [x] `tools/printing/progress.py` — 2026-12-25; see document pipeline pass in progress record.
 - [ ] `tools/printing/spool.py`
 
@@ -121,7 +121,7 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/shell/settings.py` — 2026-12-25; see prepress settings pass in progress record.
 - [x] `tools/shell/style.py` — 2026-12-25; see page boxes, guides and theme pass in progress record.
 - [x] `tools/shell/titlebar.py` — 2026-12-25; see forms, booklet and window controls pass in progress record.
-- [ ] `tools/shell/window.py`
+- [x] `tools/shell/window.py` — 2026-12-25, print preview, window and manager pass.
 
 ### tools/viewer
 
@@ -130,11 +130,11 @@ No past work has been promoted to a complete review without evidence.
 - [x] `tools/viewer/canvas.py` — 2026-12-25; see grayscale, N-up and canvas pass in progress record.
 - [x] `tools/viewer/dimensions.py` — 2026-12-25; see viewer controls pass in progress record.
 - [x] `tools/viewer/document_tabs.py` — 2026-12-25; see forms, booklet and window controls pass in progress record.
-- [ ] `tools/viewer/manage.py`
+- [x] `tools/viewer/manage.py` — 2026-12-25, print preview, window and manager pass.
 - [x] `tools/viewer/merge.py` — 2026-12-25; see PDF/X and merge view pass in progress record.
 - [x] `tools/viewer/model.py` — 2026-12-25; see document pipeline pass in progress record.
 - [x] `tools/viewer/navigation.py` — 2026-12-25; see viewer controls pass in progress record.
-- [ ] `tools/viewer/page_grid.py`
+- [x] `tools/viewer/page_grid.py` — 2026-12-25, print preview, window and manager pass.
 - [ ] `tools/viewer/panel.py`
 - [x] `tools/viewer/rulers.py` — 2026-12-25; see page boxes, guides and theme pass in progress record.
 - [x] `tools/viewer/scrollbar.py` — 2026-12-25; see viewer controls pass in progress record.

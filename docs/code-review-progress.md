@@ -20,6 +20,52 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Print preview, window and manager pass — 2026-12-25
+
+Reviewed tools/printing/preview.py through selection, layout caching, navigation,
+geometry and raster callbacks, error gating, visible sources, painting and
+clipping. In cbb453b invalid ranges now empty the displayed selection and
+disable printing until corrected. Size preview, vector placement and bitmap
+rendering share one scale rule with an explicit output unit conversion.
+Extracted size drawing and removed redundant navigation clamps. Dialog range
+and spool scaling callers received targeted reads. Both remain unchecked.
+Clipping still samples pixels and physical driver margins need press testing.
+Nonstandard UserUnit and source changes during preview remain open.
+
+Reviewed tools/shell/window.py through startup, forwarding, activation,
+close checks, sidebar placement and preferences. Commit 19a019f removes
+the first-item assumption from sidebar construction, disposes parented
+settings dialogs after use and clears activation tokens even on exceptions.
+Shell, instance, focus and merge checks passed 17 tests. Actual compositor
+activation and slow conversions still need desktop testing.
+
+Reviewed tools/viewer/manage.py and page_grid.py through selection, jobs,
+source ownership, history, insertion, moves, rendering, virtualization and
+export. Named snapshots replace tuple offsets. History actions share stack
+management. Paste, blank insertion, file insertion and drag copies use one
+PageModel batch insertion. Both export paths protect documents referenced by
+undo and redo. Grid drops require a live local card, respect Ctrl at drop,
+and preserve redo on unchanged moves. Shift selection follows the anchor UID.
+Added tests for history-only sources, foreign text, rotated copies and redo.
+Clipboard paths still depend on source revisions across saves and other tabs.
+Large file insertion and extraction still run synchronously.
+
+During verification an isolated module failed with a directory-not-empty error after both tests
+passed. In e6216d0 the parent owns worker directories through process exit.
+Print modules, ownership and hygiene passed 178 tests. The one-process range
+run passed both tests. A simulated failed child preserved its return code
+and its workspace was removed. Separately test_manage reproduced signal 11
+after the snapshot lease submission test. The native trace showed PyQt
+posted-event dispatch on the GUI thread with the render queue idle. The
+runner now delivers DeferredDelete between cases and directs fault traces
+to stderr before workspace removal. Five consecutive isolated manager runs
+passed 45 tests each. Another 79 printing-dialog, ownership, model, merge,
+navigation and hygiene checks passed. The specific invalid callback remains
+unidentified. The full single-process heap issue still needs investigation.
+
+Inventory reconciled at 88 of 94. Remaining paths cover the shared tool
+preview, crop/scale, print dialog and spooler, viewer panel and single page.
+
 ### Startup and translation pass — 2026-12-25
 
 Reviewed main.py, tools/app.py and all seven package initializers (empty or

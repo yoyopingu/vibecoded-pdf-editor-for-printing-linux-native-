@@ -570,6 +570,34 @@ def test_extract_and_save_selection_only_write_files():
         state.open_result = real_open
 
 
+def test_selection_export_protects_sources_needed_only_by_undo_or_redo():
+    from unittest.mock import patch
+    from PyQt6.QtWidgets import QFileDialog
+
+    tab, panel = _manage(2, "mgr_history_export.pdf")
+    try:
+        panel._insert_blank()
+        blank = tab.model.order[-1]
+        source, _ = tab.model.foreign_src[blank]
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(source, "")), \
+                patch.object(tab, "save_to") as save:
+            panel._undo()
+            tab.model.selected = {tab.model.order[0]}
+            panel._extract()
+            save.assert_not_called()
+            panel._redo()
+            tab.model.selected = {blank}
+            panel._delete()
+            tab.model.selected = {tab.model.order[0]}
+            panel._extract()
+            save.assert_not_called()
+            panel._undo()
+            assert tab.model.foreign_src[blank] == (source, 0)
+    finally:
+        tab.cancel_render_work()
+        tab.deleteLater()
+
+
 def test_extract_preserves_source_and_existing_destination_on_failure():
     from PyQt6.QtWidgets import QFileDialog
     from pypdf import PdfWriter
@@ -749,6 +777,37 @@ def test_insert_preserves_page_identity_and_owns_copied_source():
         tab.cancel_render_work()
         tab.deleteLater()
         _app.processEvents()
+
+
+def test_page_drag_rejects_foreign_text_and_preserves_redo_on_a_noop():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    tab, panel = _manage(4, "mgr_drop_history.pdf")
+    grid = panel.grid
+    try:
+        original = list(tab.model.order)
+        event = SimpleNamespace(source=lambda: None, ignore=Mock(),
+                                mimeData=lambda: SimpleNamespace(text=lambda: "0"))
+        grid._drop_indicator = 4
+        grid.dropEvent(event)
+        event.ignore.assert_called_once()
+        assert tab.model.order == original
+        tab.model.selected = set(original[:2])
+        tab.model.rotations[original[0]] = 90
+        grid.handle_drop(0, 4, multi=True, copy=True)
+        copies = tab.model.order[4:]
+        assert [tab.model.src[uid] for uid in copies] == [0, 1]
+        assert tab.model.get_rotation(copies[0]) == 90
+        panel._undo()
+        tab.model.selected = set(original[:2])
+        grid.handle_drop(0, 2, multi=True)
+        assert panel.history_state() == (False, True)
+        panel._redo()
+        assert tab.model.order == original + copies
+    finally:
+        tab.cancel_render_work()
+        tab.deleteLater()
 
 
 def test_manager_undo_never_reuses_page_identity():
