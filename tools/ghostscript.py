@@ -168,8 +168,13 @@ def run_chunked(report, build_cmd, out, n_pages, *, timeout=None,
             timeout=timeout, text=True, errors="replace")
         if failed(results) is None:
             report(tr("Seitenbereiche werden zusammengefuegt …"))
+            # The operator may have cancelled just after the workers exited.
+            # Do not start a potentially expensive assembly in that case.
+            report.check()
             merge_chunks(parts, out, carry_document_state=carry_document_state,
-                         expected_counts=[last - first + 1 for first, last in ranges])
+                         expected_counts=[last - first + 1 for first, last in ranges],
+                         check=report.check)
+            report.check()
         return results
     finally:
         for part in parts:
@@ -177,7 +182,8 @@ def run_chunked(report, build_cmd, out, n_pages, *, timeout=None,
                 os.remove(part)
 
 
-def merge_chunks(parts, out, *, carry_document_state=False, expected_counts=None):
+def merge_chunks(parts, out, *, carry_document_state=False, expected_counts=None,
+                 check=None):
     """Assemble the chunk outputs into one document at `out`, in page order."""
     import pikepdf
 
@@ -187,6 +193,8 @@ def merge_chunks(parts, out, *, carry_document_state=False, expected_counts=None
         if expected_counts is not None and len(expected_counts) != len(parts):
             raise ValueError(tr("Für jeden Ghostscript-Seitenbereich muss eine Seitenzahl vorliegen."))
         for index, part in enumerate(parts):
+            if check is not None:
+                check()
             pdf = stack.enter_context(pikepdf.open(part))
             # A short chunk and an oversized one can still have the expected
             # total, silently shifting page positions in the assembled file.
@@ -198,9 +206,13 @@ def merge_chunks(parts, out, *, carry_document_state=False, expected_counts=None
             if first_pdf is None:
                 first_pdf = pdf
             for page in pdf.pages:
+                if check is not None:
+                    check()
                 merged.pages.append(page)
         if carry_document_state and first_pdf is not None:
             _carry_document_state(first_pdf, merged)
+        if check is not None:
+            check()
         merged.save(out)
 
 

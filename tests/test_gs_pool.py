@@ -244,6 +244,56 @@ def test_max_workers_actually_bounds_how_many_run_at_once():
 
 # ── merging ──────────────────────────────────────────────────────────────────
 
+def test_cancel_after_chunk_workers_stops_before_merge_and_cleans_parts():
+    class CancelledReport:
+        def __call__(self, _message):
+            pass
+
+        def run_many(self, commands, **_kwargs):
+            self.parts = list(commands)
+            return [subprocess.CompletedProcess(path, 0) for path in commands]
+
+        def check(self):
+            raise Cancelled()
+
+    report = CancelledReport()
+    out = os.path.join(_TMP, 'cancelled_chunk_merge.pdf')
+    with open(out, 'wb') as stream:
+        stream.write(b'existing')
+    try:
+        run_chunked(report, lambda path, _first, _last: path,
+                    out, 16, cpu_count=2)
+    except Cancelled:
+        pass
+    else:
+        raise AssertionError('cancelled assembly continued')
+    assert all(not os.path.exists(path) for path in report.parts)
+    with open(out, 'rb') as stream:
+        assert stream.read() == b'existing'
+
+
+def test_cancel_during_chunk_assembly_leaves_existing_output_alone():
+    part = _numbered_pdf(4, 'cancelled_assembly_part.pdf')
+    out = os.path.join(_TMP, 'cancelled_assembly_out.pdf')
+    with open(out, 'wb') as stream:
+        stream.write(b'existing')
+    calls = []
+
+    def check():
+        calls.append(None)
+        if len(calls) == 3:
+            raise Cancelled()
+
+    try:
+        merge_chunks([part], out, check=check)
+    except Cancelled:
+        pass
+    else:
+        raise AssertionError('cancelled assembly continued')
+    with open(out, 'rb') as stream:
+        assert stream.read() == b'existing'
+
+
 def test_chunk_counts_are_checked_before_publishing_even_when_total_matches():
     out = os.path.join(_TMP, "pool_bad_counts.pdf")
     with open(out, "wb") as stream:
@@ -251,6 +301,9 @@ def test_chunk_counts_are_checked_before_publishing_even_when_total_matches():
 
     class FakeReport:
         def __call__(self, _message):
+            pass
+
+        def check(self):
             pass
 
         def run_many(self, commands, **_kwargs):

@@ -41,18 +41,18 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/app.py`
 - [x] `tools/app_state.py` — 2026-12-24; see shared application-state pass in progress record.
 - [x] `tools/colorspace.py` — 2026-12-25; see colour and ownership pass in progress record.
-- [ ] `tools/export.py`
-- [ ] `tools/ghostscript.py`
+- [x] `tools/export.py` — 2026-12-25; see document pipeline pass in progress record.
+- [x] `tools/ghostscript.py` — 2026-12-25; see document pipeline pass in progress record.
 - [ ] `tools/i18n.py`
 - [x] `tools/input_formats.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [ ] `tools/jobs.py`
 - [x] `tools/leased_render.py` — 2026-12-25; see colour and ownership pass in progress record.
 - [ ] `tools/logging_setup.py`
-- [ ] `tools/multi_open.py`
+- [x] `tools/multi_open.py` — 2026-12-25; see document pipeline pass in progress record.
 - [x] `tools/page_numbering.py` — 2026-12-24; see shared preview and numbering pass in progress record.
 - [ ] `tools/pagebox.py`
 - [x] `tools/pageverify.py` — 2026-12-24; see conversion-verification pass in progress record.
-- [ ] `tools/paper.py`
+- [x] `tools/paper.py` — 2026-12-25; see document pipeline pass in progress record.
 - [ ] `tools/pdf_access.py`
 - [ ] `tools/pdf_text.py`
 - [ ] `tools/plugin_manager.py`
@@ -97,7 +97,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/printing/handling.py`
 - [ ] `tools/printing/prefs.py`
 - [ ] `tools/printing/preview.py`
-- [ ] `tools/printing/progress.py`
+- [x] `tools/printing/progress.py` — 2026-12-25; see document pipeline pass in progress record.
 - [ ] `tools/printing/spool.py`
 
 ### tools/render
@@ -132,7 +132,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/viewer/document_tabs.py`
 - [ ] `tools/viewer/manage.py`
 - [ ] `tools/viewer/merge.py`
-- [ ] `tools/viewer/model.py`
+- [x] `tools/viewer/model.py` — 2026-12-25; see document pipeline pass in progress record.
 - [ ] `tools/viewer/navigation.py`
 - [ ] `tools/viewer/page_grid.py`
 - [ ] `tools/viewer/panel.py`
@@ -141,7 +141,7 @@ No past work has been promoted to a complete review without evidence.
 - [ ] `tools/viewer/shortcuts.py`
 - [ ] `tools/viewer/single_page.py`
 - [ ] `tools/viewer/tab.py`
-- [ ] `tools/viewer/tab_base.py`
+- [x] `tools/viewer/tab_base.py` — 2026-12-25; see document pipeline pass in progress record.
 - [ ] `tools/viewer/text_editor.py`
 - [ ] `tools/viewer/viewport.py`
 

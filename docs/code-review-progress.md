@@ -20,6 +20,44 @@ after one small change. Preserve the rules in `AGENTS.md` while doing so.
 
 ## Coverage recorded so far
 
+### Document pipeline pass — 2026-12-25
+
+Systematically read `tools/viewer/model.py`, including page identity, foreign
+sources, selection, movement, copies, rotation and deletion, and traced its
+history integration in the manager. Added model tests for independent source
+and rotation identity, reordering and range parsing. Also read the small
+`tools/viewer/tab_base.py` parent walk and `tools/printing/progress.py` event
+construction and traced progress through the print workers and dialog. These
+three files are marked reviewed; their manager, history, print dialog and
+spool consumers are not thereby considered completely reviewed.
+
+Read `tools/multi_open.py` through classification, image frames, EXIF,
+converters, cancellation and temporary directories. Read `tools/export.py`
+through format selection, view snapshots, format-specific conversion, staged
+publication, rollback and recovery. Their existing tests exercise supported
+encoders, document conversion, cancellation, stale pages, form preservation
+and publication failures. Both files are marked reviewed, with limits: input
+conversion can still block while an image is decoded; file revisions can
+change during an operation; export cannot protect files open only in a
+different tab; uncommon filesystem behavior and format fidelity need further
+testing. A source change after capture remains a broader open issue.
+
+Read `tools/ghostscript.py` and traced chunk planning, output ordering, PDF/X
+metadata and callers. Chunk assembly now checks cancellation before merging,
+between pages and after the save; chunk files are still cleaned on every exit.
+The pikepdf save itself is not interruptible, and a cancellation after it
+finishes can leave the caller's staged output for its cleanup code. Tests
+cover cancellation before and during assembly without replacing existing
+output. Also reviewed `tools/paper.py` catalog, custom and hidden sizes,
+validation and resolution, supplementing the previous paper-settings pass.
+These files are marked reviewed; physical printer, ICC and platform-specific
+Ghostscript behavior remain unverified.
+
+`page_model`, `gs_pool`, cancellation, export, input-format and hygiene modules
+passed 88 tests. Colour, PDF/X, miscellaneous tools and hygiene passed 120;
+print-progress and page-manager modules passed 43. The known general panel
+publication race and page clipboard snapshot issue remain open.
+
 ### Prepress settings pass — 2026-12-25
 
 Read `tools/shell/settings.py`, tracing preference loading, bounded numeric
